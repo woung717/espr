@@ -221,6 +221,37 @@ test('negative ACK rejects only that command and next queued command continues',
   assert.equal(driver.isConnected, true);
   await driver.disconnect();
 });
+test('queries are resent once after the original 1500ms response wait', async () => {
+  const { driver, transport } = await ready('BASIC3', { timeoutMs: 5000 });
+  let writes = 0;
+  transport.onWrite = (data) => {
+    writes += 1;
+    if (writes === 1) {
+      return; // Transport write succeeded but the answer is swallowed.
+    }
+    transport.answer(data);
+  };  const result = await driver.getTimer();
+  assert.equal(result.confirmation, 'protocol');
+  assert.equal(transport.writes.length, 2);
+  await driver.disconnect();
+});
+
+test('a late first-attempt answer resolves the resent query without a third write', async () => {
+  const { driver, transport } = await ready('BASIC3', { timeoutMs: 5000 });
+  let writes = 0;
+  transport.onWrite = () => {
+    writes += 1;
+    if (writes === 1) {
+      // The answer to the first attempt arrives during the retry wait window.
+      setTimeout(() => transport.data(rx(2, [3])), 1700);
+    }
+  };
+  const result = await driver.getTimer();
+  assert.equal(result.confirmation, 'protocol');
+  assert.equal(transport.writes.length, 2);
+  await driver.disconnect();
+});
+
 test('timeout invalidates current and queued commands without mutation replay', async () => {
   const { driver, transport } = await ready('BASIC3', { timeoutMs: 25 });
   transport.onWrite = () => new Promise(() => {});

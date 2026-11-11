@@ -65,7 +65,8 @@ export type DriverEvent =
   | { type: 'error'; error: Error };
 export interface DriverOptions {
   timeoutMs?: number;
-  /** Conservative command pacing; 100ms by default, no automatic mutation retries. */
+  /** Conservative command pacing; 100ms by default, no automatic mutation retries. Queries are
+   *  resent once after 1500ms of silence, mirroring the original command queue. */
   minWriteGapMs?: number;
   legacySensor?: LegacySensor;
   /** Must return monotonic milliseconds. Defaults to performance.now(). */
@@ -80,6 +81,8 @@ interface Pending {
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 const asError = (error: unknown): Error =>
   error instanceof Error ? error : new Error(String(error));
+/** Original queue response wait: 1500ms per attempt, queries resend once. */
+const RESPONSE_WAIT_MS = 1500;
 
 /** One instance per device. Connect then initialize before mutation commands. */
 export class BlackMirrorDriver {
@@ -417,6 +420,9 @@ export class BlackMirrorDriver {
         resolve = res;
         reject = rej;
       });
+      // The reply can reject while the transport write is still pending; consume
+      // that rejection here. `await reply` below still rethrows it.
+      reply.catch(() => {});
       const pending: Pending = {
         op,
         code: command,
@@ -429,23 +435,55 @@ export class BlackMirrorDriver {
       this.pending = pending;
       this.lastWrite = this.now();
       this.emit({ type: 'tx', command: name, data: data.slice() });
-      const written = Promise.resolve()
-        .then(() => {
-          this.checkSession(generation);
-          return this.transport.write(data);
-        })
-        .catch((error) => {
-          if (generation === this.generation && !(error instanceof DisconnectedError)) {
-            this.fail(asError(error));
-          }
-          throw error;
-        });
+      const send = (): Promise<void> =>
+        Promise.resolve()
+          .then(() => {
+            this.checkSession(generation);
+            return this.transport.write(data);
+          })
+          .catch((error) => {
+            if (generation === this.generation && !(error instanceof DisconnectedError)) {
+              this.fail(asError(error));
+            }
+            throw error;
+          });
       if (legacy || terminal) {
         resolve(undefined);
       }
       try {
-        const [, response] = await Promise.all([written, reply]);
+        if (op === 2 && !legacy) {
+          // Mirror the original queue: a query waits 1500ms after the transport
+          // write and is resent once when no answer arrived. Matching stays by
+          // op and command, so a late first-attempt answer resolves this query
+          // instead of leaking into a later command. The session-level guard
+          // still ends the session when every attempt stays unanswered.
+          let cancelAttempt = (): void => {};
+          try {
+            const attempt = new Promise<boolean>((res) => {
+              const timer = setTimeout(() => res(false), RESPONSE_WAIT_MS);
+              cancelAttempt = () => {
+                clearTimeout(timer);
+                res(false);
+              };
+            });
+            const answered = await Promise.race([
+              send().then(() => reply.then(() => true)),
+              attempt,
+            ]);
+            if (!answered) {
+              this.checkSession(generation);
+              this.lastWrite = this.now();
+              this.emit({ type: 'tx', command: name, data: data.slice() });
+              await send();
+            }
+          } finally {
+            cancelAttempt();
+          }
+        } else {
+          await send();
+        }
         this.checkSession(generation);
+        const response = await reply;
         return {
           command: name,
           confirmation: legacy || terminal ? 'transport' : 'protocol',
