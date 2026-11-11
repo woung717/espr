@@ -128,7 +128,11 @@ export class BlackMirrorDriver {
     if (options.legacySensor !== undefined) {
       this.selectLegacySensor(options.legacySensor);
     }
-    this.decoder = new FrameDecoder((error) => this.emit({ type: 'error', error }), this.now);
+    this.decoder = new FrameDecoder(
+      (error) => this.emit({ type: 'error', error }),
+      this.now,
+      this.model.rxCrc,
+    );
   }
   get isConnected(): boolean {
     return this.connected;

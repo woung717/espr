@@ -306,7 +306,25 @@ test('capability guards, advanced commands and input validation', async () => {
   assert.deepEqual([...legacy.transport.writes[0]], [11, 3, ...encodeText('한')]);
   await legacy.driver.disconnect();
 });
-test('bad CRC, malformed matching packet and unrelated response never complete a command', async () => {
+test('DOT parses frames with mismatching CRC; the original app skips the DOT CRC branch', async () => {
+  const { driver, transport } = await ready('DOT', { timeoutMs: 25 });
+  const errors = [];
+  driver.onEvent((e) => {
+    if (e.type === 'error') {
+      errors.push(e.error);
+    }
+  });
+  transport.onWrite = () => {
+    const bad = rx(19, [...encodeText('TES017')], 2);
+    bad[bad.length - 1] ^= 1;
+    transport.data(bad);
+  };
+  await driver.getModel();
+  assert.equal(errors.length, 0);
+  await driver.disconnect();
+});
+
+test('BASIC3 reports CRC mismatches but still parses the frame like the original app', async () => {
   const { driver, transport } = await ready('BASIC3', { timeoutMs: 25 });
   const errors = [];
   driver.onEvent((e) => {
@@ -318,11 +336,29 @@ test('bad CRC, malformed matching packet and unrelated response never complete a
     const bad = rx(13, [1], 3);
     bad[bad.length - 1] ^= 1;
     transport.data(bad);
-    transport.data(rx(13, [], 3));
+  };
+  const result = await driver.tare();
+  assert.equal(result.confirmation, 'protocol');
+  assert.equal(errors.length, 1);
+  assert.match(String(errors[0]), /CRC mismatch/);
+  await driver.disconnect();
+});
+
+test('malformed matching packet and unrelated response never complete a command', async () => {
+  const { driver, transport } = await ready('DOT', { timeoutMs: 25 });
+  const errors = [];
+  driver.onEvent((e) => {
+    if (e.type === 'error') {
+      errors.push(e.error);
+    }
+  });
+  transport.onWrite = () => {
+    transport.data(rx(19, [], 3));
     transport.data(rx(2, [1], 3));
   };
-  await assert.rejects(driver.tare(), /timed out/);
-  assert.ok(errors.length >= 3);
+  await assert.rejects(driver.getModel(), /timed out/);
+  assert.ok(errors.length >= 2);
+  await driver.disconnect();
 });
 test('legacy initialization verifies model and requires readable standard information', async () => {
   const transport = new Fake();

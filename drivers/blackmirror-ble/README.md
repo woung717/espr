@@ -63,7 +63,7 @@ Modern signed weight is BE32 and signed flow is BE16. Gram readings use /10 and 
 
 The driver uses monotonic receive timestamps. Device timer seconds do not replace receive timestamps. Unit changes clear previous samples and require readback. Old-session callbacks cannot populate a new session.
 
-Frames validate length and CRC, support split/combined notifications, cap payloads at 1024 bytes, and expire incomplete packets. Native write completion and matching operation/command responses are both required. Default command timeout is 5 s with a conservative 100 ms write interval. Timeout/native failure invalidates the session; reconnect and initialize rather than replaying commands.
+Frames validate length, support split/combined notifications, cap payloads at 1024 bytes, and expire incomplete packets. Receive-side CRC follows the original app per model: DOT skips the CRC check branch entirely, BASIC3/ESPRO log a mismatch and still parse the frame, and the strict codec default (used by tests and legacy paths) drops the frame. Transmitted frames always carry a valid codec CRC. Native write completion and matching operation/command responses are both required. Default command timeout is 5 s with a conservative 100 ms write interval. Timeout/native failure invalidates the session; reconnect and initialize rather than replaying commands.
 
 Discovery uses manufacturer model codes. A shared FFF0 service alone cannot distinguish a scale from a machine. Coordinate one scan and keep device sessions independent. Legacy ACKs establish transport completion only, not confirmed physical changes.
 

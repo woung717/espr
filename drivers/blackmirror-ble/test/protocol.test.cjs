@@ -103,6 +103,34 @@ test('strict CRC corruption, oversized and expired fragments recover', () => {
   assert.equal(errors.length, 3);
   assert.throws(() => decodeFrame(frame.slice(0, -1)));
 });
+test('CRC policy mirrors the original app: DOT skip, BASIC3/ESPRO report, default strict', () => {
+  const frame = rx(19, [...encodeText('TES017')]);
+  const bad = frame.slice();
+  bad[bad.length - 1] ^= 1;
+  const skip = new FrameDecoder(
+    () => {},
+    () => 0,
+    'skip',
+  );
+  assert.equal(skip.push(Uint8Array.from(bad)).length, 1);
+  const reportErrors = [];
+  const report = new FrameDecoder(
+    (error) => reportErrors.push(error),
+    () => 0,
+    'report',
+  );
+  assert.equal(report.push(Uint8Array.from(bad)).length, 1);
+  assert.equal(reportErrors.length, 1);
+  const strictErrors = [];
+  const strict = new FrameDecoder(
+    (error) => strictErrors.push(error),
+    () => 0,
+  );
+  assert.equal(strict.push(Uint8Array.from(bad)).length, 0);
+  assert.equal(strictErrors.length, 1);
+  assert.throws(() => decodeFrame(bad, 'strict'));
+  assert.doesNotThrow(() => decodeFrame(bad, 'skip'));
+});
 test('signed weights, flow, seconds, unknown units and oz conversion divisor', () => {
   const bytes = Buffer.alloc(9);
   bytes.writeInt32BE(-123);

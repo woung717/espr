@@ -12,6 +12,14 @@ export interface Frame {
   command: number;
   payload: Uint8Array;
 }
+/**
+ * Receive-side CRC policy, mirroring the original app:
+ * - 'strict': drop frames whose CRC does not match (legacy path never reaches A5 frames).
+ * - 'skip': DOT — the original app excludes DOT from the CRC check branch entirely.
+ * - 'report': BASIC3/ESPRO — log CRC mismatches but still parse the frame.
+ * Transmitted frames always carry a valid codec CRC regardless of policy.
+ */
+export type CrcPolicy = 'strict' | 'skip' | 'report';
 export function integer(value: number, min: number, max: number, name: string): number {
   if (!Number.isInteger(value) || value < min || value > max) {
     throw new RangeError(`${name}: expected integer ${min}..${max}`);
@@ -47,7 +55,10 @@ export function encodeFrame(
   data[data.length - 1] = crc & 255;
   return data;
 }
-export function decodeFrame(data: Uint8Array): Frame {
+export function decodeFrame(
+  data: Uint8Array,
+  crc: Extract<CrcPolicy, 'strict' | 'skip'> = 'strict',
+): Frame {
   if (data.length < 8 || data[0] !== 0xa5 || data[1] !== 0x5a) {
     throw new ProtocolError('Invalid frame header');
   }
@@ -55,18 +66,27 @@ export function decodeFrame(data: Uint8Array): Frame {
   if (length > 1024 || data.length !== length + 8) {
     throw new ProtocolError('Invalid frame length');
   }
-  if (crc16(data.subarray(0, -2)) !== data[data.length - 2] * 256 + data[data.length - 1]) {
+  if (
+    crc === 'strict' &&
+    crc16(data.subarray(0, -2)) !== data[data.length - 2] * 256 + data[data.length - 1]
+  ) {
     throw new ProtocolError('CRC mismatch');
   }
   return { op: data[2], command: data[3], payload: data.slice(6, -2) };
 }
-/** Bounded stream decoder; strict CRC also for DOT. A partial frame expires after 5 seconds. */
+/**
+ * Bounded stream decoder. CRC handling follows the receiving model's policy:
+ * the original app skips the CRC branch for DOT and keeps parsing BASIC3/ESPRO
+ * frames after logging a mismatch. Structural errors always drop the fragment.
+ * A partial frame expires after 5 seconds.
+ */
 export class FrameDecoder {
   private buffer: number[] = [];
   private since = 0;
   constructor(
     private readonly onError: (error: ProtocolError) => void = () => {},
     private readonly now: () => number = Date.now,
+    private readonly crc: CrcPolicy = 'strict',
   ) {}
   reset(): void {
     this.buffer = [];
@@ -103,7 +123,14 @@ export class FrameDecoder {
           break;
         }
         try {
-          frames.push(decodeFrame(Uint8Array.from(this.buffer.slice(0, length + 8))));
+          const bytes = Uint8Array.from(this.buffer.slice(0, length + 8));
+          if (this.crc === 'report') {
+            const expected = bytes[bytes.length - 2] * 256 + bytes[bytes.length - 1];
+            if (crc16(bytes.subarray(0, -2)) !== expected) {
+              this.onError(new ProtocolError('CRC mismatch'));
+            }
+          }
+          frames.push(decodeFrame(bytes, this.crc === 'strict' ? 'strict' : 'skip'));
           this.buffer.splice(0, length + 8);
         } catch (error) {
           this.buffer.shift();

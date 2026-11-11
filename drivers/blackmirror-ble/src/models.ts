@@ -1,3 +1,5 @@
+import type { CrcPolicy } from './protocol';
+
 export type ModelId = 'OLD_DOUBLE' | 'DOT' | 'BASIC3' | 'ESPRO';
 export type WeightUnit = 'g' | 'oz';
 export interface ModelProfile {
@@ -12,6 +14,8 @@ export interface ModelProfile {
   readonly saturation: boolean;
   readonly brightness: boolean;
   readonly restoreSourceMode: boolean;
+  /** Receive CRC policy from the original app: DOT skips the check, BASIC3/ESPRO report and continue. */
+  readonly rxCrc: CrcPolicy;
 }
 const profiles: Record<ModelId, ModelProfile> = {
   OLD_DOUBLE: {
@@ -25,6 +29,7 @@ const profiles: Record<ModelId, ModelProfile> = {
     saturation: false,
     brightness: false,
     restoreSourceMode: false,
+    rxCrc: 'strict',
   },
   DOT: {
     id: 'DOT',
@@ -38,6 +43,7 @@ const profiles: Record<ModelId, ModelProfile> = {
     saturation: false,
     brightness: false,
     restoreSourceMode: false,
+    rxCrc: 'skip',
   },
   BASIC3: {
     id: 'BASIC3',
@@ -51,6 +57,7 @@ const profiles: Record<ModelId, ModelProfile> = {
     saturation: false,
     brightness: false,
     restoreSourceMode: false,
+    rxCrc: 'report',
   },
   ESPRO: {
     id: 'ESPRO',
@@ -64,6 +71,7 @@ const profiles: Record<ModelId, ModelProfile> = {
     saturation: true,
     brightness: true,
     restoreSourceMode: true,
+    rxCrc: 'report',
   },
 };
 for (const value of Object.values(profiles)) {
