@@ -71,7 +71,7 @@ export class EquipmentSession implements DeviceSession {
     this.nativeSubscription = native.addListener("onEvent", (event) => this.onNative(event))
   }
   private snapshot(): SessionSnapshot {
-    return JSON.parse(JSON.stringify(this.state))
+    return { ...this.state }
   }
   private emit() {
     for (const listener of this.listeners) {
@@ -88,7 +88,11 @@ export class EquipmentSession implements DeviceSession {
   private patch(id: string, patch: Partial<DeviceRecord>) {
     const device = this.device(id)
     if (device) {
-      Object.assign(device, patch)
+      // Replace the record instead of mutating it: untouched devices keep their
+      // identity, and every emit stays a cheap shallow copy.
+      this.state.devices = this.state.devices.map((item) =>
+        item === device ? { ...device, ...patch } : item,
+      )
       this.emit()
     }
   }
@@ -218,7 +222,7 @@ export class EquipmentSession implements DeviceSession {
     let driver: HappyGoDriver | BlackMirrorDriver
     let verified = false
     let unsubscribe: () => void
-    const current = () => this.connections.get(id)?.token === token && this.device(id) === record
+    const current = () => this.connections.get(id)?.token === token && this.device(id) != null
     const disconnected = () => {
       if (!current()) return
       this.patch(id, { ...emptyTelemetry, state: "disconnected" })

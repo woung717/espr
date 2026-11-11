@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { memo, useCallback, useEffect, useMemo, useState } from "react"
 import { Linking, Pressable, ScrollView, StyleSheet, View } from "react-native"
 import { getLocales } from "expo-localization"
 import { useMMKVString } from "react-native-mmkv"
@@ -15,6 +15,7 @@ import {
   MACHINE_MODELS,
   SCALE_MODELS,
   type DeviceModel,
+  type DeviceRecord,
   type DeviceSession,
   type SessionSnapshot,
 } from "../../modules/device-session"
@@ -187,11 +188,94 @@ const empty: SessionSnapshot = {
   devices: [],
 }
 
+/** Live readings card. Only this subtree re-renders when telemetry samples arrive. */
+const RegisteredCard = memo(function RegisteredCard({
+  device,
+  session,
+  busy,
+  t,
+  onConnect,
+}: {
+  device: DeviceRecord
+  session: DeviceSession | null
+  busy: boolean
+  t: typeof en
+  onConnect: (device: DeviceRecord) => void
+}) {
+  const { colors } = useAppTheme().theme
+  const textStyle = { color: colors.text }
+  return (
+    <View style={[styles.card, { borderColor: colors.border }]}>
+      <Text
+        text={`${device.category === "machine" ? t.machine : t.scale} · ${device.model}`}
+        preset="bold"
+        style={textStyle}
+      />
+      <Text text={device.name} style={textStyle} />
+      <Text
+        text={t[device.state]}
+        style={{ color: device.state === "ready" ? colors.tint : colors.textDim }}
+      />
+      {device.state === "ready" ? (
+        <>
+          {device.temperature != null && (
+            <Text
+              text={`${t.temperature}  ${device.temperature} °C`}
+              preset="heading"
+              style={textStyle}
+            />
+          )}
+          {device.weightGrams != null && (
+            <Text
+              text={`${t.weight}  ${device.weightGrams.toFixed(1)} g`}
+              preset="heading"
+              style={textStyle}
+            />
+          )}
+          {device.category === "scale" && device.weightGrams == null && (
+            <Text text={t.waiting} style={textStyle} />
+          )}
+          {device.battery != null && (
+            <Text text={`${t.battery}  ${device.battery}%`} style={textStyle} />
+          )}
+          {(device.charging || device.full) && (
+            <Text text={device.full ? t.charged : t.charging} style={textStyle} />
+          )}
+          {device.machineState != null && (
+            <Text
+              text={`${t.state}  ${t.machineStates[device.machineState] ?? t.notAvailable}`}
+              style={textStyle}
+            />
+          )}
+          {!!device.machineError && (
+            <Text
+              text={t.machineErrors[device.machineError] ?? t.notAvailable}
+              style={{ color: colors.error }}
+            />
+          )}
+          {!!device.overloadRaw && (
+            <Text text={`${t.overload}: ${device.overloadRaw}`} style={{ color: colors.error }} />
+          )}
+          {device.firmware && <Text text={`${t.firmware}  ${device.firmware}`} style={textStyle} />}
+          {device.hardware && <Text text={`${t.hardware}  ${device.hardware}`} style={textStyle} />}
+        </>
+      ) : (
+        <Button text={t.connect} disabled={busy || !session} onPress={() => onConnect(device)} />
+      )}
+    </View>
+  )
+})
+
 export function DevicesScreen({ session = deviceSession }: { session?: DeviceSession | null }) {
   const { theme, themeContext, setThemeContextOverride } = useAppTheme()
   const [language, setLanguage] = useMMKVString("espr.language", storage)
   const [themePreference] = useMMKVString("ignite.themeScheme", storage)
-  const t = (language ?? getLocales()[0]?.languageCode) === "ko" ? ko : en
+  // Resolved once per language change: getLocales() is a synchronous native call
+  // and this screen re-renders at the scale's measurement rate.
+  const t = useMemo(
+    () => ((language ?? getLocales()[0]?.languageCode) === "ko" ? ko : en),
+    [language],
+  )
   const [state, setState] = useState(empty)
   const [adding, setAdding] = useState(false)
   const [selection, setSelection] = useState<Record<string, DeviceModel>>({})
@@ -230,7 +314,7 @@ export function DevicesScreen({ session = deviceSession }: { session?: DeviceSes
     }
   }, [session])
 
-  const act = async (operation: () => Promise<void>) => {
+  const act = useCallback(async (operation: () => Promise<void>) => {
     setActionError(undefined)
     setRequesting(true)
     try {
@@ -240,7 +324,15 @@ export function DevicesScreen({ session = deviceSession }: { session?: DeviceSes
     } finally {
       setRequesting(false)
     }
-  }
+  }, [])
+  const connect = useCallback(
+    (device: DeviceRecord) => {
+      void act(async () => {
+        await session?.register(device.id, device.model)
+      })
+    },
+    [act, session],
+  )
   const scan = () =>
     act(async () => {
       if (!(await requestPermissions())) {
@@ -296,79 +388,14 @@ export function DevicesScreen({ session = deviceSession }: { session?: DeviceSes
           </View>
         )}
         {saved.map((device) => (
-          <View key={device.id} style={[styles.card, { borderColor: colors.border }]}>
-            <Text
-              text={`${device.category === "machine" ? t.machine : t.scale} · ${device.model}`}
-              preset="bold"
-              style={textStyle}
-            />
-            <Text text={device.name} style={textStyle} />
-            <Text
-              text={t[device.state]}
-              style={{ color: device.state === "ready" ? colors.tint : colors.textDim }}
-            />
-            {device.state === "ready" ? (
-              <>
-                {device.temperature != null && (
-                  <Text
-                    text={`${t.temperature}  ${device.temperature} °C`}
-                    preset="heading"
-                    style={textStyle}
-                  />
-                )}
-                {device.weightGrams != null && (
-                  <Text
-                    text={`${t.weight}  ${device.weightGrams.toFixed(1)} g`}
-                    preset="heading"
-                    style={textStyle}
-                  />
-                )}
-                {device.category === "scale" && device.weightGrams == null && (
-                  <Text text={t.waiting} style={textStyle} />
-                )}
-                {device.battery != null && (
-                  <Text text={`${t.battery}  ${device.battery}%`} style={textStyle} />
-                )}
-                {(device.charging || device.full) && (
-                  <Text text={device.full ? t.charged : t.charging} style={textStyle} />
-                )}
-                {device.machineState != null && (
-                  <Text
-                    text={`${t.state}  ${t.machineStates[device.machineState] ?? t.notAvailable}`}
-                    style={textStyle}
-                  />
-                )}
-                {!!device.machineError && (
-                  <Text
-                    text={t.machineErrors[device.machineError] ?? t.notAvailable}
-                    style={{ color: colors.error }}
-                  />
-                )}
-                {!!device.overloadRaw && (
-                  <Text
-                    text={`${t.overload}: ${device.overloadRaw}`}
-                    style={{ color: colors.error }}
-                  />
-                )}
-                {device.firmware && (
-                  <Text text={`${t.firmware}  ${device.firmware}`} style={textStyle} />
-                )}
-                {device.hardware && (
-                  <Text text={`${t.hardware}  ${device.hardware}`} style={textStyle} />
-                )}
-              </>
-            ) : (
-              <Button
-                text={t.connect}
-                disabled={busy || !session}
-                onPress={() =>
-                  act(async () => {
-                    await session?.register(device.id, device.model)
-                  })
-                }
-              />
-            )}
-          </View>
+          <RegisteredCard
+            key={device.id}
+            device={device}
+            session={session}
+            busy={busy}
+            t={t}
+            onConnect={connect}
+          />
         ))}
         {!registerPage && (
           <>
