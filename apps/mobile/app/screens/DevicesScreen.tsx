@@ -12,6 +12,8 @@ import { storage } from "@/utils/storage"
 
 import {
   deviceSession,
+  MACHINE_MODELS,
+  SCALE_MODELS,
   type DeviceModel,
   type DeviceSession,
   type SessionSnapshot,
@@ -400,62 +402,84 @@ export function DevicesScreen({ session = deviceSession }: { session?: DeviceSes
             {state.scanning && (
               <Text text={t.scanning} accessibilityRole="progressbar" style={textStyle} />
             )}
-            {!state.scanning && state.candidates.length === 0 && (
-              <Text text={t.none} style={{ color: colors.textDim }} />
-            )}
-            {state.devices
-              .filter(
+            {(["machine", "scale"] as const).map((category) => {
+              const categoryModels = category === "machine" ? MACHINE_MODELS : SCALE_MODELS
+              const joining = state.devices.filter(
                 (device) =>
-                  !device.registered && !["failed", "disconnected"].includes(device.state),
+                  !device.registered &&
+                  !["failed", "disconnected"].includes(device.state) &&
+                  (categoryModels as readonly string[]).includes(device.model),
               )
-              .map((device) => (
-                <Text
-                  key={device.id}
-                  text={`${device.model} · ${t[device.state]}`}
-                  style={textStyle}
-                />
-              ))}
-            {state.candidates
-              .filter((candidate) => !saved.some((device) => device.id === candidate.id))
-              .map((candidate) => {
-                const model = selection[candidate.id] ?? candidate.models[0]
-                return (
-                  <View key={candidate.id} style={[styles.card, { borderColor: colors.border }]}>
-                    <Text text={candidate.name} preset="bold" style={textStyle} />
-                    <Text text={`${candidate.rssi} dBm`} style={{ color: colors.textDim }} />
-                    <Text text={t.select} style={textStyle} />
-                    <View style={styles.row}>
-                      {candidate.models.map((option) => (
-                        <Pressable
-                          key={option}
-                          accessibilityRole="radio"
-                          accessibilityState={{ checked: model === option }}
-                          accessibilityLabel={option}
-                          disabled={busy}
-                          onPress={() =>
-                            setSelection((current) => ({ ...current, [candidate.id]: option }))
-                          }
-                          style={[
-                            styles.model,
-                            { borderColor: model === option ? colors.tint : colors.border },
-                          ]}
-                        >
-                          <Text text={option} style={textStyle} />
-                        </Pressable>
-                      ))}
-                    </View>
-                    <Button
-                      text={t.save}
-                      disabled={busy || !model || !session}
-                      onPress={() =>
-                        act(async () => {
-                          await session?.register(candidate.id, model)
-                        })
-                      }
+              const cards = state.candidates.filter(
+                (candidate) =>
+                  !saved.some((device) => device.id === candidate.id) &&
+                  candidate.models.some((model) =>
+                    (categoryModels as readonly string[]).includes(model),
+                  ),
+              )
+              return (
+                <View key={category} style={styles.section}>
+                  <Text text={t[category]} preset="subheading" style={textStyle} />
+                  {joining.map((device) => (
+                    <Text
+                      key={device.id}
+                      text={`${device.model} · ${t[device.state]}`}
+                      style={textStyle}
                     />
-                  </View>
-                )
-              })}
+                  ))}
+                  {cards.map((candidate) => {
+                    const options = candidate.models.filter((model) =>
+                      (categoryModels as readonly string[]).includes(model),
+                    )
+                    const chosen = options.includes(selection[candidate.id])
+                      ? selection[candidate.id]
+                      : options[0]
+                    return (
+                      <View
+                        key={candidate.id}
+                        style={[styles.card, { borderColor: colors.border }]}
+                      >
+                        <Text text={candidate.name} preset="bold" style={textStyle} />
+                        <Text text={`${candidate.rssi} dBm`} style={{ color: colors.textDim }} />
+                        <Text text={t.select} style={textStyle} />
+                        <View style={styles.row}>
+                          {options.map((option) => (
+                            <Pressable
+                              key={option}
+                              accessibilityRole="radio"
+                              accessibilityState={{ checked: chosen === option }}
+                              accessibilityLabel={option}
+                              disabled={busy}
+                              onPress={() =>
+                                setSelection((current) => ({ ...current, [candidate.id]: option }))
+                              }
+                              style={[
+                                styles.model,
+                                { borderColor: chosen === option ? colors.tint : colors.border },
+                              ]}
+                            >
+                              <Text text={option} style={textStyle} />
+                            </Pressable>
+                          ))}
+                        </View>
+                        <Button
+                          text={t.save}
+                          disabled={busy || !chosen || !session}
+                          onPress={() =>
+                            act(async () => {
+                              await session?.register(candidate.id, chosen)
+                            })
+                          }
+                        />
+                      </View>
+                    )
+                  })}
+                  {!state.scanning && joining.length === 0 && cards.length === 0 && (
+                    <Text text={t.none} style={{ color: colors.textDim }} />
+                  )}
+                </View>
+              )
+            })}
             {saved.length > 0 && <Button text={t.back} onPress={() => setAdding(false)} />}
           </>
         )}
@@ -470,4 +494,5 @@ const styles = StyleSheet.create({
   header: { gap: 8, marginTop: 20 },
   model: { borderRadius: 10, borderWidth: 2, paddingHorizontal: 14, paddingVertical: 10 },
   row: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  section: { gap: 12 },
 })

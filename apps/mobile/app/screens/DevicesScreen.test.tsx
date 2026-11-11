@@ -5,7 +5,11 @@ import { ThemeProvider } from "@/theme/context"
 import { DevicesScreen } from "./DevicesScreen"
 import type { DeviceSession, SessionSnapshot } from "../../modules/device-session"
 
-jest.mock("../../modules/device-session", () => ({ deviceSession: null }))
+jest.mock("../../modules/device-session", () => ({
+  deviceSession: null,
+  MACHINE_MODELS: ["PCM03", "PCM03S", "PCM03SPRO", "PCM03SMAX"],
+  SCALE_MODELS: ["DOT", "BASIC3", "ESPRO"],
+}))
 
 function nativeSession(initial?: Partial<SessionSnapshot>) {
   let listener: ((state: SessionSnapshot) => void) | undefined
