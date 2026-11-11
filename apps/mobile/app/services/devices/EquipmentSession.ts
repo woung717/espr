@@ -50,6 +50,8 @@ type Connection = {
   unsubscribe: () => void
 }
 const models: readonly string[] = [...MACHINE_MODELS, ...SCALE_MODELS]
+const runningStates: Record<PcmMode, number> = { hotExtraction: 1, hotWater: 5, onlyExtraction: 3 }
+const stoppedStates = new Set([0, 2, 4, 6])
 let sequence = 0
 const emptyTelemetry = Object.freeze({
   appointment: null,
@@ -310,16 +312,11 @@ export class EquipmentSession implements DeviceSession {
           this.patch(id, { temperatureSettings: event.response })
         if (event.type === "response" && event.response.kind === "status") {
           const status = event.response
-          const activeMode: PcmMode | undefined =
-            status.stateCode === 1
-              ? "hotExtraction"
-              : status.stateCode === 3
-                ? "onlyExtraction"
-                : status.stateCode === 5
-                  ? "hotWater"
-                  : undefined
+          const activeMode = (Object.keys(runningStates) as PcmMode[]).find(
+            (mode) => runningStates[mode] === status.stateCode,
+          )
           if (activeMode) this.rememberOperation(id, "running", activeMode)
-          else if ([0, 2, 4, 6].includes(status.stateCode)) this.rememberOperation(id, "idle")
+          else if (stoppedStates.has(status.stateCode)) this.rememberOperation(id, "idle")
           else this.rememberOperation(id, "checkDevice")
           this.patch(id, {
             temperature: status.temperature.value,
@@ -374,7 +371,9 @@ export class EquipmentSession implements DeviceSession {
       if (driver instanceof HappyGoDriver && !driver.status) throw new SessionFailure("invalidData")
       const saved = this.state.devices
         .filter((device) => device.registered && device.id !== id)
-        .map((device) => this.saved(device))
+        .map((device) =>
+          this.saved(device.category === category ? { ...device, selected: false } : device),
+        )
       try {
         this.store.save([
           ...saved,
@@ -383,6 +382,9 @@ export class EquipmentSession implements DeviceSession {
       } catch {
         throw new SessionFailure("storageFailed")
       }
+      this.state.devices = this.state.devices.map((device) =>
+        device.category === category && device.id !== id ? { ...device, selected: false } : device,
+      )
       this.patch(id, { registered: true, selected: true, state: "ready" })
     } catch (error) {
       const reason = sessionErrorCode(error)
@@ -505,7 +507,7 @@ export class EquipmentSession implements DeviceSession {
       try {
         await driver.setWork(true, mode)
         await driver.getDeviceState()
-        const expected = mode === "hotExtraction" ? 1 : mode === "hotWater" ? 5 : 3
+        const expected = runningStates[mode]
         if (driver.status?.stateCode !== expected) throw new SessionFailure("operationUnconfirmed")
       } catch (error) {
         this.rememberOperation(id, "checkDevice")
@@ -520,7 +522,7 @@ export class EquipmentSession implements DeviceSession {
       try {
         await driver.setWork(false, mode)
         await driver.getDeviceState()
-        if (!driver.status || ![0, 2, 4, 6].includes(driver.status.stateCode))
+        if (!driver.status || !stoppedStates.has(driver.status.stateCode))
           throw new SessionFailure("stopUnconfirmed")
       } catch {
         this.rememberOperation(id, "checkDevice")
@@ -667,8 +669,10 @@ export class EquipmentSession implements DeviceSession {
     const driver = this.connections.get(id)?.driver
     if (!(driver instanceof BlackMirrorDriver) || this.device(id)?.state !== "ready")
       throw new SessionFailure("deviceUnavailable")
-    driver.selectLegacySensor(sensor)
+    if (driver.model.id !== "OLD_DOUBLE" || !["total", "down", "up"].includes(sensor))
+      throw new SessionFailure("invalidSetting")
     this.savePatch(id, { sensor, weightGrams: null })
+    driver.selectLegacySensor(sensor)
   }
   async scaleAction(id: string, action: "tare" | "startTimer" | "pauseTimer" | "resetTimer") {
     const driver = this.connections.get(id)?.driver

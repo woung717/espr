@@ -1,0 +1,199 @@
+import { Pressable, StyleSheet, View } from "react-native"
+
+import { Text } from "@/components/Text"
+import { TextField } from "@/components/TextField"
+import { useAppTheme } from "@/theme/context"
+
+import type { DeviceRecord, DeviceSession } from "../../../modules/device-session/types"
+
+export const en = {
+  settings: "Machine settings",
+  start: "Start heated extraction",
+  water: "Start hot water",
+  extract: "Start extraction",
+  stop: "Stop machine",
+  check: "Stop is unconfirmed. Check the machine directly, reconnect, and confirm its state.",
+  refresh: "Read machine state",
+  temperature: "Target temperature",
+  setTemperature: "Set temperature",
+  unit: "Temperature unit",
+  presetName: "Preset name",
+  savePreset: "Save preset",
+  removePreset: "Delete preset",
+  apply: "Apply",
+  pressure: "Extraction pressure",
+  pressureLevels: ["Low", "Medium", "High"],
+  soaking: "Soaking time",
+  standstill: "Standstill time",
+  extraction: "Extraction time",
+  saveParameters: "Save extraction settings",
+  appointment: "Time preset",
+  mode: "Mode",
+  modes: ["Heated extraction", "Hot water", "Extraction"],
+  hour: "Hour",
+  minute: "Minute",
+  silent: "Silent mode",
+  alarm: "Alarm mode",
+  enabled: "Enabled",
+  disabled: "Disabled",
+  sounds: ["Ding dong", "Di di", "Bu gu", "Bi bi"],
+  saveAppointment: "Save time preset",
+  sync: "Synchronize clock",
+  synced: "Clock synchronized",
+  remove: "Unregister",
+  confirmRemove: "Confirm unregister",
+  cancel: "Cancel",
+  sensor: "Measurement sensor",
+  sensors: ["Total", "Lower", "Upper"],
+  tare: "Tare",
+  timerStart: "Start scale timer",
+  timerPause: "Pause scale timer",
+  timerReset: "Reset scale timer",
+  waiting: "Select a sensor to display weight",
+  timer: "Scale timer",
+  appTimer: "App timer",
+  error: "Operation failed. Check the connection and settings.",
+  invalid: "Enter a valid value within the displayed range.",
+  sameTime: "This time is the current minute. The device schedules it for tomorrow.",
+}
+export const ko: typeof en = {
+  settings: "머신 설정",
+  start: "가열 추출 시작",
+  water: "온수 시작",
+  extract: "추출 시작",
+  stop: "머신 정지",
+  check: "정지가 확인되지 않았습니다. 기기를 직접 확인하고 다시 연결하여 상태를 확인하세요.",
+  refresh: "머신 상태 읽기",
+  temperature: "목표 온도",
+  setTemperature: "온도 설정",
+  unit: "온도 단위",
+  presetName: "프리셋 이름",
+  savePreset: "프리셋 저장",
+  removePreset: "프리셋 삭제",
+  apply: "적용",
+  pressure: "추출 압력",
+  pressureLevels: ["낮음", "중간", "높음"],
+  soaking: "침수 시간",
+  standstill: "대기 시간",
+  extraction: "추출 시간",
+  saveParameters: "추출 설정 저장",
+  appointment: "예약",
+  mode: "작동 모드",
+  modes: ["가열 추출", "온수", "추출"],
+  hour: "시",
+  minute: "분",
+  silent: "무음 모드",
+  alarm: "알람 모드",
+  enabled: "사용",
+  disabled: "사용 안 함",
+  sounds: ["딩동", "디디", "뻐꾸기", "비비"],
+  saveAppointment: "예약 저장",
+  sync: "시각 동기화",
+  synced: "시각 동기화 완료",
+  remove: "등록 해제",
+  confirmRemove: "등록 해제 확인",
+  cancel: "취소",
+  sensor: "측정 센서",
+  sensors: ["전체", "하단", "상단"],
+  tare: "영점",
+  timerStart: "저울 타이머 시작",
+  timerPause: "저울 타이머 일시정지",
+  timerReset: "저울 타이머 초기화",
+  waiting: "센서를 선택하면 무게가 표시됩니다",
+  timer: "저울 타이머",
+  appTimer: "앱 타이머",
+  error: "작업에 실패했습니다. 연결과 설정을 확인하세요.",
+  invalid: "표시된 범위 안의 올바른 값을 입력하세요.",
+  sameTime: "현재 시각과 같은 분입니다. 기기에서 내일로 예약됩니다.",
+}
+export function numeric(value: string) {
+  if (!value.trim() || !Number.isFinite(Number(value))) throw new RangeError("Invalid number")
+  return Number(value)
+}
+export function temperature(wire: number, fahrenheit: boolean) {
+  return fahrenheit ? wire : (wire - 32) / 1.8
+}
+
+export function Field({
+  label,
+  value,
+  onChange,
+  disabled = false,
+  numericInput = true,
+}: {
+  label: string
+  value: string
+  onChange: (text: string) => void
+  disabled?: boolean
+  numericInput?: boolean
+}) {
+  const { colors } = useAppTheme().theme
+  return (
+    <View style={styles.column}>
+      <Text text={label} />
+      <TextField
+        accessibilityLabel={label}
+        value={value}
+        onChangeText={onChange}
+        editable={!disabled}
+        keyboardType={numericInput ? "decimal-pad" : "default"}
+        style={[styles.input, { color: colors.text, borderColor: colors.border }]}
+      />
+    </View>
+  )
+}
+export function Choices({
+  label,
+  values,
+  selected,
+  onSelect,
+  disabled,
+}: {
+  label: string
+  values: string[]
+  selected: number
+  onSelect: (index: number) => void
+  disabled?: boolean
+}) {
+  const { colors } = useAppTheme().theme
+  return (
+    <View style={styles.column}>
+      <Text text={label} />
+      <View style={styles.row}>
+        {values.map((value, index) => (
+          <Pressable
+            key={value}
+            accessibilityRole="radio"
+            accessibilityLabel={value}
+            accessibilityState={{ checked: selected === index, disabled }}
+            disabled={disabled}
+            onPress={() => onSelect(index)}
+            style={[
+              styles.choice,
+              { borderColor: selected === index ? colors.tint : colors.border },
+            ]}
+          >
+            <Text text={value} />
+          </Pressable>
+        ))}
+      </View>
+    </View>
+  )
+}
+
+export const styles = StyleSheet.create({
+  choice: { borderRadius: 8, borderWidth: 2, padding: 12 },
+  column: { gap: 12 },
+  input: { borderRadius: 8, borderWidth: 1, minHeight: 48, padding: 12 },
+  row: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+})
+
+export interface ControlProps {
+  device: DeviceRecord
+  session: DeviceSession
+  t: typeof en
+  pending: boolean
+  unavailable: boolean | undefined
+  locked: boolean
+  act: (action: () => Promise<void>) => Promise<void>
+}

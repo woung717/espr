@@ -544,3 +544,44 @@ test("TES08 shows upper-sensor grams and an explicitly app-derived timer that ca
   clock.mockRestore()
   await session.dispose()
 })
+
+test("selecting another saved machine after restart persists exactly one selected record", async () => {
+  const native = new NativePeer()
+  let saved: SavedDevice[] = [
+    { id: "one", name: "One", model: "PCM03SMAX", category: "machine", selected: true },
+    { id: "two", name: "Two", model: "PCM03SMAX", category: "machine", selected: false },
+  ]
+  const session = new EquipmentSession(native, {
+    load: () => saved,
+    save: (records) => {
+      saved = records
+    },
+  })
+  await session.selectDevice("two")
+  expect(saved.filter((device) => device.selected).map((device) => device.id)).toEqual(["two"])
+  await session.dispose()
+})
+
+test("a sensor preference save failure cannot change the live weight source", async () => {
+  const { native, store, session } = setup()
+  native.read = async (_id, _token, _service, characteristic) =>
+    Array.from(characteristic.includes("2a24") ? "TES08" : "TIMEMORE", (c) => c.charCodeAt(0))
+  native.emit({
+    type: "discovery",
+    id: "legacy",
+    name: "Black Mirror",
+    rssi: -40,
+    services: ["181d"],
+  })
+  await session.register("legacy", "OLD_DOUBLE")
+  await session.selectSensor("legacy", "down")
+  store.save.mockImplementation(() => {
+    throw new Error("disk full")
+  })
+  await expect(session.selectSensor("legacy", "up")).rejects.toMatchObject({
+    code: "storageFailed",
+  })
+  native.data("legacy", [16, 232, 3, 0, 0, 88, 2, 0, 0])
+  expect((await session.getState()).devices[0]).toMatchObject({ sensor: "down", weightGrams: 60 })
+  await session.dispose()
+})
