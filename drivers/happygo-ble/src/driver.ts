@@ -412,6 +412,7 @@ export class HappyGoDriver {
     ) {
       const error = new ProtocolError(
         `Selected ${this.model.id}, device reports ${info.response.model}; create a driver with the reported model`,
+        'modelMismatch',
       );
       this.fail(error);
       throw error;

@@ -1,6 +1,12 @@
 /** Independently implemented from HappyGo 1.0.6 ARM64 AOT evidence. */
 export class ProtocolError extends Error {
   override name = 'ProtocolError';
+  constructor(
+    message: string,
+    readonly reason: 'invalidData' | 'modelMismatch' | 'unknownUnit' = 'invalidData',
+  ) {
+    super(message);
+  }
 }
 export function integer(value: number, min: number, max: number, name: string): number {
   if (!Number.isInteger(value) || value < min || value > max) {

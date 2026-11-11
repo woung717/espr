@@ -311,7 +311,10 @@ export class BlackMirrorDriver {
           const response = parseResponse(frame, this.unitTransition ? null : this.unit);
           if (response.kind === 'model' && response.model !== this.model.id) {
             this.fail(
-              new ProtocolError(`Selected ${this.model.id}, device reports ${response.name}`),
+              new ProtocolError(
+                `Selected ${this.model.id}, device reports ${response.name}`,
+                'modelMismatch',
+              ),
             );
             return;
           }
@@ -570,7 +573,7 @@ export class BlackMirrorDriver {
         const info = await this.getDeviceInfo();
         this.checkSession(generation);
         if (modelFromFirmware(info.modelName) !== this.model.id) {
-          throw new ProtocolError(`Expected TES08, received ${info.modelName}`);
+          throw new ProtocolError(`Expected TES08, received ${info.modelName}`, 'modelMismatch');
         }
       } else {
         await this.getModel();
@@ -578,7 +581,7 @@ export class BlackMirrorDriver {
         const result = await this.getUnit();
         this.checkSession(generation);
         if (result.response?.kind !== 'unit' || !result.response.unit) {
-          throw new ProtocolError('Unknown device unit');
+          throw new ProtocolError('Unknown device unit', 'unknownUnit');
         }
         await this.getBattery();
         this.checkSession(generation);

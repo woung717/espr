@@ -2,6 +2,7 @@ import { BlackMirrorDriver, identifyManufacturer, normalizeUuid } from "@espr/bl
 import { HappyGoDriver, identifyAdvertisement } from "@espr/happygo-ble"
 
 import { NativeTransport } from "./NativeTransport"
+import { SessionFailure, sessionErrorCode, nativeErrorCode } from "./SessionFailure"
 import type { BleEvent, NativeBle } from "../../../modules/device-session/NativeBle"
 import type {
   Candidate,
@@ -24,6 +25,20 @@ type Connection = {
 }
 const models: readonly string[] = [...MACHINE_MODELS, ...SCALE_MODELS]
 let sequence = 0
+const emptyTelemetry = Object.freeze({
+  temperature: null,
+  battery: null,
+  charging: null,
+  full: null,
+  weightGrams: null,
+  flowGramsPerSecond: null,
+  timerSeconds: null,
+  receivedAtMs: null,
+  machineState: null,
+  machineError: null,
+  overloadRaw: null,
+  unit: null,
+})
 
 /** Public application session: registration completes only after native readiness, driver verification, and storage. */
 export class EquipmentSession implements DeviceSession {
@@ -110,7 +125,7 @@ export class EquipmentSession implements DeviceSession {
       this.state.bluetoothState = event.bluetoothState
       this.emit()
     } else if (event.type === "scanError") {
-      this.state.error = event.code
+      this.state.error = nativeErrorCode(event.code)
       this.emit()
     } else if (event.type === "discovery") {
       const hint = identifyAdvertisement(event.name)
@@ -203,20 +218,10 @@ export class EquipmentSession implements DeviceSession {
     let driver: HappyGoDriver | BlackMirrorDriver
     let verified = false
     let unsubscribe: () => void
-    const current = () => this.connections.get(id)?.token === token
+    const current = () => this.connections.get(id)?.token === token && this.device(id) === record
     const disconnected = () => {
       if (!current()) return
-      this.patch(id, {
-        state: "disconnected",
-        temperature: null,
-        battery: null,
-        weightGrams: null,
-        flowGramsPerSecond: null,
-        timerSeconds: null,
-        receivedAtMs: null,
-        machineState: null,
-        machineError: null,
-      })
+      this.patch(id, { ...emptyTelemetry, state: "disconnected" })
     }
     if (category === "machine") {
       const machine = new HappyGoDriver(transport, model as (typeof MACHINE_MODELS)[number])
@@ -236,6 +241,8 @@ export class EquipmentSession implements DeviceSession {
           this.patch(id, {
             temperature: status.temperature.value,
             battery: status.batteryValue,
+            charging: status.charging,
+            full: status.full,
             machineState: status.stateCode,
             machineError: status.errorCode,
             receivedAtMs: performance.now(),
@@ -274,48 +281,24 @@ export class EquipmentSession implements DeviceSession {
       if (!current()) return
       this.patch(id, { state: "verifying" })
       await driver.initialize()
-      if (!verified) throw new Error("modelMismatch")
-      if (driver instanceof HappyGoDriver && !driver.status) throw new Error("invalidData")
+      if (!current()) return
+      if (!verified) throw new SessionFailure("modelMismatch")
+      if (driver instanceof HappyGoDriver && !driver.status) throw new SessionFailure("invalidData")
       const saved = this.state.devices
         .filter((device) => device.registered && device.id !== id)
         .map(({ id, name, model, category }) => ({ id, name, model, category }))
       try {
         this.store.save([...saved, { id, name: record.name, model, category }])
       } catch {
-        throw new Error("storageFailed")
+        throw new SessionFailure("storageFailed")
       }
       this.patch(id, { registered: true, state: "ready" })
     } catch (error) {
-      const detail = error instanceof Error ? error.message : String(error)
-      const code =
-        typeof error === "object" && error && "code" in error ? String(error.code) : detail
-      const reason = /Selected .*device reports|modelMismatch/.test(detail)
-        ? "modelMismatch"
-        : /unit/i.test(detail)
-          ? "unknownUnit"
-          : /timeout|timed out/i.test(detail)
-            ? "timeout"
-            : [
-                  "storageFailed",
-                  "pairingFailed",
-                  "unauthorized",
-                  "poweredOff",
-                  "gattUnavailable",
-                  "connectionFailed",
-                  "deviceUnavailable",
-                ].includes(code)
-              ? code
-              : "connectionFailed"
+      const reason = sessionErrorCode(error)
       unsubscribe()
       await driver.disconnect().catch(() => {})
-      this.patch(id, {
-        state: "failed",
-        error: reason,
-        temperature: null,
-        weightGrams: null,
-        flowGramsPerSecond: null,
-        battery: null,
-      })
+      if (!current()) return
+      this.patch(id, { ...emptyTelemetry, state: "failed", error: reason })
       this.state.error = reason
       this.emit()
     }

@@ -1,6 +1,7 @@
 import { encodeFrame as scaleQuery } from "@espr/blackmirror-ble"
 import type { BleTransport } from "@espr/happygo-ble"
 
+import { SessionFailure, nativeErrorCode } from "./SessionFailure"
 import type { NativeBle } from "../../../modules/device-session/NativeBle"
 
 /** One native GATT owner per device. Protocol queues and decoding stay in the driver packages. */
@@ -29,7 +30,9 @@ export class NativeTransport implements BleTransport {
         return
       if (event.type === "data") this.data?.(Uint8Array.from(event.bytes))
       if (event.type === "error" || event.type === "disconnected") {
-        this.failure = new Error(event.type === "error" ? event.code : "disconnected")
+        this.failure = new SessionFailure(
+          nativeErrorCode(event.type === "error" ? event.code : "connectionFailed"),
+        )
         this.error?.(this.failure)
       }
     })

@@ -2,6 +2,23 @@ import ExpoModulesCore
 
 public final class DeviceSessionModule: Module {
     private var central: DeviceCentral?
+
+    private func operate(_ promise: Promise, _ action: @escaping (DeviceCentral) -> Void) {
+        guard let central
+        else { promise.reject("unavailable", "Native transport unavailable"); return }
+        central.queue.async { action(central) }
+    }
+
+    private func completion(_ promise: Promise) -> DeviceCentral.Completion {
+        { error in
+            if let error {
+                promise.reject(error, error)
+            } else {
+                promise.resolve()
+            }
+        }
+    }
+
     public func definition() -> ModuleDefinition {
         Name("DeviceSession")
         Events("onEvent")
@@ -11,25 +28,13 @@ public final class DeviceSessionModule: Module {
             self.central = central
         }
         AsyncFunction("getState") { (promise: Promise) in
-            guard let central = self.central else { promise.reject(
-                "unavailable",
-                "Native transport unavailable"
-            ); return }
-            central.queue.async { promise.resolve(central.snapshot) }
+            self.operate(promise) { promise.resolve($0.snapshot) }
         }
         AsyncFunction("scan") { (promise: Promise) in
-            guard let central = self.central else { promise.reject(
-                "unavailable",
-                "Native transport unavailable"
-            ); return }
-            central.queue.async { central.scan(); promise.resolve() }
+            self.operate(promise) { $0.scan(); promise.resolve() }
         }
         AsyncFunction("stopScan") { (promise: Promise) in
-            guard let central = self.central else { promise.reject(
-                "unavailable",
-                "Native transport unavailable"
-            ); return }
-            central.queue.async { central.stopScan(); promise.resolve() }
+            self.operate(promise) { $0.stopScan(); promise.resolve() }
         }
         AsyncFunction("open") { (
             id: String,
@@ -38,49 +43,28 @@ public final class DeviceSessionModule: Module {
             pairingProbe: [UInt8],
             promise: Promise
         ) in
-            guard let central = self.central else { promise.reject(
-                "unavailable",
-                "Native transport unavailable"
-            ); return }
-            central.queue
-                .async { central.open(
-                    id: id,
-                    requiresBond: requiresBond,
-                    token: token,
-                    pairingProbe: pairingProbe
-                ) { error in
-                    if let error {
-                        promise.reject(error, error)
-                    } else {
-                        promise.resolve()
-                    }
-                } }
+            self.operate(promise) { $0.open(
+                id: id,
+                requiresBond: requiresBond,
+                token: token,
+                pairingProbe: pairingProbe,
+                completion: self.completion(promise)
+            ) }
         }
         AsyncFunction("write") { (id: String, token: String, bytes: [UInt8], promise: Promise) in
-            guard let central = self.central else { promise.reject(
-                "unavailable",
-                "Native transport unavailable"
-            ); return }
-            central.queue.async { central.write(id: id, token: token, bytes: bytes) { error in
-                if let error {
-                    promise.reject(error, error)
-                } else {
-                    promise.resolve()
-                }
-            } }
+            self.operate(promise) { $0.write(
+                id: id,
+                token: token,
+                bytes: bytes,
+                completion: self.completion(promise)
+            ) }
         }
         AsyncFunction("close") { (id: String, token: String, promise: Promise) in
-            guard let central = self.central else { promise.reject(
-                "unavailable",
-                "Native transport unavailable"
-            ); return }
-            central.queue.async { central.close(id: id, token: token) { error in
-                if let error {
-                    promise.reject(error, error)
-                } else {
-                    promise.resolve()
-                }
-            } }
+            self.operate(promise) { $0.close(
+                id: id,
+                token: token,
+                completion: self.completion(promise)
+            ) }
         }
         OnDestroy {
             if let central = self.central {

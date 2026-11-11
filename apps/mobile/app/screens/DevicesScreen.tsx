@@ -54,6 +54,8 @@ const en = {
   temperature: "Temperature",
   weight: "Weight",
   battery: "Battery",
+  charging: "Charging",
+  charged: "Fully charged",
   state: "Device status",
   machineStates: [
     "Standby",
@@ -92,6 +94,7 @@ const en = {
     alreadyRegistered: "This device is already connected.",
     deviceUnavailable: "The device is unavailable. Search again with the device nearby.",
     connectionFailed: "Connection failed. Close other apps using this device and retry.",
+    unsupportedModel: "This model is not supported in the current app.",
     unexpected: "Something went wrong. Check Bluetooth and try again.",
   },
 }
@@ -132,6 +135,8 @@ const ko: typeof en = {
   temperature: "온도",
   weight: "무게",
   battery: "배터리",
+  charging: "충전 중",
+  charged: "충전 완료",
   state: "기기 상태",
   machineStates: [
     "대기",
@@ -169,6 +174,7 @@ const ko: typeof en = {
     alreadyRegistered: "이미 연결된 기기입니다.",
     deviceUnavailable: "기기를 찾을 수 없습니다. 가까이에서 다시 검색하세요.",
     connectionFailed: "연결에 실패했습니다. 이 기기를 사용하는 다른 앱을 닫고 다시 시도하세요.",
+    unsupportedModel: "현재 앱에서 지원하지 않는 모델입니다.",
     unexpected: "문제가 발생했습니다. Bluetooth를 확인하고 다시 시도하세요.",
   },
 }
@@ -320,6 +326,9 @@ export function DevicesScreen({ session = deviceSession }: { session?: DeviceSes
                 )}
                 {device.battery != null && (
                   <Text text={`${t.battery}  ${device.battery}%`} style={textStyle} />
+                )}
+                {(device.charging || device.full) && (
+                  <Text text={device.full ? t.charged : t.charging} style={textStyle} />
                 )}
                 {device.machineState != null && (
                   <Text

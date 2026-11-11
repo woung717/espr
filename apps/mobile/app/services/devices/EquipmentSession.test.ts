@@ -254,3 +254,67 @@ test("concurrent requests cannot open two machines", async () => {
   ).toHaveLength(1)
   await session.dispose()
 })
+
+test("an old failed attempt cannot overwrite a retry while native cleanup finishes", async () => {
+  const { native, session } = setup()
+  let releaseClose!: () => void
+  const closing = new Promise<void>((resolve) => {
+    releaseClose = resolve
+  })
+  let firstWrite!: () => void
+  const writing = new Promise<void>((resolve) => {
+    firstWrite = resolve
+  })
+  const originalWrite = native.write.bind(native)
+  const originalClose = native.close.bind(native)
+  const originalOpen = native.open.bind(native)
+  let first = true
+  native.write = async (id, token, data) => {
+    if (first) {
+      first = false
+      firstWrite()
+      await new Promise<void>(() => {})
+      return
+    }
+    await originalWrite(id, token, data)
+  }
+  native.close = async (id, token) => {
+    await closing
+    await originalClose(id, token)
+  }
+  let secondOpen!: () => void
+  const opened = new Promise<void>((resolve) => {
+    secondOpen = resolve
+  })
+  let releaseOpen!: () => void
+  const opening = new Promise<void>((resolve) => {
+    releaseOpen = resolve
+  })
+  let opens = 0
+  native.open = async (id, bond, token, probe) => {
+    if (++opens === 2) {
+      secondOpen()
+      await opening
+    }
+    await originalOpen(id, bond, token, probe)
+  }
+  native.discover("machine", "machine")
+  const failed = session.register("machine", "PCM03SMAX")
+  await writing
+  native.emit({
+    type: "error",
+    id: "machine",
+    token: native.links.get("machine")!,
+    code: "gattUnavailable",
+  })
+  const retried = session.register("machine", "PCM03SMAX")
+  releaseClose()
+  await opened
+  await failed
+  expect((await session.getState()).devices[0].state).toBe("connecting")
+  expect((await session.getState()).error).toBeUndefined()
+  releaseOpen()
+  await retried
+  expect((await session.getState()).devices[0].state).toBe("ready")
+  await session.dispose()
+})

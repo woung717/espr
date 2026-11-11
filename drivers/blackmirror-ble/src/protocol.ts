@@ -1,5 +1,11 @@
 export class ProtocolError extends Error {
   override name = 'ProtocolError';
+  constructor(
+    message: string,
+    readonly reason: 'invalidData' | 'modelMismatch' | 'unknownUnit' = 'invalidData',
+  ) {
+    super(message);
+  }
 }
 export interface Frame {
   op: number;
