@@ -47,6 +47,8 @@ class DeviceCentral(private val context: Context, private val changed: (Map<Stri
         var waitingBond = false
         var tx: BluetoothGattCharacteristic? = null
         var deadline = SystemClock.elapsedRealtime() + 10000
+        var mtuDone = false
+        var mtuFallback: Runnable? = null
     }
     private fun uuid(short: String) = UUID.fromString("0000$short-0000-1000-8000-00805f9b34fb")
     private fun permitted(): Boolean = if (Build.VERSION.SDK_INT >= 31) {
@@ -222,6 +224,33 @@ class DeviceCentral(private val context: Context, private val changed: (Map<Stri
         }
         emit(mapOf("type" to "disconnected", "id" to id, "token" to link.token))
     }
+
+    /** Matches the original app: negotiate MTU (247, 2s fallback) before registering CCCD. On bonded-device
+     *  reconnects this also lets the security procedure settle before the first protocol writes. */
+    private fun negotiateMtu(gatt: BluetoothGatt) {
+        val id = gatt.device.address
+        val link = links[id] ?: return
+
+        val fallback = Runnable {
+            if (!link.mtuDone && links[id]?.token == link.token) {
+                link.mtuDone = true
+                subscribe(gatt)
+            }
+        }
+        link.mtuFallback = fallback
+        handler.postDelayed(fallback, 2000)
+        try {
+            if (!gatt.requestMtu(247)) {
+                link.mtuDone = true
+                link.mtuFallback?.let { handler.removeCallbacks(it) }
+                subscribe(gatt)
+            }
+        } catch (_: Exception) {
+            link.mtuDone = true
+            link.mtuFallback?.let { handler.removeCallbacks(it) }
+            subscribe(gatt)
+        }
+    }
     private fun subscribe(gatt: BluetoothGatt) {
         val id = gatt.device.address
         val rx = gatt.getService(service)?.getCharacteristic(notify)
@@ -277,7 +306,7 @@ class DeviceCentral(private val context: Context, private val changed: (Map<Stri
                 when (device.bondState) {
                     BluetoothDevice.BOND_BONDED -> {
                         link.waitingBond = false
-                        gatts[device.address]?.let { subscribe(it) }
+                        gatts[device.address]?.let { negotiateMtu(it) }
                     }
 
                     BluetoothDevice.BOND_NONE -> fail(device.address, "pairingFailed")
@@ -335,8 +364,16 @@ class DeviceCentral(private val context: Context, private val changed: (Map<Stri
                     fail(id, "pairingFailed")
                 }
             } else {
-                subscribe(gatt)
+                negotiateMtu(gatt)
             }
+        }
+        override fun onMtuChanged(gatt: BluetoothGatt, mtu: Int, status: Int) = withGatt(gatt) {
+            val id = gatt.device.address
+            val link = links[id] ?: return@withGatt
+            if (link.mtuDone) return@withGatt
+            link.mtuDone = true
+            link.mtuFallback?.let { handler.removeCallbacks(it) }
+            subscribe(gatt)
         }
         override fun onDescriptorWrite(gatt: BluetoothGatt, descriptor: BluetoothGattDescriptor, status: Int) =
             withGatt(gatt) {
