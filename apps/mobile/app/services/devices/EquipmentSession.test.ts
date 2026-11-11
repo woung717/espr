@@ -531,18 +531,22 @@ test("TES08 shows upper-sensor grams and an explicitly app-derived timer that ca
   native.data("legacy", [16, 232, 3, 0, 0, 88, 2, 0, 0])
   expect((await session.getState()).devices[0].weightGrams).toBe(40)
   let now = 1000
-  const clock = jest.spyOn(performance, "now").mockImplementation(() => now)
-  await session.scaleAction("legacy", "startTimer")
-  now = 4500
-  await session.scaleAction("legacy", "pauseTimer")
-  expect((await session.getState()).devices[0]).toMatchObject({
-    timerSeconds: 3.5,
-    timerSource: "app",
-  })
-  await session.scaleAction("legacy", "resetTimer")
-  expect((await session.getState()).devices[0].timerSeconds).toBe(0)
-  clock.mockRestore()
-  await session.dispose()
+  const originalNow = performance.now
+  performance.now = () => now
+  try {
+    await session.scaleAction("legacy", "startTimer")
+    now = 4500
+    await session.scaleAction("legacy", "pauseTimer")
+    expect((await session.getState()).devices[0]).toMatchObject({
+      timerSeconds: 3.5,
+      timerSource: "app",
+    })
+    await session.scaleAction("legacy", "resetTimer")
+    expect((await session.getState()).devices[0].timerSeconds).toBe(0)
+  } finally {
+    performance.now = originalNow
+    await session.dispose()
+  }
 })
 
 test("selecting another saved machine after restart persists exactly one selected record", async () => {

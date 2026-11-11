@@ -30,6 +30,22 @@ The local original-app disassembly of `_DeviceSetPageState` shows pressure label
 
 ## Verification and limits
 
-Targeted session and screen tests use real driver packages over a fake native transport. Android debug assembly succeeds in the configured local SDK environment. TypeScript and native formatting/type checks are run for the final change. Full final check results are recorded after review.
+Targeted session and screen tests use real driver packages over a fake native transport. Android debug assembly succeeds in the configured local SDK environment. TypeScript and native formatting/type checks are run for the final change. The final results are recorded below.
 
 Physical PCM/TES08/modern-scale command behavior and iOS app compilation/signing still require the corresponding hardware and Xcode environment. Device/firmware compatibility is not established by fake transport tests. History/export, modern scale settings/workflows, automatic reconnect, background execution/notification stop and the final hardware matrix belong to T13–T23.
+
+### Final checks — 2026-11-12
+
+- `npm run typecheck`: passed for both drivers and the app.
+- `npm test`: 117 passed (HappyGo 35, Black Mirror 41, mobile 41).
+- `npm run lint` and mobile `format:check`: passed for TypeScript, Kotlin and Swift.
+- Mobile `typecheck:swift`: passed against macOS CoreBluetooth.
+- `expo export --platform android --platform ios`: both Hermes bundles exported.
+- `./gradlew app:assembleDebug -x lint -x test --console=plain`: passed with Gradle 9.0.0; the original resolver failure did not recur. Kotlin lint and application tests ran separately as listed above.
+- `git diff --check`: passed.
+
+### Review
+
+Two independent Standards and Spec reviews used fixed baseline `26bcc63`. Standards identified two maintainability heuristics: repeated PCM state classification and unrelated settings-form state in one component. These were addressed through shared state classification and separate temperature, extraction and appointment forms. Spec identified one P2 selection-persistence error after restart; category selections now save atomically and a regression test reproduces the case. A further sensor-preference failure regression ensures failed persistence cannot change the live sensor source. Follow-up reviews reported zero remaining actionable findings on both axes.
+
+The full test run also exposed clock-mock leakage between tests. The timer test now restores the original clock in `finally`; the subsequent complete suite passes.
