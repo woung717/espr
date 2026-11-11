@@ -38,11 +38,17 @@ class DeviceCentral(private val context: Context, private val changed: (Map<Stri
     private var scanning = false
     private var scanGeneration = 0
     private var stopped = false
-    private val service = uuid("fff0")
-    private val notify = uuid("fff1")
-    private val writeID = uuid("fff2")
     private val cccd = uuid("2902")
-    private class Link(val token: String, val requiresBond: Boolean, var opening: ((String?) -> Unit)?) {
+    private class Link(
+        val token: String,
+        val requiresBond: Boolean,
+        val service: UUID,
+        val notify: UUID,
+        val writeID: UUID,
+        var opening: ((String?) -> Unit)?
+    ) {
+        var reading: ((String?, ByteArray?) -> Unit)? = null
+        var readID: UUID? = null
         var writing: ((String?) -> Unit)? = null
         var waitingBond = false
         var tx: BluetoothGattCharacteristic? = null
@@ -134,7 +140,13 @@ class DeviceCentral(private val context: Context, private val changed: (Map<Stri
             }
         }
     }
-    fun open(id: String, requiresBond: Boolean, token: String, completion: (String?) -> Unit) {
+    fun open(
+        id: String,
+        requiresBond: Boolean,
+        token: String,
+        profile: Map<String, String>,
+        completion: (String?) -> Unit
+    ) {
         if (bluetoothState() != "poweredOn") {
             completion(bluetoothState())
             return
@@ -153,7 +165,15 @@ class DeviceCentral(private val context: Context, private val changed: (Map<Stri
             return
         }
         stopScan()
-        links[id] = Link(token, requiresBond, completion)
+        links[id] =
+            Link(
+                token,
+                requiresBond,
+                UUID.fromString(profile.getValue("service")),
+                UUID.fromString(profile.getValue("notify")),
+                UUID.fromString(profile.getValue("write")),
+                completion
+            )
         try {
             val gatt = device.connectGatt(context, false, callback, BluetoothDevice.TRANSPORT_LE)
             if (gatt == null) fail(id, "connectionFailed") else gatts[id] = gatt
@@ -171,7 +191,7 @@ class DeviceCentral(private val context: Context, private val changed: (Map<Stri
             completion("disconnected")
             return
         }
-        if (link.writing != null) {
+        if (link.writing != null || link.reading != null) {
             completion("writeBusy")
             return
         }
@@ -203,6 +223,43 @@ class DeviceCentral(private val context: Context, private val changed: (Map<Stri
             fail(id, "gattUnavailable")
         }
     }
+    fun read(
+        id: String,
+        token: String,
+        serviceID: String,
+        characteristicID: String,
+        completion: (String?, ByteArray?) -> Unit
+    ) {
+        val link = links[id]
+        val gatt = gatts[id]
+        if (link == null || link.token != token || link.opening != null ||
+            gatt == null
+        ) {
+            completion("disconnected", null)
+            return
+        }
+        if (link.writing != null || link.reading != null) {
+            completion("writeBusy", null)
+            return
+        }
+        val characteristic = gatt.getService(
+            UUID.fromString(serviceID)
+        )?.getCharacteristic(UUID.fromString(characteristicID))
+        if (characteristic == null) {
+            completion("gattUnavailable", null)
+            return
+        }
+        link.reading = completion
+        link.readID = characteristic.uuid
+        link.deadline = SystemClock.elapsedRealtime() + 5000
+        try {
+            if (!gatt.readCharacteristic(characteristic)) fail(id, "gattUnavailable")
+        } catch (
+            _: Exception
+        ) {
+            fail(id, "gattUnavailable")
+        }
+    }
     fun close(id: String, token: String, completion: (String?) -> Unit) {
         if (links[id]?.token == token) finish(id, "disconnected")
         completion(null)
@@ -216,6 +273,7 @@ class DeviceCentral(private val context: Context, private val changed: (Map<Stri
         val link = links.remove(id) ?: return
         link.opening?.invoke(code)
         link.writing?.invoke(code)
+        link.reading?.invoke(code, null)
         gatts.remove(id)?.let {
             try {
                 it.disconnect()
@@ -253,7 +311,8 @@ class DeviceCentral(private val context: Context, private val changed: (Map<Stri
     }
     private fun subscribe(gatt: BluetoothGatt) {
         val id = gatt.device.address
-        val rx = gatt.getService(service)?.getCharacteristic(notify)
+        val link = links[id] ?: return
+        val rx = gatt.getService(link.service)?.getCharacteristic(link.notify)
         val descriptor = rx?.getDescriptor(cccd)
         if (rx == null || descriptor == null) {
             fail(id, "gattUnavailable")
@@ -341,8 +400,8 @@ class DeviceCentral(private val context: Context, private val changed: (Map<Stri
         override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) = withGatt(gatt) {
             val id = gatt.device.address
             val link = links[id] ?: return@withGatt
-            val tx = gatt.getService(service)?.getCharacteristic(writeID)
-            val rx = gatt.getService(service)?.getCharacteristic(notify)
+            val tx = gatt.getService(link.service)?.getCharacteristic(link.writeID)
+            val rx = gatt.getService(link.service)?.getCharacteristic(link.notify)
             val writeMask =
                 BluetoothGattCharacteristic.PROPERTY_WRITE or BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE
             val notifyMask =
@@ -387,12 +446,40 @@ class DeviceCentral(private val context: Context, private val changed: (Map<Stri
                     completion?.invoke(null)
                 }
             }
+        override fun onCharacteristicRead(
+            gatt: BluetoothGatt,
+            characteristic: BluetoothGattCharacteristic,
+            value: ByteArray,
+            status: Int
+        ) = withGatt(gatt) {
+            val link = links[gatt.device.address] ?: return@withGatt
+            if (characteristic.uuid != link.readID) return@withGatt
+            if (status != BluetoothGatt.GATT_SUCCESS) {
+                fail(gatt.device.address, "gattUnavailable")
+            } else {
+                val completion = link.reading
+                link.reading = null
+                link.readID = null
+                completion?.invoke(null, value.copyOf())
+            }
+        }
+        override fun onCharacteristicRead(
+            gatt: BluetoothGatt,
+            characteristic: BluetoothGattCharacteristic,
+            status: Int
+        ) {
+            if (Build.VERSION.SDK_INT <
+                33
+            ) {
+                onCharacteristicRead(gatt, characteristic, characteristic.value?.copyOf() ?: byteArrayOf(), status)
+            }
+        }
         override fun onCharacteristicWrite(
             gatt: BluetoothGatt,
             characteristic: BluetoothGattCharacteristic,
             status: Int
         ) = withGatt(gatt) {
-            if (characteristic.uuid != writeID) return@withGatt
+            if (characteristic.uuid != links[gatt.device.address]?.writeID) return@withGatt
             val id = gatt.device.address
             if (status != BluetoothGatt.GATT_SUCCESS) {
                 fail(id, "gattUnavailable")
@@ -409,7 +496,7 @@ class DeviceCentral(private val context: Context, private val changed: (Map<Stri
         ) {
             val bytes = value.copyOf()
             withGatt(gatt) {
-                if (characteristic.uuid == notify) {
+                if (characteristic.uuid == links[gatt.device.address]?.notify) {
                     links[gatt.device.address]?.let { link ->
                         emit(
                             mapOf(
@@ -435,7 +522,7 @@ class DeviceCentral(private val context: Context, private val changed: (Map<Stri
         override fun run() {
             if (stopped) return
             links.toMap().forEach { (id, link) ->
-                if ((link.opening != null || link.writing != null) &&
+                if ((link.opening != null || link.writing != null || link.reading != null) &&
                     SystemClock.elapsedRealtime() >= link.deadline
                 ) {
                     fail(id, "timeout")

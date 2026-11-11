@@ -11,21 +11,35 @@ final class DeviceCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     private var links: [String: Link] = [:]
     private var scanning = false
     private var scanGeneration = 0
-    private let service = CBUUID(string: "FFF0")
-    private let notify = CBUUID(string: "FFF1")
-    private let writeID = CBUUID(string: "FFF2")
 
     private final class Link {
+        let service: CBUUID
+        let notify: CBUUID
+        let writeID: CBUUID
+        var reading: ((String?, [UInt8]?) -> Void)?
+        var readID: CBUUID?
         let token: String
         let requiresBond: Bool
         let probe: [UInt8]
+        var informationReady: Bool
+        var notificationsReady = false
         var probing = false
         var tx: CBCharacteristic?
         var opening: Completion?
         var writing: Completion?
         var closing: Completion?
         var deadline = ProcessInfo.processInfo.systemUptime + 10
-        init(token: String, requiresBond: Bool, probe: [UInt8], completion: @escaping Completion) {
+        init(
+            token: String,
+            requiresBond: Bool,
+            probe: [UInt8],
+            profile: [String: String],
+            completion: @escaping Completion
+        ) {
+            informationReady = CBUUID(string: profile["service"]!) != CBUUID(string: "181D")
+            service = CBUUID(string: profile["service"]!)
+            notify = CBUUID(string: profile["notify"]!)
+            writeID = CBUUID(string: profile["write"]!)
             self.token = token; self.requiresBond = requiresBond; self
                 .probe = probe; opening = completion
         }
@@ -40,7 +54,8 @@ final class DeviceCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
         clock.setEventHandler { [weak self] in
             guard let self else { return }
             for (id, link) in links
-                where link.opening != nil || link.writing != nil || link.closing != nil
+                where link.opening != nil || link.writing != nil || link.reading != nil || link
+                .closing != nil
             {
                 if ProcessInfo.processInfo.systemUptime >= link
                     .deadline
@@ -106,6 +121,7 @@ final class DeviceCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
         requiresBond: Bool,
         token: String,
         pairingProbe: [UInt8],
+        profile: [String: String],
         completion: @escaping Completion
     ) {
         guard central.state == .poweredOn else { completion(bluetoothState); return }
@@ -120,6 +136,7 @@ final class DeviceCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
             token: token,
             requiresBond: requiresBond,
             probe: pairingProbe,
+            profile: profile,
             completion: completion
         )
         peripheral.delegate = self; central.connect(peripheral)
@@ -129,7 +146,7 @@ final class DeviceCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
         guard let link = links[id], link.token == token, link.opening == nil, link.closing == nil,
               let peripheral = peripherals[id], let tx = link.tx,
               peripheral.state == .connected else { completion("disconnected"); return }
-        guard link.writing == nil else { completion("writeBusy"); return }
+        guard link.writing == nil, link.reading == nil else { completion("writeBusy"); return }
         guard bytes.count <= peripheral.maximumWriteValueLength(for: .withResponse)
         else { completion("frameTooLarge"); return }
         link.writing = completion; link.deadline = ProcessInfo.processInfo.systemUptime + 5
@@ -149,12 +166,38 @@ final class DeviceCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
         }
     }
 
+    func read(
+        id: String,
+        token: String,
+        service: String,
+        characteristic: String,
+        completion: @escaping (String?, [UInt8]?) -> Void
+    ) {
+        guard let link = links[id], link.token == token, link.opening == nil, link.closing == nil,
+              let peripheral = peripherals[id]
+        else { completion(
+            "disconnected",
+            nil
+        ); return }
+        guard link.reading == nil, link.writing == nil else { completion("writeBusy", nil); return }
+        guard let found = peripheral.services?.first(where: { $0.uuid == CBUUID(string: service) })?
+            .characteristics?.first(where: { $0.uuid == CBUUID(string: characteristic) })
+        else { completion(
+            "gattUnavailable",
+            nil
+        ); return }
+        link.readID = found.uuid; link.reading = completion; link.deadline = ProcessInfo.processInfo
+            .systemUptime + 5
+        peripheral.readValue(for: found)
+    }
+
     func close(id: String, token: String, completion: @escaping Completion) {
         guard let link = links[id], link.token == token,
               let peripheral = peripherals[id] else { completion(nil); return }
         guard link.closing == nil else { completion("connectionBusy"); return }
         let opening = link.opening; link.opening = nil; opening?("disconnected")
         let writing = link.writing; link.writing = nil; writing?("disconnected")
+        let reading = link.reading; link.reading = nil; reading?("disconnected", nil)
         link.closing = completion
         link.deadline = ProcessInfo.processInfo.systemUptime + 5
         if peripheral.state == .disconnected {
@@ -169,6 +212,7 @@ final class DeviceCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
         emit(["type": "error", "id": id, "token": link.token, "code": code])
         let opening = link.opening; link.opening = nil; opening?(code)
         let writing = link.writing; link.writing = nil; writing?(code)
+        let reading = link.reading; link.reading = nil; reading?(code, nil)
         if let peripheral = peripherals[id] {
             central.cancelPeripheralConnection(peripheral)
         }
@@ -210,7 +254,8 @@ final class DeviceCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
         guard links[peripheral.identifier.uuidString]?.closing == nil
         else { central.cancelPeripheralConnection(peripheral); return }
-        peripheral.discoverServices([service])
+        guard let link = links[peripheral.identifier.uuidString] else { return }
+        peripheral.discoverServices([link.service, CBUUID(string: "180A")])
     }
 
     func centralManager(
@@ -229,19 +274,23 @@ final class DeviceCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     ) {
         let id = peripheral.identifier.uuidString
         guard let link = links.removeValue(forKey: id) else { return }
+        link.reading?("disconnected", nil)
         link.opening?("disconnected"); link.writing?("disconnected"); link.closing?(nil)
         emit(["type": "disconnected", "id": id, "token": link.token])
     }
 
     func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
         let id = peripheral.identifier.uuidString
-        guard error == nil,
-              let found = peripheral.services?.first(where: { $0.uuid == service })
+        guard let link = links[id], error == nil,
+              let found = peripheral.services?.first(where: { $0.uuid == link.service })
         else { fail(
             id,
             "gattUnavailable"
         ); return }
-        peripheral.discoverCharacteristics([notify, writeID], for: found)
+        peripheral.discoverCharacteristics([link.notify, link.writeID], for: found)
+        if let info = peripheral.services?.first(where: { $0.uuid == CBUUID(string: "180A") }) {
+            peripheral.discoverCharacteristics(nil, for: info)
+        }
     }
 
     func peripheral(
@@ -250,9 +299,19 @@ final class DeviceCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
         error: Error?
     ) {
         let id = peripheral.identifier.uuidString
-        guard let link = links[id], link.opening != nil else { return }
-        guard error == nil, let rx = service.characteristics?.first(where: { $0.uuid == notify }),
-              let tx = service.characteristics?.first(where: { $0.uuid == writeID }),
+        if let link = links[id], service.uuid == CBUUID(string: "180A") {
+            guard error == nil else { fail(id, "gattUnavailable"); return }
+            link.informationReady = true
+            if link.notificationsReady {
+                finishOpening(id, link)
+            }
+            return
+        }
+        guard let link = links[id], service.uuid == link.service,
+              link.opening != nil else { return }
+        guard error == nil,
+              let rx = service.characteristics?.first(where: { $0.uuid == link.notify }),
+              let tx = service.characteristics?.first(where: { $0.uuid == link.writeID }),
               rx.properties.contains(.notify) || rx.properties.contains(.indicate),
               tx.properties.contains(.write) || tx.properties.contains(.writeWithoutResponse)
         else { fail(
@@ -274,7 +333,7 @@ final class DeviceCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
         error: Error?
     ) {
         let id = peripheral.identifier.uuidString
-        guard characteristic.uuid == notify, let link = links[id],
+        guard let link = links[id], characteristic.uuid == link.notify,
               link.opening != nil else { return }
         guard error == nil, characteristic.isNotifying else { fail(id, "pairingFailed"); return }
         if link.requiresBond, !link.probe.isEmpty, let tx = link.tx {
@@ -292,6 +351,8 @@ final class DeviceCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
 
     private func finishOpening(_ id: String, _ link: Link) {
         link.probing = false
+        link.notificationsReady = true
+        guard link.informationReady else { return }
         queue.asyncAfter(deadline: .now() + 0.1) { [weak self, weak link] in
             guard let self, let link, links[id] === link, link.closing == nil else { return }
             let completion = link.opening
@@ -306,7 +367,14 @@ final class DeviceCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
         error: Error?
     ) {
         let id = peripheral.identifier.uuidString
-        guard characteristic.uuid == notify, let link = links[id],
+        if let link = links[id], link.readID == characteristic.uuid, let completion = link.reading {
+            link.reading = nil; link.readID = nil
+            completion(
+                error == nil ? nil : "gattUnavailable",
+                characteristic.value.map { Array($0) }
+            ); return
+        }
+        guard let link = links[id], characteristic.uuid == link.notify,
               link.closing == nil else { return }
         guard error == nil,
               let bytes = characteristic.value else { fail(id, "gattUnavailable"); return }
@@ -324,7 +392,7 @@ final class DeviceCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
         error: Error?
     ) {
         let id = peripheral.identifier.uuidString
-        guard characteristic.uuid == writeID, let link = links[id] else { return }
+        guard let link = links[id], characteristic.uuid == link.writeID else { return }
         guard error == nil else { fail(id, "pairingFailed"); return }
         if link.probing {
             finishOpening(id, link); return

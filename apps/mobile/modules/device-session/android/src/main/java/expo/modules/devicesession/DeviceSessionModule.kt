@@ -36,9 +36,23 @@ class DeviceSessionModule : Module() {
                 requiresBond: Boolean,
                 token: String,
                 pairingProbe: List<Int>,
+                gatt: Map<String, String>,
                 promise: Promise
             ->
-            operate(promise) { it.open(id, requiresBond, token, complete(promise)) }
+            operate(promise) { it.open(id, requiresBond, token, gatt, complete(promise)) }
+        }
+        AsyncFunction("read") { id: String, token: String, service: String, characteristic: String, promise: Promise ->
+            operate(promise) { manager ->
+                manager.read(id, token, service, characteristic) { error, bytes ->
+                    if (error !=
+                        null
+                    ) {
+                        promise.reject(error, error, null)
+                    } else {
+                        promise.resolve(bytes?.map { it.toInt() and 255 })
+                    }
+                }
+            }
         }
         AsyncFunction("write") { id: String, token: String, bytes: List<Int>, promise: Promise ->
             operate(promise) {

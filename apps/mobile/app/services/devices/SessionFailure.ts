@@ -1,4 +1,8 @@
 export const SESSION_ERROR_CODES = [
+  "operationActive",
+  "stopUnconfirmed",
+  "operationUnconfirmed",
+  "invalidSetting",
   "unauthorized",
   "poweredOff",
   "unknown",
@@ -33,6 +37,7 @@ export function nativeErrorCode(value: unknown): SessionErrorCode {
 }
 /** Convert stable codes, driver protocol reasons, and timeout types; never parse exception prose. */
 export function sessionErrorCode(error: unknown): SessionErrorCode {
+  if (error instanceof RangeError || error instanceof TypeError) return "invalidSetting"
   if (error instanceof SessionFailure) return error.code
   if (typeof error === "object" && error) {
     if ("reason" in error) return nativeErrorCode(error.reason)

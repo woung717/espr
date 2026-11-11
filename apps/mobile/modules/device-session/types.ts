@@ -1,7 +1,16 @@
+import type {
+  Appointment,
+  WorkParameters,
+  WorkParameterSettings,
+  TemperatureSettings,
+  TemperatureUnit,
+  PcmMode,
+} from "@espr/happygo-ble"
+
 import type { SessionErrorCode } from "../../app/services/devices/SessionFailure"
 
 export const MACHINE_MODELS = ["PCM03", "PCM03S", "PCM03SPRO", "PCM03SMAX"] as const
-export const SCALE_MODELS = ["DOT", "BASIC3", "ESPRO"] as const
+export const SCALE_MODELS = ["OLD_DOUBLE", "DOT", "BASIC3", "ESPRO"] as const
 export type DeviceModel = (typeof MACHINE_MODELS)[number] | (typeof SCALE_MODELS)[number]
 export interface DeviceRecord {
   id: string
@@ -11,6 +20,17 @@ export interface DeviceRecord {
   registered: boolean
   state: "connecting" | "pairing" | "verifying" | "ready" | "disconnected" | "failed"
   error?: SessionErrorCode
+  appointment?: Appointment | null
+  clockSyncedAt?: string | null
+  workParameters?: WorkParameterSettings | null
+  temperatureSettings?: TemperatureSettings | null
+  temperatureUnit?: TemperatureUnit
+  presets?: { name: string; wire: number }[]
+  operation?: "idle" | "starting" | "running" | "stopping" | "checkDevice"
+  operationMode?: PcmMode
+  commandPending?: boolean
+  selected?: boolean
+  sensor?: "total" | "down" | "up"
   temperature?: number | null
   battery?: number | null
   charging?: boolean | null
@@ -19,6 +39,7 @@ export interface DeviceRecord {
   machineError?: number | null
   weightGrams?: number | null
   flowGramsPerSecond?: number | null
+  timerSource?: "app" | "device" | null
   timerSeconds?: number | null
   overloadRaw?: number | null
   unit?: "g" | "oz" | null
@@ -44,5 +65,23 @@ export interface DeviceSession {
   scan(): Promise<void>
   stopScan(): Promise<void>
   register(id: string, model: DeviceModel): Promise<void>
+  setAppointment(id: string, value: Appointment): Promise<void>
+  syncClock(id: string, date?: Date): Promise<void>
+  setWorkParameters(id: string, parameters: WorkParameters): Promise<void>
+  refreshSettings(id: string): Promise<void>
+  startOperation(id: string, mode: PcmMode): Promise<void>
+  stopOperation(id: string): Promise<void>
+  refreshMachine(id: string): Promise<void>
+  setTemperature(id: string, value: number, unit: TemperatureUnit): Promise<void>
+  setTemperatureUnit(id: string, unit: TemperatureUnit): Promise<void>
+  savePreset(id: string, name: string, value: number, unit: TemperatureUnit): Promise<void>
+  removePreset(id: string, name: string): Promise<void>
+  selectDevice(id: string, model?: DeviceModel): Promise<void>
+  unregister(id: string): Promise<void>
+  selectSensor(id: string, sensor: "total" | "down" | "up"): Promise<void>
+  scaleAction(
+    id: string,
+    action: "tare" | "startTimer" | "pauseTimer" | "resetTimer",
+  ): Promise<void>
   addListener(event: "onState", listener: (state: SessionSnapshot) => void): { remove(): void }
 }

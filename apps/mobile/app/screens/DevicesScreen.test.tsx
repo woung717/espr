@@ -24,6 +24,21 @@ function nativeSession(initial?: Partial<SessionSnapshot>) {
     getState: jest.fn(async () => state),
     scan: jest.fn(async () => {}),
     stopScan: jest.fn(async () => {}),
+    setAppointment: jest.fn(async () => {}),
+    syncClock: jest.fn(async () => {}),
+    setWorkParameters: jest.fn(async () => {}),
+    refreshSettings: jest.fn(async () => {}),
+    startOperation: jest.fn(async () => {}),
+    stopOperation: jest.fn(async () => {}),
+    refreshMachine: jest.fn(async () => {}),
+    setTemperature: jest.fn(async () => {}),
+    setTemperatureUnit: jest.fn(async () => {}),
+    savePreset: jest.fn(async () => {}),
+    removePreset: jest.fn(async () => {}),
+    selectDevice: jest.fn(async () => {}),
+    unregister: jest.fn(async () => {}),
+    selectSensor: jest.fn(async () => {}),
+    scaleAction: jest.fn(async () => {}),
     register: jest.fn(async () => {}),
     addListener: jest.fn((_event, callback) => {
       listener = callback
@@ -65,7 +80,9 @@ test("model selection is sent to the native session before registration complete
   await view.findByText("Hi-t-1")
   fireEvent.press(view.getByLabelText("PCM03SMAX"))
   fireEvent.press(view.getByText("Connect and register"))
-  await waitFor(() => expect(bridge.session.register).toHaveBeenCalledWith("machine", "PCM03SMAX"))
+  await waitFor(() =>
+    expect(bridge.session.selectDevice).toHaveBeenCalledWith("machine", "PCM03SMAX"),
+  )
   expect(view.queryByText("Your brew station")).toBeNull()
   bridge.emit({
     devices: [
@@ -137,4 +154,39 @@ test("machine and scale readings remain visible together and disconnection clear
 test("web or a missing development module provides guidance instead of fake Bluetooth", () => {
   const view = show(null)
   expect(view.getByText(/development build to use Bluetooth/)).toBeTruthy()
+})
+
+test("the home controls start an operation and save a device-bounded temperature", async () => {
+  const bridge = nativeSession({
+    devices: [
+      {
+        id: "machine",
+        name: "Machine",
+        model: "PCM03SMAX",
+        category: "machine",
+        registered: true,
+        state: "ready",
+        operation: "idle",
+        temperatureSettings: {
+          kind: "temperatureSettings",
+          minWire: 100,
+          maxWire: 200,
+          presetWire: 140,
+          raw: new Uint8Array(),
+        },
+      },
+    ],
+  })
+  const view = show(bridge.session)
+  await view.findByText("Your brew station")
+  fireEvent.press(view.getByText("Start extraction"))
+  await waitFor(() =>
+    expect(bridge.session.startOperation).toHaveBeenCalledWith("machine", "onlyExtraction"),
+  )
+  fireEvent.press(view.getByText("Machine settings"))
+  fireEvent.changeText(view.getByLabelText("Target temperature"), "70")
+  fireEvent.press(view.getByText("Set temperature"))
+  await waitFor(() =>
+    expect(bridge.session.setTemperature).toHaveBeenCalledWith("machine", 70, "celsius"),
+  )
 })

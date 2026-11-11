@@ -6,10 +6,12 @@ import { SafeAreaView } from "react-native-safe-area-context"
 
 import { Button } from "@/components/Button"
 import { Text } from "@/components/Text"
+import { sessionErrorCode } from "@/services/devices/SessionFailure"
 import { useAppTheme } from "@/theme/context"
 import { requestPermissions } from "@/utils/requestBluetoothPermissions"
 import { storage } from "@/utils/storage"
 
+import { EquipmentControls } from "./EquipmentControls"
 import {
   deviceSession,
   MACHINE_MODELS,
@@ -80,6 +82,10 @@ const en = {
   overload: "Scale overload report",
   notAvailable: "Not available",
   errors: {
+    operationActive: "Stop the machine and confirm its state before changing equipment.",
+    stopUnconfirmed: "Stop is unconfirmed. Check the machine directly and reconnect.",
+    operationUnconfirmed: "The machine has not confirmed the operation. Read its state.",
+    invalidSetting: "Enter a valid value within the device range.",
     unauthorized: "Allow Bluetooth permissions in Settings, then try again.",
     poweredOff: "Turn on Bluetooth and try again.",
     unknown: "Bluetooth is initializing. Please try again.",
@@ -161,6 +167,10 @@ const ko: typeof en = {
   overload: "저울 과부하 보고",
   notAvailable: "정보 없음",
   errors: {
+    operationActive: "머신을 정지하고 상태를 확인한 뒤 기기를 변경하세요.",
+    stopUnconfirmed: "정지가 확인되지 않았습니다. 기기를 직접 확인하고 다시 연결하세요.",
+    operationUnconfirmed: "기기가 작동을 확인하지 않았습니다. 상태를 다시 읽으세요.",
+    invalidSetting: "기기 범위 안의 올바른 값을 입력하세요.",
     unauthorized: "설정에서 Bluetooth 권한을 허용한 뒤 다시 시도하세요.",
     poweredOff: "Bluetooth를 켜고 다시 시도하세요.",
     unknown: "Bluetooth를 준비하고 있습니다. 잠시 후 다시 시도하세요.",
@@ -195,11 +205,13 @@ const RegisteredCard = memo(function RegisteredCard({
   busy,
   t,
   onConnect,
+  locked,
 }: {
   device: DeviceRecord
   session: DeviceSession | null
   busy: boolean
   t: typeof en
+  locked: boolean
   onConnect: (device: DeviceRecord) => void
 }) {
   const { colors } = useAppTheme().theme
@@ -220,7 +232,7 @@ const RegisteredCard = memo(function RegisteredCard({
         <>
           {device.temperature != null && (
             <Text
-              text={`${t.temperature}  ${device.temperature} °C`}
+              text={`${t.temperature}  ${device.temperatureUnit === "fahrenheit" ? Number((device.temperature * 1.8 + 32).toFixed(1)) : device.temperature} °${device.temperatureUnit === "fahrenheit" ? "F" : "C"}`}
               preset="heading"
               style={textStyle}
             />
@@ -261,6 +273,9 @@ const RegisteredCard = memo(function RegisteredCard({
         </>
       ) : (
         <Button text={t.connect} disabled={busy || !session} onPress={() => onConnect(device)} />
+      )}
+      {session && (
+        <EquipmentControls device={device} session={session} korean={t === ko} locked={locked} />
       )}
     </View>
   )
@@ -319,8 +334,8 @@ export function DevicesScreen({ session = deviceSession }: { session?: DeviceSes
     setRequesting(true)
     try {
       await operation()
-    } catch {
-      setActionError("unexpected")
+    } catch (error) {
+      setActionError(sessionErrorCode(error))
     } finally {
       setRequesting(false)
     }
@@ -328,7 +343,7 @@ export function DevicesScreen({ session = deviceSession }: { session?: DeviceSes
   const connect = useCallback(
     (device: DeviceRecord) => {
       void act(async () => {
-        await session?.register(device.id, device.model)
+        await session?.selectDevice(device.id, device.model)
       })
     },
     [act, session],
@@ -395,6 +410,10 @@ export function DevicesScreen({ session = deviceSession }: { session?: DeviceSes
             busy={busy}
             t={t}
             onConnect={connect}
+            locked={saved.some(
+              (item) =>
+                item.category === "machine" && !!item.operation && item.operation !== "idle",
+            )}
           />
         ))}
         {!registerPage && (
@@ -494,7 +513,7 @@ export function DevicesScreen({ session = deviceSession }: { session?: DeviceSes
                           disabled={busy || !chosen || !session}
                           onPress={() =>
                             act(async () => {
-                              await session?.register(candidate.id, chosen)
+                              await session?.selectDevice(candidate.id, chosen)
                             })
                           }
                         />

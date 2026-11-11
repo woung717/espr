@@ -1,0 +1,35 @@
+# Mobile delivery through T12
+
+The T numbers are the implementation slices agreed in the planning conversation, not GitHub issue numbers. The canonical parent is [GitHub #1](https://github.com/woung717/espr/issues/1). T06 was removed from the agreed scope.
+
+| Slice | Delivered behavior |
+| --- | --- |
+| T01–T05 | Ignite app, PCM registration/status, modern scale registration/native pairing/weight |
+| T07 — Brew with legacy dual-sensor scales | TES08 discovery, model verification through 180A reads, sensor choice, grams, tare and timer commands |
+| T08 — Manage saved machines and scales | Multiple saved records, one connection per category, explicit selection, independent category switching, confirmed unregister |
+| T09 — Set machine temperatures and manage presets | Response-derived bounds, target readback, Celsius/Fahrenheit, persistent named presets |
+| T10 — Start and confirm PCM operations | Heated extraction, hot water, extraction, status-confirmed start/stop, persistent uncertainty lock and recovery |
+| T11 — Configure PCM extraction parameters | Pressure, soaking, standstill and response-dependent extraction setting with bounds and readback |
+| T12 — Schedule machine operations and synchronize clocks | Mode/time/silent/alarm/four sounds/enable, local clock sync, appointment readback |
+
+## Existing fixes inspected at the start
+
+The starting commit was `26bcc63`. It includes the React Native Gradle plugin Foojay resolver patch (0.5.0 to 1.0.0), original-app scale receive CRC policy, Android MTU negotiation before CCCD, a single resend for unanswered scale queries, registration grouping and live-weight render reductions. The patch is maintained through `patch-package` and the app postinstall script.
+
+## Implementation boundaries
+
+All wire commands, decoding, model checks, and protocol queues remain in `drivers/`. Native code accepts the driver's GATT profile and handles OS callbacks, pairing, characteristic reads, writes and notifications. Native code does not parse device protocols. Legacy opening waits for its information-characteristic discovery as well as indication readiness on iOS.
+
+PCM operation status is distinct from command transport completion. A failed or uncertain start/stop leaves equipment changes blocked. Persisted running/uncertain sessions reopen with direct-device-check guidance. Only a fresh standby/completion report releases the lock. Recovery never replays a start, temperature write, or appointment. A saved selection is retained for future reconnection work; this delivery does not automatically connect on launch.
+
+TES08 weight comes from the selected driver-normalized sensor. Upper weight is clamped by the existing driver. No sensor is selected implicitly. TES08 reports no timer value, so its display explicitly identifies an app-derived monotonic timer. Legacy tare/timer commands have transport completion only; they cannot prove execution at the device. The app timer is cleared when its connection ends.
+
+## Original presentation evidence
+
+The local original-app disassembly of `_DeviceSetPageState` shows pressure labels Low/Medium/High; values 0–2 map directly, otherwise the range is split into thirds. `_getWidgetList` displays the unscaled integer; extraction uses scale ten and writes `minimum + index * 10`. No physical pressure/time unit is added to these settings. `_PcmReservePageState` lists Ding dong, Di di, Bu gu and Bi bi in that order, plus silent/alarm choices. This record captures the resolved presentation rules without copying the ignored analysis artifacts into the repository.
+
+## Verification and limits
+
+Targeted session and screen tests use real driver packages over a fake native transport. Android debug assembly succeeds in the configured local SDK environment. TypeScript and native formatting/type checks are run for the final change. Full final check results are recorded after review.
+
+Physical PCM/TES08/modern-scale command behavior and iOS app compilation/signing still require the corresponding hardware and Xcode environment. Device/firmware compatibility is not established by fake transport tests. History/export, modern scale settings/workflows, automatic reconnect, background execution/notification stop and the final hardware matrix belong to T13–T23.

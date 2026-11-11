@@ -41,6 +41,7 @@ public final class DeviceSessionModule: Module {
             requiresBond: Bool,
             token: String,
             pairingProbe: [UInt8],
+            profile: [String: String],
             promise: Promise
         ) in
             self.operate(promise) { $0.open(
@@ -48,8 +49,29 @@ public final class DeviceSessionModule: Module {
                 requiresBond: requiresBond,
                 token: token,
                 pairingProbe: pairingProbe,
+                profile: profile,
                 completion: self.completion(promise)
             ) }
+        }
+        AsyncFunction("read") { (
+            id: String,
+            token: String,
+            service: String,
+            characteristic: String,
+            promise: Promise
+        ) in
+            self.operate(promise) { $0.read(
+                id: id,
+                token: token,
+                service: service,
+                characteristic: characteristic
+            ) { error, bytes in
+                if let error {
+                    promise.reject(error, error)
+                } else {
+                    promise.resolve(bytes)
+                }
+            } }
         }
         AsyncFunction("write") { (id: String, token: String, bytes: [UInt8], promise: Promise) in
             self.operate(promise) { $0.write(

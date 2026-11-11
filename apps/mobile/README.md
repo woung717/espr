@@ -1,6 +1,6 @@
 # espr Mobile
 
-Generated from Ignite 11.5.0 and adapted for T01–T05: PCM registration/status and modern Black Mirror registration/pairing/weight display.
+Generated from Ignite 11.5.0 and adapted for T01–T05 and T07–T12: equipment registration/management, PCM controls/settings, and legacy dual-sensor scale controls.
 
 ## Run
 
@@ -14,11 +14,13 @@ Language defaults to the device language, with Korean/English/system choices. Ap
 
 The app directly imports the local `@espr/happygo-ble` and `@espr/blackmirror-ble` packages. Their protocol implementations and command queues are reused rather than ported.
 
-The Expo transport provides scanning, opening, raw writes/notifications, and closing. Kotlin owns Android bond creation, real bond-state observation, rejection, and timeout. Swift uses a read-only model probe encoded by the existing scale package to allow protected GATT writes to complete system pairing before driver initialization; iOS does not expose Android-style bond creation or enumeration. Native connection callbacks must complete before the driver's connection/initialization proceeds. Actual protected characteristics and pairing behavior still need equipment validation.
+The Expo transport provides scanning, profile-directed GATT opening, raw writes/notifications, standard characteristic reads, and closing. TES08 uses the driver package’s legacy GATT profile and standard 180A information reads without bonding. Kotlin owns Android bond creation, real bond-state observation, rejection, and timeout. Swift uses a read-only model probe encoded by the existing scale package to allow protected GATT writes to complete system pairing before driver initialization; iOS does not expose Android-style bond creation or enumeration. Native connection callbacks must complete before the driver's connection/initialization proceeds. Actual protected characteristics and pairing behavior still need equipment validation.
 
 Each native connection has a token to reject old-connection events in the app. Device-specific failures close only that transport. Removing the TS bonding hook does not remove the native readiness requirement.
 
-Background extraction and notification stop are later tickets. The current registration slice does not claim background extraction guarantees or expose extraction controls.
+PCM controls use explicit user actions. Start/stop require a fresh status read after the command. Unconfirmed operations retain a persisted equipment-change lock; reconnect the same machine and read its state, or stop it again after checking it directly. This is recovery guidance, not proof that a disconnected machine stopped. Background execution, notification stop, and automatic reconnection remain later tickets.
+
+Machine settings expose device-provided temperature and extraction bounds, Celsius/Fahrenheit, local named presets, appointments (mode, time, sound, silent/alarm, enable), and clock synchronization. Appointment saves synchronize the local clock first and read the settings back. TES08 supports explicit sensor selection, tare, and timer commands. Its timer display is labeled as app-derived; legacy commands have transport completion only, since this protocol has no command acknowledgement.
 
 ## Lint and format
 
@@ -49,7 +51,7 @@ npx expo prebuild --no-install
 npx expo export --platform android --platform ios --output-dir .expo/export-check
 ```
 
-Integration tests use the real driver packages with a fake native transport at the public equipment-session seam. They verify model identity, native readiness ordering, initialization, persistence failure, independent connections, units, and late-data suppression. Screen tests verify registration routing, selection, errors, and simultaneous readings.
+Integration tests use the real driver packages with a fake native transport at the public equipment-session seam. They verify model identity, native readiness ordering, initialization, persistence failure, independent connections, units, and late-data suppression. Screen tests verify registration routing, selection, errors, simultaneous readings, and machine controls. Session tests additionally cover equipment switching/removal, preset persistence, range validation/readback, operation safety/restart recovery, scheduling, and TES08 sensor/timer behavior.
 
 `typecheck:swift` checks the OS adapter against CoreBluetooth on macOS; it is not an iOS app build. Android adapter source can be checked with Kotlin and an Android API JAR; the full app requires the Android SDK and Gradle. Expo exports validate JS/Hermes bundles, while prebuild validates native project generation. None of these replace hardware pairing tests.
 

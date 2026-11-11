@@ -4,14 +4,14 @@ An iOS and Android coffee-equipment app built from Ignite 11.5.0, with local Hap
 
 ## Current delivery
 
-T01–T05 provide the app scaffold, PCM machine registration/status, and modern-scale registration/pairing/weight display on both platforms. The app supports one connected machine and one connected scale. Later controls and background extraction are separate deliveries in the [specification](docs/specs/mobile-app.md), published as [GitHub #1](https://github.com/woung717/espr/issues/1).
+T01–T05 and T07–T12 provide registration, saved-equipment management, legacy dual-sensor scale controls, PCM temperature/presets, confirmed start/stop, extraction settings, appointments, and clock synchronization. One machine and one scale can be connected simultaneously. Background execution and automatic reconnection remain later deliveries in the [specification](docs/specs/mobile-app.md), published as [GitHub #1](https://github.com/woung717/espr/issues/1). See the [delivery record](docs/implementation/mobile-through-t12.md) for scope and validation.
 
 | Category | Current app models |
 | --- | --- |
 | Machine | PCM03, PCM03S, PCM03SPRO, PCM03SMAX |
-| Scale | DOT/TES017, BASIC3/TES016, ESPRO/TES015 |
+| Scale | OLD_DOUBLE/TES08, DOT/TES017, BASIC3/TES016, ESPRO/TES015 |
 
-The driver reference also covers the legacy TES08 scale; its app onboarding belongs to a later slice. Real-device compatibility must be recorded separately from implementation coverage.
+Real-device compatibility must be recorded separately from implementation coverage.
 
 ## Setup
 

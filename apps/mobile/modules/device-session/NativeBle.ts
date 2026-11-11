@@ -19,11 +19,23 @@ export type BleEvent =
   | { type: "data"; id: string; token: string; bytes: number[] }
   | { type: "error"; id: string; token: string; code: string }
   | { type: "disconnected"; id: string; token: string }
+export interface GattProfile {
+  service: string
+  notify: string
+  write: string
+}
 export interface NativeBle {
   getState(): Promise<AdapterSnapshot>
   scan(): Promise<void>
   stopScan(): Promise<void>
-  open(id: string, requiresBond: boolean, token: string, pairingProbe: number[]): Promise<void>
+  open(
+    id: string,
+    requiresBond: boolean,
+    token: string,
+    pairingProbe: number[],
+    gatt: GattProfile,
+  ): Promise<void>
+  read(id: string, token: string, service: string, characteristic: string): Promise<number[]>
   write(id: string, token: string, bytes: number[]): Promise<void>
   close(id: string, token: string): Promise<void>
   addListener(event: "onEvent", listener: (event: BleEvent) => void): { remove(): void }

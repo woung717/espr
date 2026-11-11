@@ -28,7 +28,7 @@ Cover all eight models as far as the APK analysis and existing drivers allow. Do
 
 Reproduce original labels, units, conversions, ranges, visibility rules, and controls. Do not blanket-disable features because they were reconstructed through static analysis. Respect unsupported model capabilities and original-app exposure of low-level commands.
 
-Do not invent physical units for pressure or timing fields. Resolve unclear presentation rules through further original-code analysis. Derive extended PCM settings and limits from device responses rather than model names alone.
+Do not invent physical units for pressure or timing fields. Original PCM settings display pressure as Low/Medium/High (0–2 directly, otherwise thirds of the reported range), timing as unscaled numbers, and extraction choices in increments of ten from the reported minimum. Preserve that presentation without introducing bar or second suffixes. Derive extended PCM settings and limits from device responses rather than model names alone.
 
 ## 3. Screens
 

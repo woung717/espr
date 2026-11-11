@@ -13,6 +13,11 @@ class NativePeer implements NativeBle {
   failBond = false
   wrongModel = false
   unit = 0
+  appointment = [0, 8, 30, 0, 0, 1]
+  machineState = 0
+  ignoreWork = false
+  workParameters = [1, 2, 0, 10, 3, 0, 10]
+  target = 140
   reportedMachine = "PCM03SMAX"
   reportedScale = "TES016"
   emit(event: BleEvent) {
@@ -40,6 +45,14 @@ class NativePeer implements NativeBle {
       await this.bondGate
     }
   }
+  async read(
+    _id: string,
+    _token: string,
+    _service: string,
+    _characteristic: string,
+  ): Promise<number[]> {
+    return []
+  }
   async close(id: string, token: string) {
     if (this.links.get(id) === token) this.links.delete(id)
   }
@@ -55,18 +68,27 @@ class NativePeer implements NativeBle {
     this.written.push(bytes)
     if (bytes[0] === 127) {
       const code = bytes[4]
+      if (code === 0x23) this.appointment = bytes.slice(5)
+      if (code === 0x18) {
+        this.workParameters[0] = bytes[5]
+        this.workParameters[1] = bytes[6]
+        this.workParameters[4] = bytes[7]
+        if (bytes.length > 8) this.workParameters[7] = bytes[8]
+      }
+      if (code === 2 && !this.ignoreWork) this.machineState = bytes[6] ? [1, 5, 3][bytes[5]] : 0
+      if (code === 0x16) this.target = bytes[5]
       const project = this.wrongModel ? "unknown" : this.reportedMachine
       const payload =
         code === 8
           ? [0, 1, 65, 1, 66, project.length, ...Array.from(project, (c) => c.charCodeAt(0))]
           : code === 0
-            ? [0, 50, 0, 60, 0, 0]
+            ? [0, 50, 0, 60, this.machineState, 0]
             : code === 0x15
-              ? [200, 100, 140]
+              ? [200, 100, this.target]
               : code === 0x17
-                ? [1, 2, 0, 10, 3, 0, 10]
+                ? this.workParameters
                 : code === 0x24
-                  ? [0, 8, 30, 0, 0, 1]
+                  ? this.appointment
                   : [1]
       this.data(id, [...encodeFrame(code, payload, 126)])
     } else {
@@ -316,5 +338,209 @@ test("an old failed attempt cannot overwrite a retry while native cleanup finish
   releaseOpen()
   await retried
   expect((await session.getState()).devices[0].state).toBe("ready")
+  await session.dispose()
+})
+
+test("TES08 registers without bonding, selects an upper sensor, and controls its own timer", async () => {
+  const { native, session } = setup()
+  native.read = jest.fn(async (_id, _token, _service, characteristic) =>
+    Array.from(characteristic.includes("2a24") ? "TES08" : "TIMEMORE", (c) => c.charCodeAt(0)),
+  )
+  native.emit({
+    type: "discovery",
+    id: "legacy",
+    name: "Black Mirror",
+    rssi: -40,
+    services: ["181d"],
+  })
+  expect((await session.getState()).candidates[0].models).toEqual(["OLD_DOUBLE"])
+  await session.register("legacy", "OLD_DOUBLE")
+  expect((await session.getState()).devices[0]).toMatchObject({ registered: true, state: "ready" })
+  expect(native.pairingProbes).toEqual([])
+  await session.selectSensor("legacy", "up")
+  await session.scaleAction("legacy", "tare")
+  await session.scaleAction("legacy", "startTimer")
+  expect(native.written.slice(-2)).toEqual([[0], [8]])
+  await session.dispose()
+})
+
+test("selecting saved equipment disconnects its category, preserves the scale, and unregisters durably", async () => {
+  const { native, store, session } = setup()
+  native.discover("one", "machine")
+  await session.register("one", "PCM03SMAX")
+  native.discover("scale", "scale")
+  await session.register("scale", "BASIC3")
+  native.discover("two", "machine")
+  await session.selectDevice("two", "PCM03SMAX")
+  expect([...native.links.keys()].sort()).toEqual(["scale", "two"])
+  expect((await session.getState()).devices.filter((d) => d.registered)).toHaveLength(3)
+  await session.selectDevice("one")
+  expect([...native.links.keys()].sort()).toEqual(["one", "scale"])
+  await session.unregister("two")
+  expect((await session.getState()).devices.map((d) => d.id)).toEqual(["scale", "one"])
+  expect(store.save.mock.calls.at(-1)?.[0].map((d) => d.id)).toEqual(["scale", "one"])
+  await session.dispose()
+})
+
+test("temperature writes use device bounds, read back the target, and keep presets across sessions", async () => {
+  const { native, store, session } = setup()
+  native.discover("machine", "machine")
+  await session.register("machine", "PCM03SMAX")
+  await session.setTemperature("machine", 70, "celsius")
+  expect((await session.getState()).devices[0].temperatureSettings?.presetWire).toBe(158)
+  const count = native.written.length
+  await expect(session.setTemperature("machine", 100, "celsius")).rejects.toThrow()
+  expect(native.written).toHaveLength(count)
+  await session.savePreset("machine", "Morning", 70, "celsius")
+  await session.setTemperatureUnit("machine", "fahrenheit")
+  const restored = new EquipmentSession(native, store)
+  expect((await restored.getState()).devices[0]).toMatchObject({
+    temperatureUnit: "fahrenheit",
+    presets: [{ name: "Morning", wire: 158 }],
+  })
+  await session.removePreset("machine", "Morning")
+  expect((await session.getState()).devices[0].presets).toEqual([])
+  await restored.dispose()
+  await session.dispose()
+})
+
+test("machine start and stop require reported state and block equipment changes until stop is confirmed", async () => {
+  const { native, session } = setup()
+  native.discover("machine", "machine")
+  await session.register("machine", "PCM03SMAX")
+  await session.startOperation("machine", "onlyExtraction")
+  expect((await session.getState()).devices[0]).toMatchObject({
+    machineState: 3,
+    operation: "running",
+  })
+  await expect(session.unregister("machine")).rejects.toMatchObject({ code: "operationActive" })
+  native.discover("other", "machine")
+  await expect(session.selectDevice("other", "PCM03SMAX")).rejects.toMatchObject({
+    code: "operationActive",
+  })
+  native.ignoreWork = true
+  await expect(session.stopOperation("machine")).rejects.toMatchObject({ code: "stopUnconfirmed" })
+  expect((await session.getState()).devices[0].operation).toBe("checkDevice")
+  await expect(session.unregister("machine")).rejects.toMatchObject({ code: "operationActive" })
+  native.ignoreWork = false
+  await session.stopOperation("machine")
+  expect((await session.getState()).devices[0]).toMatchObject({
+    machineState: 0,
+    operation: "idle",
+  })
+  await session.unregister("machine")
+  expect((await session.getState()).devices).toEqual([])
+  await session.dispose()
+})
+
+test("PCM extraction settings follow response ranges and expose extended settings only when reported", async () => {
+  const { native, session } = setup()
+  native.discover("machine", "machine")
+  await session.register("machine", "PCM03SMAX")
+  expect((await session.getState()).devices[0].workParameters?.extraction).toBeUndefined()
+  await session.setWorkParameters("machine", { pressure: 2, soaking: 4, standstill: 5 })
+  expect((await session.getState()).devices[0].workParameters?.soaking.value).toBe(4)
+  const writes = native.written.length
+  await expect(
+    session.setWorkParameters("machine", { pressure: 3, soaking: 4, standstill: 5 }),
+  ).rejects.toThrow()
+  expect(native.written).toHaveLength(writes)
+  native.workParameters = [3, 2, 0, 10, 3, 0, 10, 30, 10, 90, 1, 9]
+  await session.refreshSettings("machine")
+  await session.setWorkParameters("machine", {
+    pressure: 5,
+    soaking: 2,
+    standstill: 3,
+    extraction: 50,
+  })
+  expect((await session.getState()).devices[0].workParameters?.extraction?.value).toBe(50)
+  await expect(
+    session.setWorkParameters("machine", {
+      pressure: 5,
+      soaking: 2,
+      standstill: 3,
+      extraction: 55,
+    }),
+  ).rejects.toThrow()
+  await session.dispose()
+})
+
+test("appointment writes synchronize local device time and require matching readback", async () => {
+  const { native, session } = setup()
+  native.discover("machine", "machine")
+  await session.register("machine", "PCM03SMAX")
+  const appointment = {
+    mode: 2,
+    hour: 7,
+    minute: 15,
+    tip: "alarm" as const,
+    beepIndex: 3,
+    enabled: true,
+  }
+  await session.setAppointment("machine", appointment)
+  expect((await session.getState()).devices[0].appointment).toEqual(appointment)
+  expect(native.written.slice(-3).map((bytes) => bytes[4])).toEqual([4, 0x23, 0x24])
+  const before = native.written.length
+  await expect(session.setAppointment("machine", { ...appointment, hour: 24 })).rejects.toThrow()
+  expect(native.written).toHaveLength(before)
+  await session.syncClock("machine", new Date(2026, 10, 12, 13, 14, 15))
+  expect(native.written.at(-1)?.slice(5)).toEqual([4, 11, 12, 6, 13, 14, 15])
+  expect((await session.getState()).devices[0].clockSyncedAt).toBeTruthy()
+  await session.setAppointment("machine", {
+    ...appointment,
+    enabled: false,
+    tip: "silent",
+    beepIndex: 0,
+  })
+  expect((await session.getState()).devices[0].appointment?.enabled).toBe(false)
+  await session.dispose()
+})
+
+test("a disconnected running machine keeps its safety lock after app restart until fresh state is read", async () => {
+  const { native, store, session } = setup()
+  native.discover("machine", "machine")
+  await session.register("machine", "PCM03SMAX")
+  await session.startOperation("machine", "hotWater")
+  native.emit({ type: "disconnected", id: "machine", token: native.links.get("machine")! })
+  expect((await session.getState()).devices[0].operation).toBe("checkDevice")
+  const restored = new EquipmentSession(native, store)
+  await expect(restored.unregister("machine")).rejects.toMatchObject({ code: "operationActive" })
+  await session.dispose()
+  native.machineState = 0
+  await restored.selectDevice("machine")
+  expect((await restored.getState()).devices[0].operation).toBe("idle")
+  await restored.unregister("machine")
+  await restored.dispose()
+})
+
+test("TES08 shows upper-sensor grams and an explicitly app-derived timer that can pause and reset", async () => {
+  const { native, session } = setup()
+  native.read = async (_id, _token, _service, characteristic) =>
+    Array.from(characteristic.includes("2a24") ? "TES08" : "TIMEMORE", (c) => c.charCodeAt(0))
+  native.emit({
+    type: "discovery",
+    id: "legacy",
+    name: "Black Mirror",
+    rssi: -40,
+    services: ["181d"],
+  })
+  await session.register("legacy", "OLD_DOUBLE")
+  native.data("legacy", [16, 232, 3, 0, 0, 88, 2, 0, 0])
+  expect((await session.getState()).devices[0].weightGrams).toBeNull()
+  await session.selectSensor("legacy", "up")
+  native.data("legacy", [16, 232, 3, 0, 0, 88, 2, 0, 0])
+  expect((await session.getState()).devices[0].weightGrams).toBe(40)
+  let now = 1000
+  const clock = jest.spyOn(performance, "now").mockImplementation(() => now)
+  await session.scaleAction("legacy", "startTimer")
+  now = 4500
+  await session.scaleAction("legacy", "pauseTimer")
+  expect((await session.getState()).devices[0]).toMatchObject({
+    timerSeconds: 3.5,
+    timerSource: "app",
+  })
+  await session.scaleAction("legacy", "resetTimer")
+  expect((await session.getState()).devices[0].timerSeconds).toBe(0)
+  clock.mockRestore()
   await session.dispose()
 })
