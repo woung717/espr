@@ -1,0 +1,10 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": {
+    "modules": ["DeviceSessionModule"],
+    "podspecPath": "DeviceSession.podspec"
+  },
+  "android": {
+    "modules": ["expo.modules.devicesession.DeviceSessionModule"]
+  }
+}

@@ -1,0 +1,8 @@
+export type Unsubscribe = () => void;
+/** One transport instance per connected device. Native transport owns GATT completion. */
+export interface BleTransport {
+  open(): Promise<void>;
+  close(): Promise<void>;
+  write(data: Uint8Array): Promise<void>;
+  subscribe(onData: (data: Uint8Array) => void, onError: (error: Error) => void): Unsubscribe;
+}

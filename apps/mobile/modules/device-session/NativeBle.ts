@@ -1,0 +1,33 @@
+import { requireOptionalNativeModule, type NativeModule } from "expo-modules-core"
+
+export interface AdapterSnapshot {
+  scanning: boolean
+  bluetoothState: "poweredOn" | "poweredOff" | "unauthorized" | "unsupported" | "unknown"
+}
+export type BleEvent =
+  | ({ type: "adapter" } & AdapterSnapshot)
+  | {
+      type: "discovery"
+      id: string
+      name: string
+      rssi: number
+      services: string[]
+      manufacturer?: number[] | null
+    }
+  | { type: "scanError"; code: string }
+  | { type: "phase"; id: string; token: string; phase: "pairing" }
+  | { type: "data"; id: string; token: string; bytes: number[] }
+  | { type: "error"; id: string; token: string; code: string }
+  | { type: "disconnected"; id: string; token: string }
+export interface NativeBle {
+  getState(): Promise<AdapterSnapshot>
+  scan(): Promise<void>
+  stopScan(): Promise<void>
+  open(id: string, requiresBond: boolean, token: string, pairingProbe: number[]): Promise<void>
+  write(id: string, token: string, bytes: number[]): Promise<void>
+  close(id: string, token: string): Promise<void>
+  addListener(event: "onEvent", listener: (event: BleEvent) => void): { remove(): void }
+}
+export const nativeBle = requireOptionalNativeModule<
+  NativeModule<{ onEvent: (event: BleEvent) => void }> & NativeBle
+>("DeviceSession")

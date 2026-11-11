@@ -1,0 +1,64 @@
+# HappyGo PCM BLE Driver
+
+An independent TypeScript implementation based on static analysis of HappyGo 1.0.6. Supported machine profiles are PCM03, PCM03S, PCM03SPRO, and PCM03SMAX. Implementation coverage is not physical-device certification; native builds and real equipment behavior still require validation.
+
+## Responsibilities
+
+The package owns command encoding, response parsing, checksums, fragmentation, model capabilities, and the per-device command queue. The app supplies a `BleTransport` whose `open()` completes native BLE discovery, notification readiness, and any OS pairing. Android Kotlin and iOS Swift own OS connection and pairing behavior. Drivers do not implement bonding.
+
+The core import does not load a native BLE library. The optional `ble-plx` export remains a GATT adapter for hosts that already manage OS readiness. Do not connect the app's native transport and another adapter to the same device simultaneously.
+
+## Checks
+
+```sh
+npm ci --legacy-peer-deps
+npm test
+npm run check
+npm run lint
+```
+
+## Native transport integration
+
+```ts
+import { HappyGoDriver } from '@espr/happygo-ble';
+
+// nativeTransport implements open, close, write, and subscribe.
+const driver = new HappyGoDriver(nativeTransport, 'PCM03SMAX');
+const unsubscribe = driver.onEvent((event) => {
+  if (event.type === 'response' && event.response.kind === 'status') {
+    console.log(event.response.temperature, event.response.state);
+  }
+});
+await driver.connect();
+await driver.initialize();
+// Invoke mutations only from the corresponding user action.
+await driver.setTemperature(60, 'celsius');
+await driver.setWork(true, 'hotExtraction');
+await driver.setWork(false, 'hotExtraction');
+unsubscribe();
+await driver.disconnect();
+```
+
+## Device behavior and API
+
+- `connect`, `disconnect`, and `initialize` establish a fresh device session. Initialization reads information, temperature limits, work parameters, status, appointments, and today's counts. Clock synchronization is optional.
+- `getDeviceInfo` reports hardware/firmware versions, raw project information, and a recognized model when available. Bootloader advertisements are not normal machine connections.
+- `getDeviceState` and status events expose current Celsius temperature, battery, charging, operating state, and device errors.
+- `setTemperature` accepts Celsius or Fahrenheit; settings use rounded integer Fahrenheit on the wire. Bounds come from `getTemperatureSettings`, queried before setting when necessary.
+- `setWork` requires a PCM mode: `hotExtraction`, `hotWater`, or `onlyExtraction`. Stop with the same mode used to start. Verify the physical mode mapping against equipment.
+- `getWorkParameters` and `setWorkParameters` cover pressure selection, soaking, standstill, and optional extraction values. Detect the three- or four-byte settings variant from responses, not PRO/MAX names. Values are wire values; do not invent bar or time units. Writes validate response-provided limits and read back settings.
+- `getAppointment`, `setAppointment`, and `syncTime` support original device scheduling. Appointments contain mode 0–2, hour, minute, silent/alarm behavior, beep index, and enabled state.
+- `getTodayCups` and `getHistory` expose device counts. Preserve the raw two-byte history header and day offsets.
+- `clearHistory` and `resetSettings` are explicit destructive commands and are never automatic initialization actions.
+
+## Queue and failure contract
+
+Wait for both native write completion and the complete matching response. An uninterpreted ACK is not proof of physical success. Confirm settings and operating state separately.
+
+Each device has one active command, a minimum 20 ms write interval, and a default 5 s command timeout. Timeout, native error, or disconnection rejects active/queued work and invalidates the session. Reconnect and initialize; do not replay operating or destructive commands automatically.
+
+RX framing is independent of notification boundaries. Validate lengths and checksums, keep command fragments separate, expire incomplete assemblies, and limit aggregate size. Normal commands fit the default ATT payload. Preserve platform device IDs rather than assuming MAC addresses on iOS.
+
+Tests use independently reconstructed vectors and fake transport/native adapters. They cover all four models, stream corruption, fragmentation, settings bounds, queue timing, write/response ordering, cancellation, and late callbacks. They are not recorded hardware sessions.
+
+OTA, accounts, host UI, OS pairing, background service policies, and automatic machine stopping are outside this package. The app specification defines which host features are in scope.

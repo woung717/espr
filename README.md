@@ -1,0 +1,56 @@
+# espr
+
+An iOS and Android coffee-equipment app built from Ignite 11.5.0, with local HappyGo PCM and TIMEMORE Black Mirror driver packages.
+
+## Current delivery
+
+T01–T05 provide the app scaffold, PCM machine registration/status, and modern-scale registration/pairing/weight display on both platforms. The app supports one connected machine and one connected scale. Later controls and background extraction are separate deliveries in the [specification](docs/specs/mobile-app.md), published as [GitHub #1](https://github.com/woung717/espr/issues/1).
+
+| Category | Current app models |
+| --- | --- |
+| Machine | PCM03, PCM03S, PCM03SPRO, PCM03SMAX |
+| Scale | DOT/TES017, BASIC3/TES016, ESPRO/TES015 |
+
+The driver reference also covers the legacy TES08 scale; its app onboarding belongs to a later slice. Real-device compatibility must be recorded separately from implementation coverage.
+
+## Setup
+
+Use Node 22 and npm. The native app requires Xcode for iOS, or a JDK and Android SDK for Android.
+
+```sh
+npm run bootstrap
+npm run typecheck
+npm test
+cd apps/mobile
+npm run ios
+# Or: npm run android
+```
+
+Bootstrap installs locked dependencies, builds the local driver packages, and installs the app. Native code is maintained as a local Expo module and generated through Expo prebuild. Use a development build; Expo Go cannot load the custom BLE transport. Generated platform projects, dependency folders, and build products are ignored.
+
+For Python helper work, use one root environment:
+
+```sh
+python3 -m venv .venv
+.venv/bin/python --version
+```
+
+## Code checks
+
+```sh
+npm run typecheck
+npm test
+npm run lint
+npm run format
+```
+
+The app uses ESLint/Prettier for TypeScript, ktlint 1.8.0 for Kotlin, and SwiftFormat 0.64.6 for Swift. Native formatter downloads are version-pinned and SHA-256 checked. Kotlin checks need Java; the bundled SwiftFormat artifact currently requires macOS. Individual commands and verification details are in the [mobile README](apps/mobile/README.md).
+
+## Architecture
+
+- `drivers/`: device command encoding, response parsing, initialization, units, and queues.
+- `apps/mobile/`: Ignite UI, registration/persistence, and driver-backed equipment sessions.
+- The local Expo module owns OS BLE/GATT connections and bond readiness. It transports bytes without duplicating device protocols.
+- [Agent configuration](AGENTS.md) defines repository language and tracker conventions.
+
+Historical reverse-engineering artifacts remain local in the ignored analysis directory. Original APK/XAPK and firmware inputs are versioned in `bins/`. Tool environments, caches, and `.venv` are also excluded from commits.

@@ -1,0 +1,15 @@
+{
+  "name": "espr-workspace",
+  "private": true,
+  "scripts": {
+    "bootstrap": "npm --prefix drivers/happygo-ble ci --legacy-peer-deps && npm --prefix drivers/blackmirror-ble ci --legacy-peer-deps && npm --prefix drivers/happygo-ble run build && npm --prefix drivers/blackmirror-ble run build && npm --prefix apps/mobile ci --legacy-peer-deps",
+    "typecheck": "npm --prefix drivers/happygo-ble run check && npm --prefix drivers/blackmirror-ble run check && npm --prefix apps/mobile run compile",
+    "test:reference": "npm --prefix drivers/happygo-ble test && npm --prefix drivers/blackmirror-ble test",
+    "test": "npm run test:reference && npm --prefix apps/mobile test -- --runInBand",
+    "lint": "npm --prefix apps/mobile run lint",
+    "format": "npm --prefix apps/mobile run format"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

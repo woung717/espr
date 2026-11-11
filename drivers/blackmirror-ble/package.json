@@ -1,0 +1,48 @@
+{
+  "name": "@espr/blackmirror-ble",
+  "version": "0.1.0",
+  "private": true,
+  "description": "TIMEMORE Black Mirror BLE protocol drivers for DOT, BASIC3, ESPRO and legacy TES08",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "react-native": "src/index.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "react-native": "./src/index.ts",
+      "default": "./dist/index.js"
+    },
+    "./ble-plx": {
+      "types": "./dist/ble-plx.d.ts",
+      "react-native": "./src/ble-plx.ts",
+      "default": "./dist/ble-plx.js"
+    }
+  },
+  "files": [
+    "src",
+    "dist",
+    "README.md",
+    "examples"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "npm run build && node --test test/*.test.cjs",
+    "check": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.examples.json",
+    "lint": "biome check . --error-on-warnings",
+    "lint:fix": "biome check . --write",
+    "format": "biome format . --write"
+  },
+  "peerDependencies": {
+    "react-native-ble-plx": "^3.5.1"
+  },
+  "peerDependenciesMeta": {
+    "react-native-ble-plx": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.6",
+    "react-native-ble-plx": "3.5.1",
+    "typescript": "5.9.3"
+  }
+}

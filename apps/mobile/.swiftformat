@@ -1,0 +1,7 @@
+--swiftversion 5.9
+--indent 4
+--maxwidth 100
+--wraparguments before-first
+--wrapparameters before-first
+--exclude **/.build/**
+--header ignore

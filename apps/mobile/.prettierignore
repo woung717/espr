@@ -1,0 +1,14 @@
+node_modules
+ios
+android
+.expo
+.vscode
+ignite/ignite.json
+package.json
+.eslintignore
+*.ejs
+
+.cache/
+modules/device-session/.build/
+modules/device-session/tests/vectors.json
+package-lock.json

@@ -1,0 +1,28 @@
+name: Checks
+on:
+  push:
+  pull_request:
+jobs:
+  checks:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: |
+            apps/mobile/package-lock.json
+            drivers/happygo-ble/package-lock.json
+            drivers/blackmirror-ble/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - run: npm run bootstrap
+      - run: npm run typecheck
+      - run: npm --prefix drivers/happygo-ble run lint
+      - run: npm --prefix drivers/blackmirror-ble run lint
+      - run: npm run lint
+      - run: npm test
+      - run: npm --prefix apps/mobile run typecheck:swift
