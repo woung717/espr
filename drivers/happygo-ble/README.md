@@ -41,10 +41,10 @@ await driver.disconnect();
 
 ## Device behavior and API
 
-- `connect`, `disconnect`, and `initialize` establish a fresh device session. Initialization reads information, temperature limits, work parameters, status, appointments, and today's counts. Clock synchronization is optional.
+- `connect`, `disconnect`, and `initialize` establish a fresh device session. Initialization reads information, temperature limits, work parameters, status, appointments, and today's counts. Clock synchronization is optional in the standalone driver; the mobile app enables it because observed PCM firmware does not emit live status until its clock is synchronized. Pass `detectModel: true` to initialization to adopt the verified project profile rather than requiring a user-supplied model. The observed `PCM03SMAXP` project is preserved as its own identifier, not guessed as another model.
 - `getDeviceInfo` reports hardware/firmware versions, raw project information, and a recognized model when available. Bootloader advertisements are not normal machine connections.
 - `getDeviceState` and status events expose current Celsius temperature, battery, charging, operating state, and device errors.
-- `setTemperature` accepts Celsius or Fahrenheit; settings use rounded integer Fahrenheit on the wire. Bounds come from `getTemperatureSettings`, queried before setting when necessary.
+- `setTemperature` accepts Celsius or Fahrenheit; settings use rounded integer Fahrenheit on the wire. Bounds come from `getTemperatureSettings`, queried before setting when necessary. Its response is `[minF, maxF, presetF]`, confirmed against a physical PCM response; the first two bytes must not be reversed.
 - `setWork` requires a PCM mode: `hotExtraction`, `hotWater`, or `onlyExtraction`. Stop with the same mode used to start. Verify the physical mode mapping against equipment.
 - `getWorkParameters` and `setWorkParameters` cover pressure selection, soaking, standstill, and optional extraction values. Detect the three- or four-byte settings variant from responses, not PRO/MAX names. Values are wire values; do not invent bar or time units. Writes validate response-provided limits and read back settings.
 - `getAppointment`, `setAppointment`, and `syncTime` support original device scheduling. Appointments contain mode 0–2, hour, minute, silent/alarm behavior, beep index, and enabled state.

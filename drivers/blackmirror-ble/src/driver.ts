@@ -86,7 +86,11 @@ const RESPONSE_WAIT_MS = 1500;
 
 /** One instance per device. Connect then initialize before mutation commands. */
 export class BlackMirrorDriver {
-  readonly model: ModelProfile;
+  private modelProfile: ModelProfile;
+  private detectingModel = false;
+  get model(): ModelProfile {
+    return this.modelProfile;
+  }
   private listeners = new Set<(event: DriverEvent) => void>();
   private connected = false;
   private ready = false;
@@ -112,7 +116,7 @@ export class BlackMirrorDriver {
     model: ModelId,
     options: DriverOptions = {},
   ) {
-    this.model = profile(model);
+    this.modelProfile = profile(model);
     if (transport.model !== undefined && transport.model !== model) {
       throw new Error('Transport/driver model mismatch');
     }
@@ -316,6 +320,16 @@ export class BlackMirrorDriver {
         }
         try {
           const response = parseResponse(frame, this.unitTransition ? null : this.unit);
+          if (
+            response.kind === 'model' &&
+            this.detectingModel &&
+            response.model &&
+            profile(response.model).family === '2025'
+          ) {
+            this.modelProfile = profile(response.model);
+            this.decoder.setCrcPolicy(this.model.rxCrc);
+            this.detectingModel = false;
+          }
           if (response.kind === 'model' && response.model !== this.model.id) {
             this.fail(
               new ProtocolError(
@@ -602,7 +616,7 @@ export class BlackMirrorDriver {
       firmware: fields[3],
     };
   }
-  async initialize(): Promise<void> {
+  async initialize(options: { detectModel?: boolean } = {}): Promise<void> {
     if (this.initializing) {
       throw new Error('Initialization in progress');
     }
@@ -618,6 +632,7 @@ export class BlackMirrorDriver {
           throw new ProtocolError(`Expected TES08, received ${info.modelName}`, 'modelMismatch');
         }
       } else {
+        this.detectingModel = options.detectModel ?? false;
         await this.getModel();
         this.checkSession(generation);
         const result = await this.getUnit();
@@ -643,6 +658,7 @@ export class BlackMirrorDriver {
       }
       throw error;
     } finally {
+      this.detectingModel = false;
       this.initializing = false;
     }
   }

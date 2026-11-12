@@ -102,7 +102,7 @@ test('protocol fragments kept separate per command, orphan/expiry/overflow rejec
 });
 
 test('all known model profiles and no suffix-based exact model guess', () => {
-  assert.equal(d.MODEL_IDS.length, 4);
+  assert.equal(d.MODEL_IDS.length, 5);
   for (const id of d.MODEL_IDS) {
     assert.equal(d.profile(id).family, 'pcm');
   }
@@ -110,6 +110,7 @@ test('all known model profiles and no suffix-based exact model guess', () => {
   assert.equal(d.identifyAdvertisement('BL_PCM03').family, 'bootloader');
   assert.equal(d.identifyAdvertisement('Unrelated'), undefined);
   assert.equal(d.identifyProject('PCM03SMAX'), 'PCM03SMAX');
+  assert.equal(d.identifyProject('PCM03SMAXP'), 'PCM03SMAXP');
   assert.throws(() => d.profile('UNKNOWN'));
 });
 

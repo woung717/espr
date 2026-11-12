@@ -44,7 +44,7 @@ function automatic(data, t) {
   } else if (c === 0) {
     t.rx(c, [0, 50, 0, 60, 0, 0, 0, 140]);
   } else if (c === 0x15) {
-    t.rx(c, [200, 100, 140]);
+    t.rx(c, [100, 200, 140]);
   } else if (c === 0x17) {
     t.rx(c, [1, 2, 0, 10, 3, 0, 10, 60, 30, 180, 0, 2]);
   } else if (c === 0x24 || c === 5) {
@@ -342,4 +342,21 @@ test('short history response remains an uninterpreted receipt', async () => {
   await d.connect();
   assert.equal((await d.clearHistory()).response.kind, 'uninterpreted');
   await d.disconnect();
+});
+
+test('captured PCM temperature settings complete the query with minimum before maximum', async () => {
+  const transport = new FakeTransport((_bytes, peer) => {
+    peer.data(Uint8Array.from([126, 0, 8, 144, 21, 100, 204, 197]));
+  });
+  const driver = new HappyGoDriver(transport, 'PCM03SMAX', { timeoutMs: 50 });
+  await driver.connect();
+  try {
+    const result = await driver.getTemperatureSettings();
+    assert.equal(result.response.kind, 'temperatureSettings');
+    assert.equal(result.response.minWire, 100);
+    assert.equal(result.response.maxWire, 204);
+    assert.equal(result.response.presetWire, 197);
+  } finally {
+    await driver.disconnect();
+  }
 });

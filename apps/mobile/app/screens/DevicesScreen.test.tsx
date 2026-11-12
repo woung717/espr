@@ -21,6 +21,7 @@ function nativeSession(initial?: Partial<SessionSnapshot>) {
     ...initial,
   }
   const session: DeviceSession = {
+    resume: jest.fn(async () => {}),
     getState: jest.fn(async () => state),
     scan: jest.fn(async () => {}),
     stopScan: jest.fn(async () => {}),
@@ -72,17 +73,15 @@ test("an empty registration screen searches through the native session", async (
   await waitFor(() => expect(bridge.session.scan).toHaveBeenCalledTimes(1))
 })
 
-test("model selection is sent to the native session before registration completes", async () => {
+test("registration asks the session to detect the model instead of presenting a model picker", async () => {
   const bridge = nativeSession({
     candidates: [{ id: "machine", name: "Hi-t-1", rssi: -42, models: ["PCM03", "PCM03SMAX"] }],
   })
   const view = show(bridge.session)
   await view.findByText("Hi-t-1")
-  fireEvent.press(view.getByLabelText("PCM03SMAX"))
+  expect(view.queryByLabelText("PCM03SMAX")).toBeNull()
   fireEvent.press(view.getByText("Connect and register"))
-  await waitFor(() =>
-    expect(bridge.session.selectDevice).toHaveBeenCalledWith("machine", "PCM03SMAX"),
-  )
+  await waitFor(() => expect(bridge.session.selectDevice).toHaveBeenCalledWith("machine"))
   expect(view.queryByText("Your brew station")).toBeNull()
   bridge.emit({
     devices: [
@@ -120,7 +119,7 @@ test("a mismatched model stays on registration and offers an actionable error", 
     ],
   })
   expect(view.getByText("Connect your equipment")).toBeTruthy()
-  expect(view.getByText(/does not match the selected model/)).toBeTruthy()
+  expect(view.getByText(/model could not be verified/)).toBeTruthy()
 })
 
 test("machine and scale readings remain visible together and disconnection clears live measurements", async () => {

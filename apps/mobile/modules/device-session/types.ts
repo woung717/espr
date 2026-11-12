@@ -9,7 +9,7 @@ import type {
 
 import type { SessionErrorCode } from "../../app/services/devices/SessionFailure"
 
-export const MACHINE_MODELS = ["PCM03", "PCM03S", "PCM03SPRO", "PCM03SMAX"] as const
+export const MACHINE_MODELS = ["PCM03", "PCM03S", "PCM03SPRO", "PCM03SMAX", "PCM03SMAXP"] as const
 export const SCALE_MODELS = ["OLD_DOUBLE", "DOT", "BASIC3", "ESPRO"] as const
 export type DeviceModel = (typeof MACHINE_MODELS)[number] | (typeof SCALE_MODELS)[number]
 export interface DeviceRecord {
@@ -62,9 +62,10 @@ export interface SessionSnapshot {
 }
 export interface DeviceSession {
   getState(): Promise<SessionSnapshot>
+  resume(): Promise<void>
   scan(): Promise<void>
   stopScan(): Promise<void>
-  register(id: string, model: DeviceModel): Promise<void>
+  register(id: string, model?: DeviceModel): Promise<void>
   setAppointment(id: string, value: Appointment): Promise<void>
   syncClock(id: string, date?: Date): Promise<void>
   setWorkParameters(id: string, parameters: WorkParameters): Promise<void>

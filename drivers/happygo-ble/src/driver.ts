@@ -54,7 +54,10 @@ interface Pending {
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 /** Serial command/response session. No automatic replay of mutations. Reconnect after timeout. */
 export class HappyGoDriver {
-  readonly model: ModelProfile;
+  private modelProfile: ModelProfile;
+  get model(): ModelProfile {
+    return this.modelProfile;
+  }
   private listeners = new Set<(event: DriverEvent) => void>();
   private decoder: FrameDecoder;
   private assembler = new MessageAssembler();
@@ -75,7 +78,7 @@ export class HappyGoDriver {
     model: ModelId,
     options: DriverOptions = {},
   ) {
-    this.model = profile(model);
+    this.modelProfile = profile(model);
     this.timeoutMs = options.timeoutMs ?? 5000;
     this.minWriteGapMs = options.minWriteGapMs ?? 20;
     if (!Number.isFinite(this.timeoutMs) || this.timeoutMs <= 0) {
@@ -396,7 +399,7 @@ export class HappyGoDriver {
     return result;
   }
   /** Explicit initialization. Does not start heating, clear history, reset, or enter OTA. */
-  async initialize(options: { syncClock?: boolean } = {}): Promise<void> {
+  async initialize(options: { syncClock?: boolean; detectModel?: boolean } = {}): Promise<void> {
     const generation = this.generation;
     const ensureSession = () => {
       if (!this.connected || generation !== this.generation) {
@@ -405,6 +408,14 @@ export class HappyGoDriver {
     };
     const info = await this.getDeviceInfo();
     ensureSession();
+    if (options.detectModel) {
+      if (info.response.kind !== 'deviceInfo' || !info.response.model) {
+        const error = new ProtocolError('Unrecognized PCM project', 'modelMismatch');
+        this.fail(error);
+        throw error;
+      }
+      this.modelProfile = profile(info.response.model);
+    }
     if (
       info.response.kind === 'deviceInfo' &&
       info.response.model &&

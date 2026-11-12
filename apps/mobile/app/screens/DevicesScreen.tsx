@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useState } from "react"
-import { Linking, Pressable, ScrollView, StyleSheet, View } from "react-native"
+import { AppState, Linking, ScrollView, StyleSheet, View } from "react-native"
 import { getLocales } from "expo-localization"
 import { useMMKVString } from "react-native-mmkv"
 import { SafeAreaView } from "react-native-safe-area-context"
@@ -16,7 +16,6 @@ import {
   deviceSession,
   MACHINE_MODELS,
   SCALE_MODELS,
-  type DeviceModel,
   type DeviceRecord,
   type DeviceSession,
   type SessionSnapshot,
@@ -34,7 +33,7 @@ const en = {
   scanning: "Searching…",
   stopScan: "Stop searching",
   none: "No devices found yet. Turn on your equipment, keep it nearby, and try again.",
-  select: "Confirm the model printed on your equipment.",
+  select: "The model will be detected after connecting.",
   save: "Connect and register",
   connect: "Connect",
   ready: "Connected",
@@ -90,8 +89,7 @@ const en = {
     poweredOff: "Turn on Bluetooth and try again.",
     unknown: "Bluetooth is initializing. Please try again.",
     unsupported: "Bluetooth LE is not supported on this device.",
-    modelMismatch:
-      "The device does not match the selected model. Check the product model and retry.",
+    modelMismatch: "The device model could not be verified. Check the connection and retry.",
     pairingFailed: "Pairing did not complete. Confirm the system prompt and retry.",
     timeout: "The device did not respond in time. Keep it nearby and retry.",
     invalidData: "The device returned invalid information. Reconnect and retry.",
@@ -119,7 +117,7 @@ const ko: typeof en = {
   scanning: "검색 중…",
   stopScan: "검색 중지",
   none: "아직 발견한 기기가 없습니다. 기기 전원을 켜고 가까이에서 다시 검색하세요.",
-  select: "제품에 표시된 모델을 확인하세요.",
+  select: "연결 후 기기에서 모델을 자동으로 확인합니다.",
   save: "연결하고 등록",
   connect: "연결",
   ready: "연결됨",
@@ -175,7 +173,7 @@ const ko: typeof en = {
     poweredOff: "Bluetooth를 켜고 다시 시도하세요.",
     unknown: "Bluetooth를 준비하고 있습니다. 잠시 후 다시 시도하세요.",
     unsupported: "이 기기는 Bluetooth LE를 지원하지 않습니다.",
-    modelMismatch: "선택한 모델과 실제 기기가 다릅니다. 제품 모델을 확인하고 다시 시도하세요.",
+    modelMismatch: "기기 모델을 확인하지 못했습니다. 연결을 확인하고 다시 시도하세요.",
     pairingFailed: "페어링을 완료하지 못했습니다. 시스템 요청을 확인하고 다시 시도하세요.",
     timeout: "기기가 제시간에 응답하지 않았습니다. 가까이에서 다시 시도하세요.",
     invalidData: "기기 정보가 올바르지 않습니다. 다시 연결해 주세요.",
@@ -293,7 +291,6 @@ export function DevicesScreen({ session = deviceSession }: { session?: DeviceSes
   )
   const [state, setState] = useState(empty)
   const [adding, setAdding] = useState(false)
-  const [selection, setSelection] = useState<Record<string, DeviceModel>>({})
   const [actionError, setActionError] = useState<string>()
   const [requesting, setRequesting] = useState(false)
   const saved = state.devices.filter((device) => device.registered)
@@ -323,8 +320,18 @@ export function DevicesScreen({ session = deviceSession }: { session?: DeviceSes
       .catch(() => {
         if (active) setActionError("unexpected")
       })
+    void session.resume().catch(() => {
+      if (active) setActionError("connectionFailed")
+    })
+    const appState = AppState.addEventListener("change", (next) => {
+      if (next === "active")
+        void session.resume().catch(() => {
+          if (active) setActionError("connectionFailed")
+        })
+    })
     return () => {
       active = false
+      appState.remove()
       subscription.remove()
     }
   }, [session])
@@ -343,7 +350,7 @@ export function DevicesScreen({ session = deviceSession }: { session?: DeviceSes
   const connect = useCallback(
     (device: DeviceRecord) => {
       void act(async () => {
-        await session?.selectDevice(device.id, device.model)
+        await session?.selectDevice(device.id)
       })
     },
     [act, session],
@@ -469,17 +476,11 @@ export function DevicesScreen({ session = deviceSession }: { session?: DeviceSes
                   {joining.map((device) => (
                     <Text
                       key={device.id}
-                      text={`${device.model} · ${t[device.state]}`}
+                      text={`${t[device.category]} · ${t[device.state]}`}
                       style={textStyle}
                     />
                   ))}
                   {cards.map((candidate) => {
-                    const options = candidate.models.filter((model) =>
-                      (categoryModels as readonly string[]).includes(model),
-                    )
-                    const chosen = options.includes(selection[candidate.id])
-                      ? selection[candidate.id]
-                      : options[0]
                     return (
                       <View
                         key={candidate.id}
@@ -488,32 +489,12 @@ export function DevicesScreen({ session = deviceSession }: { session?: DeviceSes
                         <Text text={candidate.name} preset="bold" style={textStyle} />
                         <Text text={`${candidate.rssi} dBm`} style={{ color: colors.textDim }} />
                         <Text text={t.select} style={textStyle} />
-                        <View style={styles.row}>
-                          {options.map((option) => (
-                            <Pressable
-                              key={option}
-                              accessibilityRole="radio"
-                              accessibilityState={{ checked: chosen === option }}
-                              accessibilityLabel={option}
-                              disabled={busy}
-                              onPress={() =>
-                                setSelection((current) => ({ ...current, [candidate.id]: option }))
-                              }
-                              style={[
-                                styles.model,
-                                { borderColor: chosen === option ? colors.tint : colors.border },
-                              ]}
-                            >
-                              <Text text={option} style={textStyle} />
-                            </Pressable>
-                          ))}
-                        </View>
                         <Button
                           text={t.save}
-                          disabled={busy || !chosen || !session}
+                          disabled={busy || !session}
                           onPress={() =>
                             act(async () => {
-                              await session?.selectDevice(candidate.id, chosen)
+                              await session?.selectDevice(candidate.id)
                             })
                           }
                         />
@@ -538,7 +519,6 @@ const styles = StyleSheet.create({
   content: { gap: 20, padding: 24, paddingBottom: 56 },
   fill: { flex: 1 },
   header: { gap: 8, marginTop: 20 },
-  model: { borderRadius: 10, borderWidth: 2, paddingHorizontal: 14, paddingVertical: 10 },
   row: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   section: { gap: 12 },
 })

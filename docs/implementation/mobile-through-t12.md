@@ -20,7 +20,7 @@ The starting commit was `26bcc63`. It includes the React Native Gradle plugin Fo
 
 All wire commands, decoding, model checks, and protocol queues remain in `drivers/`. Native code accepts the driver's GATT profile and handles OS callbacks, pairing, characteristic reads, writes and notifications. Native code does not parse device protocols. Legacy opening waits for its information-characteristic discovery as well as indication readiness on iOS.
 
-PCM operation status is distinct from command transport completion. A failed or uncertain start/stop leaves equipment changes blocked. Persisted running/uncertain sessions reopen with direct-device-check guidance. Only a fresh standby/completion report releases the lock. Recovery never replays a start, temperature write, or appointment. A saved selection is retained for future reconnection work; this delivery does not automatically connect on launch.
+PCM operation status is distinct from command transport completion. A failed or uncertain start/stop leaves equipment changes blocked. Persisted running/uncertain sessions reopen with direct-device-check guidance. Only a fresh standby/completion report releases the lock. Recovery never replays a start, temperature write, or appointment. A subsequent user-requested update adds automatic connection of saved selections on launch, foreground return and Bluetooth availability, plus bounded reconnect attempts. See the registration follow-up record.
 
 TES08 weight comes from the selected driver-normalized sensor. Upper weight is clamped by the existing driver. No sensor is selected implicitly. TES08 reports no timer value, so its display explicitly identifies an app-derived monotonic timer. Legacy tare/timer commands have transport completion only; they cannot prove execution at the device. The app timer is cleared when its connection ends.
 
@@ -32,7 +32,7 @@ The local original-app disassembly of `_DeviceSetPageState` shows pressure label
 
 Targeted session and screen tests use real driver packages over a fake native transport. Android debug assembly succeeds in the configured local SDK environment. TypeScript and native formatting/type checks are run for the final change. The final results are recorded below.
 
-Physical PCM/TES08/modern-scale command behavior and iOS app compilation/signing still require the corresponding hardware and Xcode environment. Device/firmware compatibility is not established by fake transport tests. History/export, modern scale settings/workflows, automatic reconnect, background execution/notification stop and the final hardware matrix belong to T13–T23.
+Physical PCM/TES08/modern-scale command behavior and iOS app compilation/signing still require the corresponding hardware and Xcode environment. Device/firmware compatibility is not established by fake transport tests. History/export, modern scale settings/workflows, background execution/notification stop and the final hardware matrix belong to T13–T23.
 
 ### Final checks — 2026-11-12
 

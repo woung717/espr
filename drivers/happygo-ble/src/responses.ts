@@ -230,13 +230,13 @@ export function parseResponse(family: Family, message: Message): Response {
   }
   if (family === 'pcm' && message.command === 0x15) {
     requireLength(data, 3);
-    if (data[0] < data[1]) {
+    if (data[0] > data[1]) {
       throw new ProtocolError('Invalid temperature bounds');
     }
     return {
       kind: 'temperatureSettings',
-      maxWire: data[0],
-      minWire: data[1],
+      minWire: data[0],
+      maxWire: data[1],
       presetWire: data[2],
       raw: data.slice(),
     };

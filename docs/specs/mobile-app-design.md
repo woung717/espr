@@ -21,7 +21,7 @@ Excluded: machine/scale OTA; login, accounts, and cloud synchronization; recreat
 
 | Category | Implementation targets |
 | --- | --- |
-| Machine | PCM03, PCM03S, PCM03SPRO, PCM03SMAX |
+| Machine | PCM03, PCM03S, PCM03SPRO, PCM03SMAX, PCM03SMAXP |
 | Scale | OLD_DOUBLE/TES08, DOT/TES017, BASIC3/TES016, ESPRO/TES015 |
 
 Cover all eight models as far as the APK analysis and existing drivers allow. Do not restrict implementation to one available hardware pair. Record implementation coverage separately from physical-device validation.
@@ -48,7 +48,7 @@ Allow manual extraction without a scale. Save multiple devices with at most one 
 Registration succeeds only after device selection, actual connection, model verification, and successful local persistence. App registration and OS pairing are separate states.
 
 - Coordinate one scan and classify advertisements using machine/scale rules; the shared FFF0 service UUID is insufficient.
-- When advertisements are ambiguous, combine manual model selection with connected-device information verification.
+- Do not ask the user to select a model. Use advertisement information only to choose the protocol family, then verify the actual model through connected-device information. Refuse unsupported or insufficiently identified devices.
 - Reject mismatched or insufficiently identified devices without saving; provide an explanation and retry.
 - Prevent duplicate registrations and preserve platform device IDs, including on iOS.
 - Implement actual OS pairing/bond readiness for modern scales before reporting successful registration.

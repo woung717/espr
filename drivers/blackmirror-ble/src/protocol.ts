@@ -86,8 +86,11 @@ export class FrameDecoder {
   constructor(
     private readonly onError: (error: ProtocolError) => void = () => {},
     private readonly now: () => number = Date.now,
-    private readonly crc: CrcPolicy = 'strict',
+    private crc: CrcPolicy = 'strict',
   ) {}
+  setCrcPolicy(policy: CrcPolicy): void {
+    this.crc = policy;
+  }
   reset(): void {
     this.buffer = [];
     this.since = 0;

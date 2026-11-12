@@ -1,4 +1,4 @@
-export const MODEL_IDS = ['PCM03', 'PCM03S', 'PCM03SPRO', 'PCM03SMAX'] as const;
+export const MODEL_IDS = ['PCM03', 'PCM03S', 'PCM03SPRO', 'PCM03SMAX', 'PCM03SMAXP'] as const;
 export type ModelId = (typeof MODEL_IDS)[number];
 export type Family = 'pcm';
 export interface ModelProfile {

@@ -6,7 +6,7 @@ Generated from Ignite 11.5.0 and adapted for T01–T05 and T07–T12: equipment 
 
 From the repository root, run `npm run bootstrap`. Then run `npm run ios` or `npm run android` here with the corresponding native SDK installed. These commands generate the native app and link the local Expo module. Use physical equipment for BLE validation; simulator or mock tests cannot establish equipment compatibility.
 
-An empty registration list opens registration. Search nearby equipment, confirm the printed model, and connect. The app saves a device only after native readiness, actual driver model/initialization checks, and successful local persistence. The home screen displays registered equipment and current readings. One machine and one scale can remain connected independently.
+An empty registration list opens registration. Search nearby equipment and connect. The driver detects the model from the device response; there is no model picker. The app saves a device only after native readiness, actual driver model/initialization checks, and successful local persistence. The home screen displays registered equipment and current readings. One machine and one scale can remain connected independently.
 
 Language defaults to the device language, with Korean/English/system choices. Appearance defaults to system, with light/dark/system choices. Preferences and registrations use local MMKV storage.
 
@@ -18,7 +18,7 @@ The Expo transport provides scanning, profile-directed GATT opening, raw writes/
 
 Each native connection has a token to reject old-connection events in the app. Device-specific failures close only that transport. Removing the TS bonding hook does not remove the native readiness requirement.
 
-PCM controls use explicit user actions. Start/stop require a fresh status read after the command. Unconfirmed operations retain a persisted equipment-change lock; reconnect the same machine and read its state, or stop it again after checking it directly. This is recovery guidance, not proof that a disconnected machine stopped. Background execution, notification stop, and automatic reconnection remain later tickets.
+PCM controls use explicit user actions. Start/stop require a fresh status read after the command. Unconfirmed operations retain a persisted equipment-change lock; reconnect the same machine and read its state, or stop it again after checking it directly. This is recovery guidance, not proof that a disconnected machine stopped. Registered devices reconnect on launch, foreground return and Bluetooth availability. Link loss schedules up to three reconnect attempts with 2/4/8-second delays. Only the last selected machine and scale connect; start/temperature/extraction-settings/appointment mutations are not replayed. PCM initialization synchronizes its clock before requesting live status, matching the original app. Background execution and notification stop remain later tickets.
 
 Machine settings expose device-provided temperature and extraction bounds, Celsius/Fahrenheit, local named presets, appointments (mode, time, sound, silent/alarm, enable), and clock synchronization. Appointment saves synchronize the local clock first and read the settings back. TES08 supports explicit sensor selection, tare, and timer commands. Its timer display is labeled as app-derived; legacy commands have transport completion only, since this protocol has no command acknowledgement.
 

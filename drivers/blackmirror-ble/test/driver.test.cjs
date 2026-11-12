@@ -230,7 +230,8 @@ test('queries are resent once after the original 1500ms response wait', async ()
       return; // Transport write succeeded but the answer is swallowed.
     }
     transport.answer(data);
-  };  const result = await driver.getTimer();
+  };
+  const result = await driver.getTimer();
   assert.equal(result.confirmation, 'protocol');
   assert.equal(transport.writes.length, 2);
   await driver.disconnect();
@@ -431,4 +432,27 @@ test('powerOff prevents subsequent mutations and closes only after native comple
   assert.equal((await off).confirmation, 'transport');
   assert.equal(driver.isConnected, false);
   assert.equal(decodeFrame(transport.writes[0]).command, 11);
+});
+
+test('automatic model detection preserves a partial next frame when changing CRC policy', async () => {
+  const transport = new Fake();
+  const unit = rx(6, [0]);
+  transport.onWrite = (bytes) => {
+    const frame = decodeFrame(bytes);
+    if (frame.command === 19) {
+      const model = rx(19, [...encodeText('TES017')]);
+      transport.data(Uint8Array.from([...model, ...unit.slice(0, 3)]));
+    } else if (frame.command === 6) {
+      transport.data(unit.slice(3));
+    } else transport.answer(bytes);
+  };
+  const driver = new BlackMirrorDriver(transport, 'BASIC3', { timeoutMs: 100, minWriteGapMs: 0 });
+  await driver.connect();
+  try {
+    await driver.initialize({ detectModel: true });
+    assert.equal(driver.model.id, 'DOT');
+    assert.equal(driver.isReady, true);
+  } finally {
+    await driver.disconnect();
+  }
 });

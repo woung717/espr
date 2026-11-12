@@ -14,6 +14,8 @@ class NativePeer implements NativeBle {
   wrongModel = false
   unit = 0
   appointment = [0, 8, 30, 0, 0, 1]
+  requiresClock = false
+  clockSynced = false
   machineState = 0
   ignoreWork = false
   workParameters = [1, 2, 0, 10, 3, 0, 10]
@@ -68,6 +70,8 @@ class NativePeer implements NativeBle {
     this.written.push(bytes)
     if (bytes[0] === 127) {
       const code = bytes[4]
+      if (code === 4) this.clockSynced = true
+      if (code === 0 && this.requiresClock && !this.clockSynced) return
       if (code === 0x23) this.appointment = bytes.slice(5)
       if (code === 0x18) {
         this.workParameters[0] = bytes[5]
@@ -84,7 +88,7 @@ class NativePeer implements NativeBle {
           : code === 0
             ? [0, 50, 0, 60, this.machineState, 0]
             : code === 0x15
-              ? [200, 100, this.target]
+              ? [100, 200, this.target]
               : code === 0x17
                 ? this.workParameters
                 : code === 0x24
@@ -589,3 +593,96 @@ test("a sensor preference save failure cannot change the live weight source", as
   expect((await session.getState()).devices[0]).toMatchObject({ sensor: "down", weightGrams: 60 })
   await session.dispose()
 })
+
+test("machine registration detects its response model without a UI model choice", async () => {
+  const { native, session } = setup()
+  native.reportedMachine = "PCM03SMAXP"
+  native.discover("machine", "machine")
+  await session.selectDevice("machine")
+  expect((await session.getState()).devices[0]).toMatchObject({
+    model: "PCM03SMAXP",
+    registered: true,
+    state: "ready",
+  })
+  await session.dispose()
+})
+
+test("scale registration trusts the queried model over an advertisement model hint", async () => {
+  const { native, session } = setup()
+  native.reportedScale = "TES017"
+  native.discover("scale", "scale")
+  await session.selectDevice("scale")
+  expect((await session.getState()).devices[0]).toMatchObject({
+    model: "DOT",
+    registered: true,
+    state: "ready",
+  })
+  await session.dispose()
+})
+
+test("automatic scale detection never saves an unrecognized model response", async () => {
+  const { native, store, session } = setup()
+  native.reportedScale = "TES999"
+  native.discover("scale", "scale")
+  await session.selectDevice("scale")
+  expect(store.save).not.toHaveBeenCalled()
+  expect((await session.getState()).error).toBe("modelMismatch")
+  await session.dispose()
+})
+
+test("PCM registration synchronizes the clock before asking firmware for live status", async () => {
+  const { native, session } = setup()
+  native.requiresClock = true
+  native.discover("machine", "machine")
+  await session.selectDevice("machine")
+  expect((await session.getState()).devices[0]).toMatchObject({
+    registered: true,
+    state: "ready",
+    model: "PCM03SMAX",
+  })
+  const commands = native.written.map((bytes) => bytes[4])
+  expect(commands.indexOf(4)).toBeLessThan(commands.indexOf(0))
+  await session.dispose()
+}, 8000)
+
+test("resume connects only the last selected machine and scale without replaying operation settings", async () => {
+  const native = new NativePeer()
+  native.reportedMachine = "PCM03SMAX"
+  const records: SavedDevice[] = [
+    { id: "old", name: "Old", model: "PCM03", category: "machine", selected: false },
+    { id: "machine", name: "Machine", model: "PCM03SMAX", category: "machine", selected: true },
+    { id: "scale", name: "Scale", model: "BASIC3", category: "scale", selected: true },
+  ]
+  const session = new EquipmentSession(native, { load: () => records, save: () => {} })
+  await Promise.all([session.resume(), session.resume()])
+  expect([...native.links.keys()].sort()).toEqual(["machine", "scale"])
+  expect((await session.getState()).devices.filter((d) => d.state === "ready")).toHaveLength(2)
+  const commands = native.written.filter((bytes) => bytes[0] === 127).map((bytes) => bytes[4])
+  for (const mutation of [2, 0x16, 0x18, 0x23]) expect(commands).not.toContain(mutation)
+  await session.dispose()
+})
+
+test("a selected running machine reconnects after link loss without replaying start", async () => {
+  const { native, session } = setup()
+  native.discover("machine", "machine")
+  await session.selectDevice("machine")
+  await session.startOperation("machine", "onlyExtraction")
+  let subscription: { remove(): void }
+  const recovered = new Promise<void>((resolve, reject) => {
+    const deadline = setTimeout(() => {
+      subscription.remove()
+      reject(new Error("Reconnect did not complete"))
+    }, 5000)
+    subscription = session.addListener("onState", (state) => {
+      if (state.devices[0]?.state === "ready" && state.devices[0]?.operation === "running") {
+        clearTimeout(deadline)
+        subscription.remove()
+        resolve()
+      }
+    })
+  })
+  native.emit({ type: "disconnected", id: "machine", token: native.links.get("machine")! })
+  await recovered
+  expect(native.written.filter((bytes) => bytes[0] === 127 && bytes[4] === 2)).toHaveLength(1)
+  await session.dispose()
+}, 8000)

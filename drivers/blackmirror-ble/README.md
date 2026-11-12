@@ -9,7 +9,7 @@ An independent TypeScript implementation based on static analysis of TIMEMORE 2.
 | BASIC3 | TES016 | Modern common controls and sound query/settings |
 | ESPRO | TES015 | Modern controls, saturation, brightness |
 
-The current app registration slice enables DOT, BASIC3, and ESPRO. Legacy scale onboarding belongs to a later slice.
+The app registers DOT, BASIC3, ESPRO and legacy TES08 scales.
 
 ## Native readiness and bonding
 
@@ -51,7 +51,7 @@ await driver.disconnect();
 
 ## Capabilities
 
-- Initialization verifies model identity and reads unit, battery, timer, mode, and precision. Legacy initialization reads standard manufacturer/model/serial/firmware characteristics and confirms TES08.
+- Initialization verifies model identity and reads unit, battery, timer, mode, and precision. With `detectModel: true`, modern initialization adopts the queried model over the advertisement hint, including its receive CRC policy, without discarding buffered notification fragments. The app uses this mode for new registrations instead of presenting a model picker. Legacy initialization reads standard manufacturer/model/serial/firmware characteristics and confirms TES08.
 - Tare and timer start/pause/reset are separate from coffee-machine operation. Scale timer pause never stops the machine.
 - Modern settings cover model-supported name, sound, unit, precision, standby, sensitivity, ratio, powder weight/control, mode/stage, and power-off. ESPRO adds saturation and brightness.
 - `setModeStage` is a low-level command. The host implements automatic brewing transitions and ESPRO source-mode restoration; they are not automatic driver behaviors.
