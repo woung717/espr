@@ -444,7 +444,9 @@ test('automatic model detection preserves a partial next frame when changing CRC
       transport.data(Uint8Array.from([...model, ...unit.slice(0, 3)]));
     } else if (frame.command === 6) {
       transport.data(unit.slice(3));
-    } else transport.answer(bytes);
+    } else {
+      transport.answer(bytes);
+    }
   };
   const driver = new BlackMirrorDriver(transport, 'BASIC3', { timeoutMs: 100, minWriteGapMs: 0 });
   await driver.connect();
