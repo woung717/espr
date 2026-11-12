@@ -29,6 +29,12 @@ Regression seams are the real drivers over fake transports, the public equipment
 - Physical SM-S911N: the PCM timeout reproduced before the fix; registration and live temperature succeeded after the temperature-order and clock-sequence corrections.
 - Cold application launch initiated saved-device connection without a model selection. After the user powered on both devices, the uninstrumented session reported `PCM03SMAXP: ready` (31°C) and `DOT: ready` (0g) simultaneously. No start/heating/temperature-setting commands were used in this verification.
 - Temporary runtime probes were restored and removed; the final connected session had no diagnostic prototype overrides.
-- `npm test`: 125 passed (HappyGo 36, Black Mirror 42, mobile 47).
+- `npm test`: 127 passed (HappyGo 36, Black Mirror 42, mobile 49).
 - Workspace typechecks, app TypeScript/Kotlin/Swift lint, and both driver Biome checks passed.
 - Android and iOS Hermes exports succeeded. Native transport source and API were unchanged in this follow-up; physical iOS behavior remains unverified.
+
+### Review follow-up
+
+Independent reviews used baseline `f6e4050`. Standards found no material rule or heuristic findings. Spec found two P2 retry-coordination problems: a shared timer exceeded individual retry budgets when both devices failed, and busy/scanning guards could discard pending recovery. Per-device timers now target only their own device, count actual attempts, retain deferred work without consuming an attempt, and schedule failures even when native disconnect events are absent. Regression tests reproduced both failures before the correction and pass afterward. Follow-up Standards and Spec reviews reported zero remaining actionable findings.
+
+After the final retry correction, a read-only check still showed both physical devices ready together with idle machine state. The complete suite and both platform Hermes exports were rerun successfully.
