@@ -686,3 +686,55 @@ test("a selected running machine reconnects after link loss without replaying st
   expect(native.written.filter((bytes) => bytes[0] === 127 && bytes[4] === 2)).toHaveLength(1)
   await session.dispose()
 }, 8000)
+
+test("simultaneous link loss limits each unavailable device to its own three retries", async () => {
+  const { native, session } = setup()
+  native.discover("machine", "machine")
+  await session.selectDevice("machine")
+  native.discover("scale", "scale")
+  await session.selectDevice("scale")
+  const attempts: Record<string, number> = {}
+  native.open = async (id) => {
+    attempts[id] = (attempts[id] ?? 0) + 1
+    throw Object.assign(new Error("Unavailable"), { code: "connectionFailed" })
+  }
+  jest.useFakeTimers({ doNotFake: ["performance"] })
+  try {
+    for (const id of ["machine", "scale"])
+      native.emit({ type: "disconnected", id, token: native.links.get(id)! })
+    await jest.advanceTimersByTimeAsync(60000)
+    expect(attempts).toEqual({ machine: 3, scale: 3 })
+  } finally {
+    await session.dispose()
+    jest.useRealTimers()
+  }
+})
+
+test("a reconnect delayed by scanning is retained until the scan ends", async () => {
+  const { native, session } = setup()
+  native.discover("machine", "machine")
+  await session.selectDevice("machine")
+  let scanning = false
+  native.getState = async () => ({ scanning, bluetoothState: "poweredOn" })
+  native.scan = async () => {
+    scanning = true
+    native.emit({ type: "adapter", scanning, bluetoothState: "poweredOn" })
+  }
+  native.stopScan = async () => {
+    scanning = false
+    native.emit({ type: "adapter", scanning, bluetoothState: "poweredOn" })
+  }
+  await session.scan()
+  jest.useFakeTimers({ doNotFake: ["performance"] })
+  try {
+    native.emit({ type: "disconnected", id: "machine", token: native.links.get("machine")! })
+    await jest.advanceTimersByTimeAsync(2500)
+    expect((await session.getState()).devices[0].state).toBe("disconnected")
+    await session.stopScan()
+    await jest.advanceTimersByTimeAsync(5000)
+    expect((await session.getState()).devices[0].state).toBe("ready")
+  } finally {
+    await session.dispose()
+    jest.useRealTimers()
+  }
+})

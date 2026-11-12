@@ -88,7 +88,7 @@ export class EquipmentSession implements DeviceSession {
   private readonly pendingCommands = new Set<string>()
   private changingEquipment = false
   private restoring?: Promise<void>
-  private reconnectTimer?: ReturnType<typeof setTimeout>
+  private readonly reconnectTimers = new Map<string, ReturnType<typeof setTimeout>>()
   private readonly reconnectAttempts = new Map<string, number>()
   private disposed = false
   private readonly listeners = new Set<(state: SessionSnapshot) => void>()
@@ -179,10 +179,7 @@ export class EquipmentSession implements DeviceSession {
       return
     for (const category of ["machine", "scale"] as const) {
       if (this.disposed) return
-      const saved = this.state.devices.filter(
-        (device) => device.registered && device.category === category,
-      )
-      const selected = saved.find((device) => device.selected) ?? saved[0]
+      const selected = this.selectedDevice(category)
       if (!selected || !["failed", "disconnected"].includes(selected.state)) continue
       try {
         await this.selectDevice(selected.id)
@@ -192,25 +189,51 @@ export class EquipmentSession implements DeviceSession {
       }
     }
   }
-  private scheduleReconnect(id: string) {
+  private selectedDevice(category: DeviceRecord["category"]) {
+    const saved = this.state.devices.filter(
+      (device) => device.registered && device.category === category,
+    )
+    return saved.find((device) => device.selected) ?? saved[0]
+  }
+  private reconnectable(id: string) {
     const record = this.device(id)
+    return (
+      record?.registered &&
+      this.selectedDevice(record.category)?.id === id &&
+      ["failed", "disconnected"].includes(record.state)
+    )
+  }
+  private scheduleReconnect(id: string) {
     const attempts = this.reconnectAttempts.get(id) ?? 0
-    if (
-      this.disposed ||
-      !record?.registered ||
-      !record.selected ||
-      attempts >= 3 ||
-      this.reconnectTimer
-    )
+    if (this.disposed || !this.reconnectable(id) || attempts >= 3 || this.reconnectTimers.has(id))
       return
-    this.reconnectAttempts.set(id, attempts + 1)
-    this.reconnectTimer = setTimeout(
-      () => {
-        this.reconnectTimer = undefined
-        void this.resume().catch(() => {})
-      },
-      2000 * 2 ** attempts,
+    this.reconnectTimers.set(
+      id,
+      setTimeout(
+        () => {
+          this.reconnectTimers.delete(id)
+          void this.reconnect(id).catch(() => this.scheduleReconnect(id))
+        },
+        2000 * 2 ** attempts,
+      ),
     )
+  }
+  private async reconnect(id: string) {
+    if (this.disposed || !this.reconnectable(id)) return
+    const adapter = await this.native.getState()
+    if (adapter.bluetoothState !== "poweredOn" || this.disposed) return
+    if (this.changingEquipment || this.pendingCommands.size || this.restoring || adapter.scanning) {
+      this.scheduleReconnect(id)
+      return
+    }
+    const attempts = this.reconnectAttempts.get(id) ?? 0
+    if (attempts >= 3 || !this.reconnectable(id)) return
+    this.reconnectAttempts.set(id, attempts + 1)
+    try {
+      await this.selectDevice(id)
+    } finally {
+      this.scheduleReconnect(id)
+    }
   }
   async scan() {
     this.state.error = undefined
@@ -461,6 +484,9 @@ export class EquipmentSession implements DeviceSession {
       )
       this.patch(id, { registered: true, selected: true, state: "ready" })
       this.reconnectAttempts.delete(id)
+      const reconnectTimer = this.reconnectTimers.get(id)
+      if (reconnectTimer) clearTimeout(reconnectTimer)
+      this.reconnectTimers.delete(id)
     } catch (error) {
       const reason = sessionErrorCode(error)
       unsubscribe()
@@ -786,7 +812,8 @@ export class EquipmentSession implements DeviceSession {
   }
   async dispose() {
     this.disposed = true
-    if (this.reconnectTimer) clearTimeout(this.reconnectTimer)
+    for (const timer of this.reconnectTimers.values()) clearTimeout(timer)
+    this.reconnectTimers.clear()
     for (const id of this.legacyTimers.keys()) this.clearLegacyTimer(id)
     this.nativeSubscription.remove()
     this.listeners.clear()
