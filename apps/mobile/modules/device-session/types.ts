@@ -41,6 +41,9 @@ export interface DeviceRecord {
   flowGramsPerSecond?: number | null
   timerSource?: "app" | "device" | null
   timerSeconds?: number | null
+  timerMode?: boolean
+  timerRunning?: boolean | null
+  timerPaused?: boolean | null
   overloadRaw?: number | null
   unit?: "g" | "oz" | null
   firmware?: string | null
@@ -80,6 +83,7 @@ export interface DeviceSession {
   selectDevice(id: string, model?: DeviceModel): Promise<void>
   unregister(id: string): Promise<void>
   selectSensor(id: string, sensor: "total" | "down" | "up"): Promise<void>
+  setScaleTimerMode(id: string, enabled: boolean): Promise<void>
   scaleAction(
     id: string,
     action: "tare" | "startTimer" | "pauseTimer" | "resetTimer",

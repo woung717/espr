@@ -7,15 +7,17 @@ import { useAppTheme } from "@/theme/context"
 import type { DeviceRecord, DeviceSession } from "../../../modules/device-session/types"
 
 export const en = {
-  settings: "Machine settings",
   start: "Start heated extraction",
   water: "Start hot water",
   extract: "Start extraction",
   stop: "Stop machine",
   check: "Stop is unconfirmed. Check the machine directly, reconnect, and confirm its state.",
-  refresh: "Read machine state",
+  machineSettings: "Machine settings",
+  close: "Close",
   temperature: "Target temperature",
   setTemperature: "Set temperature",
+  decrease: "Decrease",
+  increase: "Increase",
   unit: "Temperature unit",
   presetName: "Preset name",
   savePreset: "Save preset",
@@ -28,6 +30,7 @@ export const en = {
   extraction: "Extraction time",
   saveParameters: "Save extraction settings",
   appointment: "Time preset",
+  appointmentUnavailable: "No time preset has been read from the machine yet.",
   mode: "Mode",
   modes: ["Heated extraction", "Hot water", "Extraction"],
   hour: "Hour",
@@ -40,32 +43,36 @@ export const en = {
   saveAppointment: "Save time preset",
   sync: "Synchronize clock",
   synced: "Clock synchronized",
-  remove: "Unregister",
-  confirmRemove: "Confirm unregister",
-  cancel: "Cancel",
   sensor: "Measurement sensor",
   sensors: ["Total", "Lower", "Upper"],
   tare: "Tare",
-  timerStart: "Start scale timer",
-  timerPause: "Pause scale timer",
-  timerReset: "Reset scale timer",
+  timerMode: "Timer mode",
+  timerModeHint: "Starts when weight rises from 0 g.",
+  timerStart: "Start",
+  timerStop: "Stop",
+  timerResume: "Resume",
+  timerReset: "Reset",
   waiting: "Select a sensor to display weight",
   timer: "Scale timer",
   appTimer: "App timer",
+  weight: "Weight",
   error: "Operation failed. Check the connection and settings.",
   invalid: "Enter a valid value within the displayed range.",
+  saved: "Settings saved",
   sameTime: "This time is the current minute. The device schedules it for tomorrow.",
 }
 export const ko: typeof en = {
-  settings: "머신 설정",
   start: "가열 추출 시작",
   water: "온수 시작",
   extract: "추출 시작",
   stop: "머신 정지",
   check: "정지가 확인되지 않았습니다. 기기를 직접 확인하고 다시 연결하여 상태를 확인하세요.",
-  refresh: "머신 상태 읽기",
+  machineSettings: "머신 설정",
+  close: "닫기",
   temperature: "목표 온도",
   setTemperature: "온도 설정",
+  decrease: "감소",
+  increase: "증가",
   unit: "온도 단위",
   presetName: "프리셋 이름",
   savePreset: "프리셋 저장",
@@ -78,6 +85,7 @@ export const ko: typeof en = {
   extraction: "추출 시간",
   saveParameters: "추출 설정 저장",
   appointment: "예약",
+  appointmentUnavailable: "기기에서 예약 정보를 아직 읽지 못했습니다.",
   mode: "작동 모드",
   modes: ["가열 추출", "온수", "추출"],
   hour: "시",
@@ -90,20 +98,22 @@ export const ko: typeof en = {
   saveAppointment: "예약 저장",
   sync: "시각 동기화",
   synced: "시각 동기화 완료",
-  remove: "등록 해제",
-  confirmRemove: "등록 해제 확인",
-  cancel: "취소",
   sensor: "측정 센서",
   sensors: ["전체", "하단", "상단"],
   tare: "영점",
-  timerStart: "저울 타이머 시작",
-  timerPause: "저울 타이머 일시정지",
-  timerReset: "저울 타이머 초기화",
+  timerMode: "타이머 모드",
+  timerModeHint: "0 g에서 무게가 올라가면 자동으로 시작합니다.",
+  timerStart: "시작",
+  timerStop: "정지",
+  timerResume: "재개",
+  timerReset: "초기화",
   waiting: "센서를 선택하면 무게가 표시됩니다",
   timer: "저울 타이머",
   appTimer: "앱 타이머",
+  weight: "무게",
   error: "작업에 실패했습니다. 연결과 설정을 확인하세요.",
   invalid: "표시된 범위 안의 올바른 값을 입력하세요.",
+  saved: "설정이 저장되었습니다",
   sameTime: "현재 시각과 같은 분입니다. 기기에서 내일로 예약됩니다.",
 }
 export function numeric(value: string) {
@@ -195,5 +205,13 @@ export interface ControlProps {
   pending: boolean
   unavailable: boolean | undefined
   locked: boolean
-  act: (action: () => Promise<void>) => Promise<void>
+  act: (action: () => Promise<void>) => Promise<boolean>
+  save: (action: () => Promise<void>) => Promise<void>
+}
+
+/** Skip polling while a command or operation owns the machine, and while pushed status is fresh. */
+export function shouldRefreshMachine(device: DeviceRecord, now: number) {
+  if (device.state !== "ready" || device.commandPending) return false
+  if (device.operation != null && device.operation !== "idle") return false
+  return device.receivedAtMs == null || now - device.receivedAtMs >= 5000
 }

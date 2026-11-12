@@ -1,10 +1,20 @@
 import { useEffect, useState } from "react"
 import { View } from "react-native"
+import { temperatureRange } from "@espr/happygo-ble"
 
 import { Button } from "@/components/Button"
 import { Text } from "@/components/Text"
 
-import { Choices, Field, numeric, temperature, styles, type ControlProps } from "./controls"
+import { Choices, Field, styles, temperature, type ControlProps } from "./controls"
+import { NumberPicker } from "./NumberPicker"
+
+function pickerRange(minWire: number, maxWire: number, presetWire: number, fahrenheit: boolean) {
+  const bounds = temperatureRange(minWire, maxWire, fahrenheit ? "fahrenheit" : "celsius")
+  const low = Math.min(bounds.min, bounds.max)
+  const high = Math.max(bounds.min, bounds.max)
+  const preset = Math.round(temperature(presetWire, fahrenheit))
+  return { min: low, max: high, value: Math.min(high, Math.max(low, preset)) }
+}
 
 export function TemperatureSettings({
   device,
@@ -14,14 +24,24 @@ export function TemperatureSettings({
   unavailable,
   locked,
   act,
+  save,
 }: ControlProps) {
-  const [target, setTarget] = useState("")
+  const [target, setTarget] = useState<number>()
   const [name, setName] = useState("")
   const fahrenheit = device.temperatureUnit === "fahrenheit"
+  const unit = fahrenheit ? "fahrenheit" : "celsius"
   const bounds = device.temperatureSettings
+  const minWire = bounds?.minWire
+  const maxWire = bounds?.maxWire
+  const presetWire = bounds?.presetWire
+  const range = bounds
+    ? pickerRange(bounds.minWire, bounds.maxWire, bounds.presetWire, fahrenheit)
+    : null
   useEffect(() => {
-    if (bounds) setTarget(String(Number(temperature(bounds.presetWire, fahrenheit).toFixed(1))))
-  }, [bounds, fahrenheit])
+    if (minWire == null || maxWire == null || presetWire == null) return
+    setTarget(pickerRange(minWire, maxWire, presetWire, fahrenheit).value)
+  }, [minWire, maxWire, presetWire, fahrenheit])
+  const value = target ?? range?.value
   return (
     <View style={styles.column}>
       <Choices
@@ -30,26 +50,27 @@ export function TemperatureSettings({
         selected={fahrenheit ? 1 : 0}
         disabled={pending}
         onSelect={(index) => {
-          void act(() => session.setTemperatureUnit(device.id, index ? "fahrenheit" : "celsius"))
+          void save(() => session.setTemperatureUnit(device.id, index ? "fahrenheit" : "celsius"))
         }}
       />
-      {bounds && (
+      {range && value != null && (
         <>
-          <Text
-            text={`${temperature(bounds.minWire, fahrenheit).toFixed(1)}–${temperature(bounds.maxWire, fahrenheit).toFixed(1)} °${fahrenheit ? "F" : "C"}`}
+          <NumberPicker
+            label={t.temperature}
+            value={value}
+            min={range.min}
+            max={range.max}
+            unit={`°${fahrenheit ? "F" : "C"}`}
+            decreaseLabel={t.decrease}
+            increaseLabel={t.increase}
+            disabled={unavailable}
+            onChange={setTarget}
           />
-          <Field label={t.temperature} value={target} onChange={setTarget} disabled={unavailable} />
           <Button
             text={t.setTemperature}
             disabled={unavailable || locked}
             onPress={() => {
-              void act(() =>
-                session.setTemperature(
-                  device.id,
-                  numeric(target),
-                  fahrenheit ? "fahrenheit" : "celsius",
-                ),
-              )
+              void save(() => session.setTemperature(device.id, value, unit))
             }}
           />
           <Field
@@ -61,29 +82,22 @@ export function TemperatureSettings({
           />
           <Button
             text={t.savePreset}
-            disabled={pending}
+            disabled={pending || !name.trim()}
             onPress={() => {
-              void act(() =>
-                session.savePreset(
-                  device.id,
-                  name,
-                  numeric(target),
-                  fahrenheit ? "fahrenheit" : "celsius",
-                ),
-              )
+              void save(() => session.savePreset(device.id, name, value, unit))
             }}
           />
           {(device.presets ?? []).map((preset) => (
             <View key={preset.name} style={styles.column}>
               <Text
-                text={`${preset.name} · ${temperature(preset.wire, fahrenheit).toFixed(1)} °${fahrenheit ? "F" : "C"}`}
+                text={`${preset.name} · ${Math.round(temperature(preset.wire, fahrenheit))} °${fahrenheit ? "F" : "C"}`}
               />
               <View style={styles.row}>
                 <Button
                   text={t.apply}
                   disabled={unavailable || locked}
                   onPress={() => {
-                    void act(() => session.setTemperature(device.id, preset.wire, "fahrenheit"))
+                    void save(() => session.setTemperature(device.id, preset.wire, "fahrenheit"))
                   }}
                 />
                 <Button

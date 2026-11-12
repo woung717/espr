@@ -2,7 +2,7 @@ import { encodeFrame as scaleQuery } from "@espr/blackmirror-ble"
 import type { BleTransport } from "@espr/happygo-ble"
 
 import { SessionFailure, nativeErrorCode } from "./SessionFailure"
-import type { NativeBle, GattProfile } from "../../../modules/device-session/NativeBle"
+import type { NativeBle, GattProfile, LinkOptions } from "../../../modules/device-session/NativeBle"
 
 /** One native GATT owner per device. Protocol queues and decoding stay in the driver packages. */
 export class NativeTransport implements BleTransport {
@@ -17,6 +17,7 @@ export class NativeTransport implements BleTransport {
     readonly token: string,
     private readonly requiresBond: boolean,
     private readonly gatt: GattProfile,
+    private readonly options: LinkOptions,
   ) {}
   async open() {
     this.failure = undefined
@@ -45,6 +46,7 @@ export class NativeTransport implements BleTransport {
         this.token,
         this.requiresBond ? Array.from(scaleQuery(2, 0x13)) : [],
         this.gatt,
+        this.options,
       )
     } catch (error) {
       await this.close()

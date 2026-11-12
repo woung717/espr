@@ -1,6 +1,12 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { HappyGoDriver, encodeFrame, CommandTimeoutError, DisconnectedError } = require('../dist');
+const {
+  HappyGoDriver,
+  encodeFrame,
+  CommandTimeoutError,
+  DisconnectedError,
+  temperatureRange,
+} = require('../dist');
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 class FakeTransport {
   openCount = 0;
@@ -141,6 +147,54 @@ test('native write completion and application response are both required', async
   release();
   await result;
   await d.disconnect();
+});
+
+test('query response arriving during the resend delay still completes', async () => {
+  const t = new FakeTransport((data, t) => {
+    setTimeout(() => t.rx(data[4], [100, 200, 140]), 30);
+  });
+  const d = new HappyGoDriver(t, 'PCM03', {
+    queryAttempts: 2,
+    queryTimeoutMs: 20,
+    retryDelayMs: 100,
+  });
+  await d.connect();
+  const result = await d.getTemperatureSettings();
+  assert.equal(result.response.kind, 'temperatureSettings');
+  assert.equal(t.writes.length, 1);
+  await d.disconnect();
+});
+
+test('query resend recovers a dropped response', async () => {
+  let count = 0;
+  const t = new FakeTransport((data, t) => {
+    count++;
+    if (count === 2) {
+      setTimeout(() => t.rx(data[4], [100, 200, 140]), 5);
+    }
+  });
+  const d = new HappyGoDriver(t, 'PCM03', {
+    queryAttempts: 2,
+    queryTimeoutMs: 20,
+    retryDelayMs: 5,
+  });
+  await d.connect();
+  const result = await d.getTemperatureSettings();
+  assert.equal(result.response.kind, 'temperatureSettings');
+  assert.equal(t.writes.length, 2);
+  await d.disconnect();
+});
+
+test('mutating commands are not resent', async () => {
+  const t = new FakeTransport();
+  const d = new HappyGoDriver(t, 'PCM03', {
+    timeoutMs: 30,
+    queryAttempts: 3,
+    queryTimeoutMs: 20,
+  });
+  await d.connect();
+  await assert.rejects(d.setWork(true, 'hotExtraction'), CommandTimeoutError);
+  assert.equal(t.writes.length, 1);
 });
 
 test('unrelated notifications do not complete a command, fragments complete only at final', async () => {
@@ -358,5 +412,32 @@ test('captured PCM temperature settings complete the query with minimum before m
     assert.equal(result.response.presetWire, 197);
   } finally {
     await driver.disconnect();
+  }
+});
+
+test('Celsius bounds round like the original app and allow a 96 C maximum', async () => {
+  const t = new FakeTransport((data, peer) => {
+    if (data[4] === 0x15) {
+      peer.rx(0x15, [100, 204, 197]);
+    } else {
+      automatic(data, peer);
+    }
+  });
+  const d = new HappyGoDriver(t, 'PCM03SMAX');
+  await d.connect();
+  try {
+    assert.deepEqual(temperatureRange(100, 204, 'celsius'), { min: 38, max: 96 });
+    assert.deepEqual(temperatureRange(100, 204, 'fahrenheit'), { min: 100, max: 204 });
+    await d.getTemperatureSettings();
+    await d.setTemperature(96, 'celsius');
+    const written = t.writes.filter((w) => w.data[4] === 0x16);
+    assert.equal(written.at(-1).data[5], 205);
+    await d.setTemperature(204, 'fahrenheit');
+    assert.equal(t.writes.filter((w) => w.data[4] === 0x16).at(-1).data[5], 204);
+    await assert.rejects(d.setTemperature(97, 'celsius'), RangeError);
+    await assert.rejects(d.setTemperature(205, 'fahrenheit'), RangeError);
+    assert.equal(t.writes.filter((w) => w.data[4] === 0x16).length, 2);
+  } finally {
+    await d.disconnect();
   }
 });

@@ -42,8 +42,10 @@ public final class DeviceSessionModule: Module {
             token: String,
             pairingProbe: [UInt8],
             profile: [String: String],
+            _: [String: Any],
             promise: Promise
         ) in
+            // CoreBluetooth negotiates MTU itself; the Android-only request is ignored.
             self.operate(promise) { $0.open(
                 id: id,
                 requiresBond: requiresBond,

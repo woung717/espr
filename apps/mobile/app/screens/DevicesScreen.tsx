@@ -1,6 +1,16 @@
 import { memo, useCallback, useEffect, useMemo, useState } from "react"
-import { AppState, Linking, ScrollView, StyleSheet, View } from "react-native"
+import {
+  Alert,
+  AppState,
+  Linking,
+  Modal,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  View,
+} from "react-native"
 import { getLocales } from "expo-localization"
+import { Feather, MaterialCommunityIcons } from "@expo/vector-icons"
 import { useMMKVString } from "react-native-mmkv"
 import { SafeAreaView } from "react-native-safe-area-context"
 
@@ -46,6 +56,11 @@ const en = {
   missing: "No device registered",
   notReady: "Bluetooth is not ready",
   settings: "Open settings",
+  machineSettings: "Machine settings",
+  appointment: "Time preset",
+  remove: "Unregister",
+  cancel: "Cancel",
+  close: "Close",
   native: "Install the iOS or Android development build to use Bluetooth.",
   back: "Back to home",
   language: "Language",
@@ -53,10 +68,10 @@ const en = {
   system: "System",
   light: "Light",
   dark: "Dark",
-  firmware: "Firmware",
-  hardware: "Hardware",
   temperature: "Temperature",
   weight: "Weight",
+  timer: "Scale timer",
+  appTimer: "App timer",
   battery: "Battery",
   charging: "Charging",
   charged: "Fully charged",
@@ -130,6 +145,11 @@ const ko: typeof en = {
   missing: "등록된 기기 없음",
   notReady: "Bluetooth가 준비되지 않았습니다",
   settings: "설정 열기",
+  machineSettings: "머신 설정",
+  appointment: "예약",
+  remove: "등록 해제",
+  cancel: "취소",
+  close: "닫기",
   native: "Bluetooth를 사용하려면 iOS 또는 Android 개발 빌드를 설치하세요.",
   back: "홈으로 돌아가기",
   language: "언어",
@@ -137,10 +157,10 @@ const ko: typeof en = {
   system: "기기 설정",
   light: "라이트",
   dark: "다크",
-  firmware: "펌웨어",
-  hardware: "하드웨어",
   temperature: "온도",
   weight: "무게",
+  timer: "저울 타이머",
+  appTimer: "앱 타이머",
   battery: "배터리",
   charging: "충전 중",
   charged: "충전 완료",
@@ -204,6 +224,7 @@ const RegisteredCard = memo(function RegisteredCard({
   t,
   onConnect,
   locked,
+  onUnregister,
 }: {
   device: DeviceRecord
   session: DeviceSession | null
@@ -211,39 +232,103 @@ const RegisteredCard = memo(function RegisteredCard({
   t: typeof en
   locked: boolean
   onConnect: (device: DeviceRecord) => void
+  onUnregister: (device: DeviceRecord) => void
 }) {
   const { colors } = useAppTheme().theme
   const textStyle = { color: colors.text }
+  const [settingsOpen, setSettingsOpen] = useState(false)
+  const [appointmentOpen, setAppointmentOpen] = useState(false)
+  const settingsAvailable = device.category === "machine" && device.state === "ready"
+  useEffect(() => {
+    if (!settingsAvailable) {
+      setSettingsOpen(false)
+      setAppointmentOpen(false)
+    }
+  }, [settingsAvailable])
   return (
     <View style={[styles.card, { borderColor: colors.border }]}>
-      <Text
-        text={`${device.category === "machine" ? t.machine : t.scale} · ${device.model}`}
-        preset="bold"
-        style={textStyle}
-      />
-      <Text text={device.name} style={textStyle} />
-      <Text
-        text={t[device.state]}
-        style={{ color: device.state === "ready" ? colors.tint : colors.textDim }}
-      />
+      <View style={styles.cardHeader}>
+        <View style={styles.cardTitle}>
+          <Text
+            text={`${device.category === "machine" ? t.machine : t.scale} · ${device.model}`}
+            preset="bold"
+            style={textStyle}
+          />
+          <Text
+            text={t[device.state]}
+            style={{ color: device.state === "ready" ? colors.tint : colors.textDim }}
+          />
+        </View>
+        <View style={styles.cardActions}>
+          {settingsAvailable && (
+            <>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={t.appointment}
+                hitSlop={8}
+                onPress={() => {
+                  setSettingsOpen(false)
+                  setAppointmentOpen(true)
+                }}
+                style={[styles.iconButton, { borderColor: colors.border }]}
+              >
+                <Feather name="calendar" size={20} color={colors.text} />
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={t.machineSettings}
+                hitSlop={8}
+                onPress={() => {
+                  setAppointmentOpen(false)
+                  setSettingsOpen(true)
+                }}
+                style={[styles.iconButton, { borderColor: colors.border }]}
+              >
+                <Feather name="settings" size={20} color={colors.text} />
+              </Pressable>
+            </>
+          )}
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={t.remove}
+            accessibilityState={{ disabled: locked || !session }}
+            disabled={locked || !session}
+            hitSlop={8}
+            onPress={() =>
+              Alert.alert(t.remove, device.name, [
+                { text: t.cancel, style: "cancel" },
+                { text: t.remove, style: "destructive", onPress: () => onUnregister(device) },
+              ])
+            }
+            style={[styles.iconButton, { borderColor: colors.border }]}
+          >
+            <Feather name="trash-2" size={20} color={colors.error} />
+          </Pressable>
+        </View>
+      </View>
       {device.state === "ready" ? (
         <>
           {device.temperature != null && (
-            <Text
-              text={`${t.temperature}  ${device.temperatureUnit === "fahrenheit" ? Number((device.temperature * 1.8 + 32).toFixed(1)) : device.temperature} °${device.temperatureUnit === "fahrenheit" ? "F" : "C"}`}
-              preset="heading"
-              style={textStyle}
-            />
-          )}
-          {device.weightGrams != null && (
-            <Text
-              text={`${t.weight}  ${device.weightGrams.toFixed(1)} g`}
-              preset="heading"
-              style={textStyle}
-            />
-          )}
-          {device.category === "scale" && device.weightGrams == null && (
-            <Text text={t.waiting} style={textStyle} />
+            <View
+              accessible
+              accessibilityLabel={`${t.temperature} ${
+                device.temperatureUnit === "fahrenheit"
+                  ? Number((device.temperature * 1.8 + 32).toFixed(1))
+                  : device.temperature
+              } °${device.temperatureUnit === "fahrenheit" ? "F" : "C"}`}
+              style={styles.reading}
+            >
+              <MaterialCommunityIcons name="thermometer" size={22} color={colors.textDim} />
+              <Text
+                text={`${
+                  device.temperatureUnit === "fahrenheit"
+                    ? Number((device.temperature * 1.8 + 32).toFixed(1))
+                    : device.temperature
+                } °${device.temperatureUnit === "fahrenheit" ? "F" : "C"}`}
+                preset="heading"
+                style={textStyle}
+              />
+            </View>
           )}
           {device.battery != null && (
             <Text text={`${t.battery}  ${device.battery}%`} style={textStyle} />
@@ -266,14 +351,21 @@ const RegisteredCard = memo(function RegisteredCard({
           {!!device.overloadRaw && (
             <Text text={`${t.overload}: ${device.overloadRaw}`} style={{ color: colors.error }} />
           )}
-          {device.firmware && <Text text={`${t.firmware}  ${device.firmware}`} style={textStyle} />}
-          {device.hardware && <Text text={`${t.hardware}  ${device.hardware}`} style={textStyle} />}
         </>
       ) : (
         <Button text={t.connect} disabled={busy || !session} onPress={() => onConnect(device)} />
       )}
       {session && (
-        <EquipmentControls device={device} session={session} korean={t === ko} locked={locked} />
+        <EquipmentControls
+          device={device}
+          session={session}
+          korean={t === ko}
+          locked={locked}
+          settingsOpen={settingsOpen}
+          appointmentOpen={appointmentOpen}
+          onCloseSettings={() => setSettingsOpen(false)}
+          onCloseAppointment={() => setAppointmentOpen(false)}
+        />
       )}
     </View>
   )
@@ -293,6 +385,7 @@ export function DevicesScreen({ session = deviceSession }: { session?: DeviceSes
   const [adding, setAdding] = useState(false)
   const [actionError, setActionError] = useState<string>()
   const [requesting, setRequesting] = useState(false)
+  const [languageOpen, setLanguageOpen] = useState(false)
   const saved = state.devices.filter((device) => device.registered)
   const busy =
     requesting ||
@@ -355,6 +448,14 @@ export function DevicesScreen({ session = deviceSession }: { session?: DeviceSes
     },
     [act, session],
   )
+  const unregister = useCallback(
+    (device: DeviceRecord) => {
+      void act(async () => {
+        await session?.unregister(device.id)
+      })
+    },
+    [act, session],
+  )
   const scan = () =>
     act(async () => {
       if (!(await requestPermissions())) {
@@ -368,29 +469,55 @@ export function DevicesScreen({ session = deviceSession }: { session?: DeviceSes
   return (
     <SafeAreaView style={[styles.fill, { backgroundColor: colors.background }]}>
       <ScrollView contentContainerStyle={styles.content}>
-        <View style={styles.header}>
-          <Text text="espr" preset="heading" style={textStyle} />
-          <Text text={t.title} style={{ color: colors.textDim }} />
-        </View>
-        <View style={styles.row}>
-          <Button
-            text={`${t.language}: ${language === "ko" ? "한국어" : language === "en" ? "English" : t.system}`}
-            onPress={() =>
-              setLanguage(language === undefined ? "ko" : language === "ko" ? "en" : undefined)
-            }
-          />
-          <Button
-            text={`${t.theme}: ${themePreference === undefined ? t.system : themeContext === "dark" ? t.dark : t.light}`}
-            onPress={() => {
-              const next =
+        <View style={styles.headerRow}>
+          <View style={styles.header}>
+            <Text text="espr" preset="heading" style={textStyle} />
+            <Text text={t.title} style={{ color: colors.textDim }} />
+          </View>
+          <View style={styles.headerActions}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={t.language}
+              hitSlop={8}
+              onPress={() => setLanguageOpen(true)}
+              style={[styles.iconButton, { borderColor: colors.border }]}
+            >
+              <Feather name="globe" size={20} color={colors.text} />
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`${t.theme}: ${
                 themePreference === undefined
-                  ? "light"
-                  : themePreference === "light"
-                    ? "dark"
-                    : undefined
-              setThemeContextOverride(next)
-            }}
-          />
+                  ? t.system
+                  : themeContext === "dark"
+                    ? t.dark
+                    : t.light
+              }`}
+              hitSlop={8}
+              onPress={() => {
+                const next =
+                  themePreference === undefined
+                    ? "light"
+                    : themePreference === "light"
+                      ? "dark"
+                      : undefined
+                setThemeContextOverride(next)
+              }}
+              style={[styles.iconButton, { borderColor: colors.border }]}
+            >
+              <Feather
+                name={
+                  themePreference === undefined
+                    ? "smartphone"
+                    : themeContext === "dark"
+                      ? "moon"
+                      : "sun"
+                }
+                size={20}
+                color={colors.text}
+              />
+            </Pressable>
+          </View>
         </View>
         <Text text={registerPage ? t.register : t.home} preset="subheading" style={textStyle} />
         {!session && (
@@ -417,6 +544,7 @@ export function DevicesScreen({ session = deviceSession }: { session?: DeviceSes
             busy={busy}
             t={t}
             onConnect={connect}
+            onUnregister={unregister}
             locked={saved.some(
               (item) =>
                 item.category === "machine" && !!item.operation && item.operation !== "idle",
@@ -511,14 +639,121 @@ export function DevicesScreen({ session = deviceSession }: { session?: DeviceSes
           </>
         )}
       </ScrollView>
+      <Modal
+        visible={languageOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setLanguageOpen(false)}
+      >
+        <View style={styles.modalBackdrop}>
+          <Pressable
+            accessible={false}
+            onPress={() => setLanguageOpen(false)}
+            style={[styles.modalScrim, { backgroundColor: colors.palette.neutral900 }]}
+          />
+          <View
+            style={[
+              styles.modalPanel,
+              { backgroundColor: colors.background, borderColor: colors.border },
+            ]}
+          >
+            <View style={styles.modalHeader}>
+              <Text text={t.language} preset="subheading" />
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={t.close}
+                hitSlop={8}
+                onPress={() => setLanguageOpen(false)}
+                style={[styles.modalClose, { borderColor: colors.border }]}
+              >
+                <Feather name="x" size={22} color={colors.text} />
+              </Pressable>
+            </View>
+            {[
+              { value: undefined, label: t.system },
+              { value: "ko", label: "한국어" },
+              { value: "en", label: "English" },
+            ].map((option) => {
+              const selected = language === option.value
+              return (
+                <Pressable
+                  key={option.label}
+                  accessibilityRole="radio"
+                  accessibilityState={{ checked: selected }}
+                  onPress={() => {
+                    setLanguage(option.value)
+                    setLanguageOpen(false)
+                  }}
+                  style={[
+                    styles.modalOption,
+                    { borderColor: selected ? colors.tint : colors.border },
+                  ]}
+                >
+                  <Text text={option.label} />
+                  {selected && <Feather name="check" size={18} color={colors.tint} />}
+                </Pressable>
+              )
+            })}
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   )
 }
 const styles = StyleSheet.create({
   card: { borderRadius: 18, borderWidth: 1, gap: 12, padding: 20 },
+  cardActions: { alignItems: "center", flexDirection: "row", gap: 8 },
+  cardHeader: {
+    alignItems: "flex-start",
+    flexDirection: "row",
+    gap: 12,
+    justifyContent: "space-between",
+  },
+  cardTitle: { flexShrink: 1, gap: 4 },
   content: { gap: 20, padding: 24, paddingBottom: 56 },
   fill: { flex: 1 },
-  header: { gap: 8, marginTop: 20 },
-  row: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  header: { flexShrink: 1, gap: 8 },
+  headerActions: { alignItems: "center", flexDirection: "row", gap: 8 },
+  headerRow: {
+    alignItems: "flex-start",
+    flexDirection: "row",
+    gap: 12,
+    justifyContent: "space-between",
+    marginTop: 20,
+  },
+  iconButton: {
+    alignItems: "center",
+    borderRadius: 8,
+    borderWidth: 1,
+    height: 40,
+    justifyContent: "center",
+    width: 40,
+  },
+  modalBackdrop: { flex: 1, justifyContent: "center", padding: 24 },
+  modalClose: {
+    alignItems: "center",
+    borderRadius: 8,
+    borderWidth: 1,
+    height: 40,
+    justifyContent: "center",
+    width: 40,
+  },
+  modalHeader: {
+    alignItems: "center",
+    flexDirection: "row",
+    justifyContent: "space-between",
+  },
+  modalOption: {
+    alignItems: "center",
+    borderRadius: 12,
+    borderWidth: 1,
+    flexDirection: "row",
+    gap: 12,
+    justifyContent: "space-between",
+    padding: 16,
+  },
+  modalPanel: { borderRadius: 18, borderWidth: 1, gap: 12, padding: 20 },
+  modalScrim: { ...StyleSheet.absoluteFillObject, opacity: 0.45 },
+  reading: { alignItems: "center", flexDirection: "row", gap: 8 },
   section: { gap: 12 },
 })

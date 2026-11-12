@@ -117,3 +117,24 @@ export function temperatureToWire(value: number, unit: TemperatureUnit): number 
   }
   return byte(Math.round(unit === 'celsius' ? value * 1.8 + 32 : value), 'temperature');
 }
+/**
+ * Device temperature bounds in the unit shown to the user. The original app rounds
+ * Fahrenheit bounds to whole Celsius, so a 204°F maximum is selectable as 96°C and
+ * encodes back to 205°F.
+ */
+export function temperatureRange(
+  minWire: number,
+  maxWire: number,
+  unit: TemperatureUnit,
+): { min: number; max: number } {
+  if (unit === 'fahrenheit') {
+    return { min: minWire, max: maxWire };
+  }
+  if (unit !== 'celsius') {
+    throw new TypeError('Invalid temperature unit');
+  }
+  return {
+    min: Math.round((minWire - 32) / 1.8),
+    max: Math.round((maxWire - 32) / 1.8),
+  };
+}

@@ -7,6 +7,7 @@ import {
 import {
   HappyGoDriver,
   identifyAdvertisement,
+  temperatureRange,
   temperatureToWire,
   type TemperatureUnit,
   type PcmMode,
@@ -16,8 +17,13 @@ import {
 } from "@espr/happygo-ble"
 
 import { NativeTransport } from "./NativeTransport"
-import { SessionFailure, sessionErrorCode, nativeErrorCode } from "./SessionFailure"
-import type { BleEvent, NativeBle } from "../../../modules/device-session/NativeBle"
+import {
+  SessionFailure,
+  sessionErrorCode,
+  nativeErrorCode,
+  type SessionErrorCode,
+} from "./SessionFailure"
+import type { BleEvent, NativeBle, LinkOptions } from "../../../modules/device-session/NativeBle"
 import type {
   Candidate,
   DeviceModel,
@@ -39,6 +45,7 @@ export type SavedDevice = Pick<
   | "sensor"
   | "operation"
   | "operationMode"
+  | "timerMode"
 >
 export interface RegistrationStore {
   load(): SavedDevice[]
@@ -50,6 +57,17 @@ type Connection = {
   unsubscribe: () => void
 }
 const models: readonly string[] = [...MACHINE_MODELS, ...SCALE_MODELS]
+/** Per-device MTU from the original apps. Both families negotiate MTU before CCCD on Android:
+ *  the PCM drops responses when MTU is requested after notifications are registered. */
+const MACHINE_LINK: LinkOptions = { mtu: 210, settleMs: 300 }
+const SCALE_LINK: LinkOptions = { mtu: 247, settleMs: 0 }
+/** A first native open can fail while the previous process's link is being torn down. One hidden
+ *  retry keeps the device in "connecting" instead of surfacing a failed first attempt. */
+const RETRYABLE_CONNECT: ReadonlySet<SessionErrorCode> = new Set([
+  "connectionFailed",
+  "timeout",
+  "gattUnavailable",
+])
 const runningStates: Record<PcmMode, number> = { hotExtraction: 1, hotWater: 5, onlyExtraction: 3 }
 const stoppedStates = new Set([0, 2, 4, 6])
 let sequence = 0
@@ -66,6 +84,8 @@ const emptyTelemetry = Object.freeze({
   flowGramsPerSecond: null,
   timerSeconds: null,
   timerSource: null,
+  timerRunning: false,
+  timerPaused: false,
   receivedAtMs: null,
   machineState: null,
   machineError: null,
@@ -85,9 +105,11 @@ export class EquipmentSession implements DeviceSession {
     string,
     { elapsed: number; started?: number; tick?: ReturnType<typeof setInterval> }
   >()
+  private readonly scaleTimerEdges = new Map<string, { weight: number | null; starting: boolean }>()
   private readonly pendingCommands = new Set<string>()
   private changingEquipment = false
   private restoring?: Promise<void>
+  private readonly reconnecting = new Set<string>()
   private readonly reconnectTimers = new Map<string, ReturnType<typeof setTimeout>>()
   private readonly reconnectAttempts = new Map<string, number>()
   private disposed = false
@@ -113,6 +135,8 @@ export class EquipmentSession implements DeviceSession {
             record.operation && record.operation !== "idle"
               ? ("checkDevice" as const)
               : ("idle" as const),
+          timerRunning: false,
+          timerPaused: false,
           registered: true,
           state: "disconnected",
         }))
@@ -229,9 +253,11 @@ export class EquipmentSession implements DeviceSession {
     const attempts = this.reconnectAttempts.get(id) ?? 0
     if (attempts >= 3 || !this.reconnectable(id)) return
     this.reconnectAttempts.set(id, attempts + 1)
+    this.reconnecting.add(id)
     try {
       await this.selectDevice(id)
     } finally {
+      this.reconnecting.delete(id)
       this.scheduleReconnect(id)
     }
   }
@@ -344,6 +370,8 @@ export class EquipmentSession implements DeviceSession {
       category,
       registered: existing?.registered ?? false,
       state: "connecting",
+      timerRunning: false,
+      timerPaused: false,
     }
     this.state.devices = [...this.state.devices.filter((device) => device.id !== id), record]
     this.emit()
@@ -355,6 +383,8 @@ export class EquipmentSession implements DeviceSession {
         await old.driver.disconnect().catch(() => {})
         this.connections.delete(id)
       }
+      this.clearLegacyTimer(id)
+      this.scaleTimerEdges.delete(id)
     } catch {
       this.state.error = "connectionFailed"
       this.patch(id, { state: "failed", error: "connectionFailed" })
@@ -367,6 +397,7 @@ export class EquipmentSession implements DeviceSession {
       token,
       category === "scale" && model !== "OLD_DOUBLE",
       gattForModel(category === "scale" ? (model as (typeof SCALE_MODELS)[number]) : "DOT"),
+      category === "machine" ? MACHINE_LINK : SCALE_LINK,
     )
     let driver: HappyGoDriver | BlackMirrorDriver
     let verified = false
@@ -375,13 +406,17 @@ export class EquipmentSession implements DeviceSession {
     const disconnected = () => {
       if (!current()) return
       this.clearLegacyTimer(id)
+      this.scaleTimerEdges.delete(id)
       if (this.device(id)?.operation && this.device(id)?.operation !== "idle")
         this.rememberOperation(id, "checkDevice")
       this.patch(id, { ...emptyTelemetry, state: "disconnected" })
       this.scheduleReconnect(id)
     }
     if (category === "machine") {
-      const machine = new HappyGoDriver(transport, model as (typeof MACHINE_MODELS)[number])
+      const machine = new HappyGoDriver(transport, model as (typeof MACHINE_MODELS)[number], {
+        queryAttempts: 3,
+        queryTimeoutMs: 1500,
+      })
       driver = machine
       unsubscribe = machine.onEvent((event) => {
         if (!current()) return
@@ -450,12 +485,13 @@ export class EquipmentSession implements DeviceSession {
             unit: sample.measurement.unit,
             receivedAtMs: sample.receivedAtMonotonicMs,
           })
+          this.autoStartScaleTimer(id, sample.weightGrams)
         }
       })
     }
     this.connections.set(id, { token, driver, unsubscribe })
     this.emit()
-    try {
+    const connect = async () => {
       await driver.connect()
       if (!current()) return
       this.patch(id, { state: "verifying" })
@@ -464,6 +500,25 @@ export class EquipmentSession implements DeviceSession {
         this.patch(id, { clockSyncedAt: new Date().toISOString() })
       } else await driver.initialize({ detectModel: !expectedModel })
       if (!current()) return
+    }
+    try {
+      try {
+        await connect()
+      } catch (error) {
+        const reason = sessionErrorCode(error)
+        if (this.disposed || this.reconnecting.has(id) || !RETRYABLE_CONNECT.has(reason))
+          throw error
+        await driver.disconnect().catch(() => {})
+        const scheduled = this.reconnectTimers.get(id)
+        if (scheduled) clearTimeout(scheduled)
+        this.reconnectTimers.delete(id)
+        this.reconnectAttempts.delete(id)
+        if (!current()) return
+        this.patch(id, { ...emptyTelemetry, state: "connecting", error: undefined })
+        await new Promise((resolve) => setTimeout(resolve, 2000))
+        if (!current()) return
+        await connect()
+      }
       if (!verified) throw new SessionFailure("modelMismatch")
       if (driver instanceof HappyGoDriver && !driver.status) throw new SessionFailure("invalidData")
       const saved = this.state.devices
@@ -642,6 +697,7 @@ export class EquipmentSession implements DeviceSession {
     sensor,
     operation,
     operationMode,
+    timerMode,
   }: DeviceRecord): SavedDevice {
     return {
       id,
@@ -654,6 +710,7 @@ export class EquipmentSession implements DeviceSession {
       sensor,
       operation,
       operationMode,
+      timerMode,
     }
   }
   private savePatch(id: string, patch: Partial<DeviceRecord>) {
@@ -694,12 +751,14 @@ export class EquipmentSession implements DeviceSession {
     const device = this.device(id)
     const bounds = device?.temperatureSettings
     const wire = temperatureToWire(value, unit)
+    const range = bounds && temperatureRange(bounds.minWire, bounds.maxWire, unit)
     if (
       !device?.registered ||
       !bounds ||
+      !range ||
       !name.trim() ||
-      wire < bounds.minWire ||
-      wire > bounds.maxWire
+      value < range.min ||
+      value > range.max
     )
       throw new SessionFailure("invalidData")
     this.savePatch(id, {
@@ -779,12 +838,29 @@ export class EquipmentSession implements DeviceSession {
     this.savePatch(id, { sensor, weightGrams: null })
     driver.selectLegacySensor(sensor)
   }
+  async setScaleTimerMode(id: string, enabled: boolean) {
+    const device = this.device(id)
+    if (!device?.registered || device.category !== "scale")
+      throw new SessionFailure("invalidSetting")
+    this.savePatch(id, { timerMode: enabled })
+    const edge = this.scaleTimerEdges.get(id) ?? {
+      weight: device.weightGrams ?? null,
+      starting: false,
+    }
+    edge.weight = device.weightGrams ?? null
+    this.scaleTimerEdges.set(id, edge)
+  }
   async scaleAction(id: string, action: "tare" | "startTimer" | "pauseTimer" | "resetTimer") {
     const driver = this.connections.get(id)?.driver
     if (!(driver instanceof BlackMirrorDriver) || this.device(id)?.state !== "ready")
       throw new SessionFailure("deviceUnavailable")
     await driver[action]()
-    if (this.device(id)?.model === "OLD_DOUBLE" && action !== "tare") {
+    if (action === "tare") {
+      const edge = this.scaleTimerEdges.get(id)
+      if (edge) edge.weight = 0
+      return
+    }
+    if (this.device(id)?.model === "OLD_DOUBLE") {
       const timer = this.legacyTimers.get(id) ?? { elapsed: 0 }
       if (timer.started != null) timer.elapsed += (performance.now() - timer.started) / 1000
       if (timer.tick) clearInterval(timer.tick)
@@ -802,19 +878,59 @@ export class EquipmentSession implements DeviceSession {
         )
       }
       this.legacyTimers.set(id, timer)
-      this.patch(id, { timerSource: "app", timerSeconds: timer.elapsed })
+      this.patch(id, {
+        timerSource: "app",
+        timerSeconds: timer.elapsed,
+        timerRunning: action === "startTimer",
+        timerPaused: action === "pauseTimer",
+      })
+      return
     }
+    this.patch(id, {
+      timerSource: "device",
+      ...(action === "resetTimer" ? { timerSeconds: 0 } : {}),
+      timerRunning: action === "startTimer",
+      timerPaused: action === "pauseTimer",
+    })
   }
   private clearLegacyTimer(id: string) {
     const timer = this.legacyTimers.get(id)
     if (timer?.tick) clearInterval(timer.tick)
     this.legacyTimers.delete(id)
   }
+  private autoStartScaleTimer(id: string, weight: number | null) {
+    const edge = this.scaleTimerEdges.get(id) ?? { weight: null, starting: false }
+    const previous = edge.weight
+    edge.weight = weight
+    this.scaleTimerEdges.set(id, edge)
+    const device = this.device(id)
+    if (
+      !device?.timerMode ||
+      device.timerRunning ||
+      device.timerPaused ||
+      edge.starting ||
+      weight == null ||
+      weight <= 0 ||
+      previous == null ||
+      previous > 0
+    )
+      return
+    edge.starting = true
+    void this.scaleAction(id, "startTimer")
+      .catch((error) => {
+        this.state.error = sessionErrorCode(error)
+        this.emit()
+      })
+      .finally(() => {
+        edge.starting = false
+      })
+  }
   async dispose() {
     this.disposed = true
     for (const timer of this.reconnectTimers.values()) clearTimeout(timer)
     this.reconnectTimers.clear()
     for (const id of this.legacyTimers.keys()) this.clearLegacyTimer(id)
+    this.scaleTimerEdges.clear()
     this.nativeSubscription.remove()
     this.listeners.clear()
     await this.native.stopScan()

@@ -37,9 +37,20 @@ class DeviceSessionModule : Module() {
                 token: String,
                 pairingProbe: List<Int>,
                 gatt: Map<String, String>,
+                options: Map<String, Any>,
                 promise: Promise
             ->
-            operate(promise) { it.open(id, requiresBond, token, gatt, complete(promise)) }
+            operate(promise) {
+                it.open(
+                    id,
+                    requiresBond,
+                    token,
+                    gatt,
+                    (options["mtu"] as? Number)?.toInt() ?: 247,
+                    (options["settleMs"] as? Number)?.toInt() ?: 0,
+                    complete(promise)
+                )
+            }
         }
         AsyncFunction("read") { id: String, token: String, service: String, characteristic: String, promise: Promise ->
             operate(promise) { manager ->

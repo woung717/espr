@@ -45,6 +45,8 @@ class DeviceCentral(private val context: Context, private val changed: (Map<Stri
         val service: UUID,
         val notify: UUID,
         val writeID: UUID,
+        val mtu: Int,
+        val settleMs: Long,
         var opening: ((String?) -> Unit)?
     ) {
         var reading: ((String?, ByteArray?) -> Unit)? = null
@@ -54,6 +56,8 @@ class DeviceCentral(private val context: Context, private val changed: (Map<Stri
         var tx: BluetoothGattCharacteristic? = null
         var deadline = SystemClock.elapsedRealtime() + 10000
         var mtuDone = false
+        var mtuRequested = false
+        var subscribed = false
         var mtuFallback: Runnable? = null
     }
     private fun uuid(short: String) = UUID.fromString("0000$short-0000-1000-8000-00805f9b34fb")
@@ -145,6 +149,8 @@ class DeviceCentral(private val context: Context, private val changed: (Map<Stri
         requiresBond: Boolean,
         token: String,
         profile: Map<String, String>,
+        mtu: Int,
+        settleMs: Int,
         completion: (String?) -> Unit
     ) {
         if (bluetoothState() != "poweredOn") {
@@ -172,6 +178,8 @@ class DeviceCentral(private val context: Context, private val changed: (Map<Stri
                 UUID.fromString(profile.getValue("service")),
                 UUID.fromString(profile.getValue("notify")),
                 UUID.fromString(profile.getValue("write")),
+                mtu.coerceIn(23, 517),
+                settleMs.coerceAtLeast(0).toLong(),
                 completion
             )
         try {
@@ -271,6 +279,7 @@ class DeviceCentral(private val context: Context, private val changed: (Map<Stri
     }
     private fun finish(id: String, code: String) {
         val link = links.remove(id) ?: return
+        link.mtuFallback?.let { handler.removeCallbacks(it) }
         link.opening?.invoke(code)
         link.writing?.invoke(code)
         link.reading?.invoke(code, null)
@@ -283,35 +292,55 @@ class DeviceCentral(private val context: Context, private val changed: (Map<Stri
         emit(mapOf("type" to "disconnected", "id" to id, "token" to link.token))
     }
 
-    /** Matches the original app: negotiate MTU (247, 2s fallback) before registering CCCD. On bonded-device
-     *  reconnects this also lets the security procedure settle before the first protocol writes. */
-    private fun negotiateMtu(gatt: BluetoothGatt) {
+    /** Both supported families negotiate MTU before CCCD on Android. The PCM drops replies when
+     *  MTU is requested after CCCD, so its original CCCD-first order is intentionally not used.
+     *  The PCM requests its original 210 and settles 300ms; scales request 247. The 2s MTU
+     *  callback fallback is retained. */
+    private fun negotiateMtu(gatt: BluetoothGatt, link: Link) {
+        if (link.mtuDone || link.mtuRequested) return
+        link.mtuRequested = true
         val id = gatt.device.address
-        val link = links[id] ?: return
 
         val fallback = Runnable {
             if (!link.mtuDone && links[id]?.token == link.token) {
                 link.mtuDone = true
-                subscribe(gatt)
+                afterMtu(gatt, link)
             }
         }
         link.mtuFallback = fallback
         handler.postDelayed(fallback, 2000)
         try {
-            if (!gatt.requestMtu(247)) {
+            if (!gatt.requestMtu(link.mtu)) {
                 link.mtuDone = true
                 link.mtuFallback?.let { handler.removeCallbacks(it) }
-                subscribe(gatt)
+                afterMtu(gatt, link)
             }
         } catch (_: Exception) {
             link.mtuDone = true
             link.mtuFallback?.let { handler.removeCallbacks(it) }
-            subscribe(gatt)
+            afterMtu(gatt, link)
         }
     }
-    private fun subscribe(gatt: BluetoothGatt) {
+    private fun afterMtu(gatt: BluetoothGatt, link: Link) {
+        if (link.subscribed) completeOpening(gatt, link) else subscribe(gatt, link)
+    }
+    private fun completeOpening(gatt: BluetoothGatt, link: Link) {
         val id = gatt.device.address
-        val link = links[id] ?: return
+        val completion = Runnable {
+            if (links[id]?.token == link.token) {
+                val opening = link.opening
+                link.opening = null
+                opening?.invoke(null)
+            }
+        }
+        if (link.settleMs > 0) handler.postDelayed(completion, link.settleMs) else completion.run()
+    }
+    private fun subscribe(gatt: BluetoothGatt, link: Link) {
+        if (link.subscribed) {
+            completeOpening(gatt, link)
+            return
+        }
+        val id = gatt.device.address
         val rx = gatt.getService(link.service)?.getCharacteristic(link.notify)
         val descriptor = rx?.getDescriptor(cccd)
         if (rx == null || descriptor == null) {
@@ -365,7 +394,7 @@ class DeviceCentral(private val context: Context, private val changed: (Map<Stri
                 when (device.bondState) {
                     BluetoothDevice.BOND_BONDED -> {
                         link.waitingBond = false
-                        gatts[device.address]?.let { negotiateMtu(it) }
+                        gatts[device.address]?.let { negotiateMtu(it, link) }
                     }
 
                     BluetoothDevice.BOND_NONE -> fail(device.address, "pairingFailed")
@@ -423,7 +452,7 @@ class DeviceCentral(private val context: Context, private val changed: (Map<Stri
                     fail(id, "pairingFailed")
                 }
             } else {
-                negotiateMtu(gatt)
+                negotiateMtu(gatt, link)
             }
         }
         override fun onMtuChanged(gatt: BluetoothGatt, mtu: Int, status: Int) = withGatt(gatt) {
@@ -432,7 +461,7 @@ class DeviceCentral(private val context: Context, private val changed: (Map<Stri
             if (link.mtuDone) return@withGatt
             link.mtuDone = true
             link.mtuFallback?.let { handler.removeCallbacks(it) }
-            subscribe(gatt)
+            afterMtu(gatt, link)
         }
         override fun onDescriptorWrite(gatt: BluetoothGatt, descriptor: BluetoothGattDescriptor, status: Int) =
             withGatt(gatt) {
@@ -441,9 +470,9 @@ class DeviceCentral(private val context: Context, private val changed: (Map<Stri
                 if (status != BluetoothGatt.GATT_SUCCESS) {
                     fail(id, "pairingFailed")
                 } else {
-                    val completion = links[id]?.opening
-                    links[id]?.opening = null
-                    completion?.invoke(null)
+                    val link = links[id] ?: return@withGatt
+                    link.subscribed = true
+                    if (link.mtuDone) completeOpening(gatt, link) else negotiateMtu(gatt, link)
                 }
             }
         override fun onCharacteristicRead(

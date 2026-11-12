@@ -13,7 +13,7 @@ export function AppointmentSettings({
   t,
   unavailable,
   locked,
-  act,
+  save,
 }: ControlProps) {
   const [appointment, setAppointment] = useState<Appointment | null>(null)
   const [hour, setHour] = useState("")
@@ -27,9 +27,9 @@ export function AppointmentSettings({
   }, [device.appointment])
   return (
     <View style={styles.column}>
+      {!appointment && <Text text={t.appointmentUnavailable} />}
       {appointment && (
         <>
-          <Text text={t.appointment} preset="subheading" />
           <Choices
             label={t.mode}
             values={t.modes}
@@ -76,7 +76,7 @@ export function AppointmentSettings({
             text={t.saveAppointment}
             disabled={unavailable || locked}
             onPress={() => {
-              void act(() =>
+              void save(() =>
                 session.setAppointment(device.id, {
                   ...appointment,
                   hour: numeric(hour),

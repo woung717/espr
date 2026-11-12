@@ -38,3 +38,31 @@ Regression seams are the real drivers over fake transports, the public equipment
 Independent reviews used baseline `f6e4050`. Standards found no material rule or heuristic findings. Spec found two P2 retry-coordination problems: a shared timer exceeded individual retry budgets when both devices failed, and busy/scanning guards could discard pending recovery. Per-device timers now target only their own device, count actual attempts, retain deferred work without consuming an attempt, and schedule failures even when native disconnect events are absent. Regression tests reproduced both failures before the correction and pass afterward. Follow-up Standards and Spec reviews reported zero remaining actionable findings.
 
 After the final retry correction, a read-only check still showed both physical devices ready together with idle machine state. The complete suite and both platform Hermes exports were rerun successfully.
+
+### Cold-start query recovery — 2026-11-12
+
+Repeated physical cold launches with the PCM03SMAXP machine showed that Android CCCD registration and MTU negotiation succeeded, and the native write returned success, but a query response could arrive about 1.1 s later or be dropped. The driver treated the first missing reply as a session failure after the 5 s command timeout, so a single delayed notification ended the connection even though notifications were working.
+
+The driver now keeps the pending response active while resending the same idempotent query. A late reply from an earlier attempt completes the command instead of falling into a gap between attempts. PCM initialization also uses the original app's 40 ms spacing between queries. The app configures three query attempts with a 1.5 s response wait; mutations still have one attempt and are never replayed. Native Android notification and CCCD registration are unchanged; the MTU request is now parameterized per device (see below).
+
+- Physical SM-S911N, spaced cold launches: `PCM03SMAXP: ready` in 6 of 6 helper trials with the final build. The helper disconnected existing links and called `resume()`, so these measured the reconnect path. Later first-attempt-only trials with a direct dev-client launch confirmed the resend recovery but also exposed a separate native link failure on some fast relaunches (see the MTU section).
+- `npm test`: 130 passed (HappyGo 39, Black Mirror 42, mobile 49). The mobile suite was run with `--no-watchman` because the Orca Watchman socket path exceeded the platform limit; the failure was environmental.
+- HappyGo and mobile typechecks passed. Driver regression tests cover a late reply during the resend delay, recovery after a dropped reply, and no replay of mutating commands.
+- The scale was unavailable during the final cold-launch trials, so simultaneous scale recovery was not re-verified. The machine path is the one that reproduced the failure.
+
+### Per-device MTU — 2026-11-12
+
+Android link setup now receives `mtu` and `settleMs` from the app instead of using one hardcoded value:
+
+| Device family | MTU request | Settle after MTU/CCCD |
+|---|---:|---:|
+| HappyGo PCM (`PCM03*`) | 210 | 300 ms |
+| Black Mirror scales (DOT/BASIC3/ESPRO/OLD_DOUBLE) | 247 | 0 ms |
+
+The values come from the original apps: HappyGo calls `requestMtu(210)` and then waits 300 ms; the Black Mirror Android stack negotiates 247. iOS ignores the option because CoreBluetooth negotiates MTU itself.
+
+The original HappyGo PCM source calls `startListenNormalNotify()` before `requestMtu(210)`. On the physical SM-S911N stack, that order was tested both directly and with a second CCCD registration after MTU. In several cold trials the first `deviceInfo` query then received no notification at all, even after three resends. Keeping MTU before CCCD with the original 210 request and 300 ms settle avoided that specific failure.
+
+A separate fast-relaunch failure remains at the native link layer: when the app is force-stopped and relaunched immediately, the native connect can fail with `status=133` or the previous process's BLE link can leave the notification path dead for the first session. Waiting 6 s after force-stop before launching gave 5 of 5 first-attempt successes. This is not an MTU-value issue.
+
+To keep that failure from surfacing as a failed first attempt, an initial connection now retries once after 2 s while the device remains `connecting`. The retry re-runs `connect()` and initialization only; operation, temperature, appointment and extraction commands are never replayed. Link-loss reconnects keep their existing per-device retry budget. Physical fast-relaunch trials showed the first link closing after its query timeout, the retry connecting, and the machine reaching ready without a failed state.

@@ -24,6 +24,12 @@ export interface GattProfile {
   notify: string
   write: string
 }
+export interface LinkOptions {
+  /** ATT MTU to request on Android. iOS negotiates automatically and ignores this. */
+  mtu: number
+  /** Settle delay after MTU and CCCD complete before open resolves. */
+  settleMs: number
+}
 export interface NativeBle {
   getState(): Promise<AdapterSnapshot>
   scan(): Promise<void>
@@ -34,6 +40,7 @@ export interface NativeBle {
     token: string,
     pairingProbe: number[],
     gatt: GattProfile,
+    options: LinkOptions,
   ): Promise<void>
   read(id: string, token: string, service: string, characteristic: string): Promise<number[]>
   write(id: string, token: string, bytes: number[]): Promise<void>

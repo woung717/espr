@@ -4,6 +4,7 @@ import {
   commands,
   type PcmMode,
   type TemperatureUnit,
+  temperatureRange,
   temperatureToWire,
   type WorkParameters,
 } from './commands';
@@ -44,6 +45,9 @@ export type DriverEvent =
 export interface DriverOptions {
   timeoutMs?: number;
   minWriteGapMs?: number;
+  queryAttempts?: number;
+  queryTimeoutMs?: number;
+  retryDelayMs?: number;
 }
 interface Pending {
   code: number;
@@ -70,6 +74,9 @@ export class HappyGoDriver {
   private lastWrite = -Infinity;
   private readonly timeoutMs: number;
   private readonly minWriteGapMs: number;
+  private readonly queryAttempts: number;
+  private readonly queryTimeoutMs: number;
+  private readonly retryDelayMs: number;
   private workSettings?: WorkParameterSettings;
   private tempSettings?: TemperatureSettings;
   private latestStatus?: Status;
@@ -81,11 +88,23 @@ export class HappyGoDriver {
     this.modelProfile = profile(model);
     this.timeoutMs = options.timeoutMs ?? 5000;
     this.minWriteGapMs = options.minWriteGapMs ?? 20;
+    this.queryAttempts = options.queryAttempts ?? 1;
+    this.queryTimeoutMs = options.queryTimeoutMs ?? this.timeoutMs;
+    this.retryDelayMs = options.retryDelayMs ?? 100;
     if (!Number.isFinite(this.timeoutMs) || this.timeoutMs <= 0) {
       throw new RangeError('Invalid timeoutMs');
     }
     if (!Number.isFinite(this.minWriteGapMs) || this.minWriteGapMs < 20) {
       throw new RangeError('Minimum write gap must be >= 20ms');
+    }
+    if (!Number.isInteger(this.queryAttempts) || this.queryAttempts < 1) {
+      throw new RangeError('Invalid queryAttempts');
+    }
+    if (!Number.isFinite(this.queryTimeoutMs) || this.queryTimeoutMs <= 0) {
+      throw new RangeError('Invalid queryTimeoutMs');
+    }
+    if (!Number.isFinite(this.retryDelayMs) || this.retryDelayMs < 0) {
+      throw new RangeError('Invalid retryDelayMs');
     }
     this.decoder = new FrameDecoder((error) => {
       this.assembler.reset();
@@ -234,7 +253,7 @@ export class HappyGoDriver {
       }
     }
   }
-  private execute(command: Command): Promise<CommandResult> {
+  private execute(command: Command, attempts = 1): Promise<CommandResult> {
     const generation = this.generation;
     // Snapshot mutable payload before the operation is queued.
     const data = encodeFrame(command.code, command.payload);
@@ -253,20 +272,13 @@ export class HappyGoDriver {
         resolve = res;
         reject = rej;
       });
-      // Install before write: a notification can precede the native write promise resolution.
-      const timer = setTimeout(
-        () =>
-          this.fail(
-            new CommandTimeoutError(
-              `${command.name} timed out; reconnect before issuing further commands`,
-            ),
-          ),
-        this.timeoutMs,
-      );
       let cancel!: (error: Error) => void;
       const cancelled = new Promise<never>((_, rej) => {
         cancel = rej;
       });
+      let timer = setTimeout(() => {}, 0);
+      let remaining = attempts;
+      const timeout = attempts > 1 ? this.queryTimeoutMs : this.timeoutMs;
       const operation: Pending = {
         code: command.responseCode,
         resolve,
@@ -276,23 +288,52 @@ export class HappyGoDriver {
         },
         timer,
       };
+      const setTimer = (action: () => void, delay: number) => {
+        clearTimeout(timer);
+        timer = setTimeout(action, delay);
+        operation.timer = timer;
+      };
+      const timeoutError = () =>
+        new CommandTimeoutError(
+          `${command.name} timed out; reconnect before issuing further commands`,
+        );
+      let written: Promise<void> = Promise.resolve();
+      // Keep the pending response installed while resending. A late notification from
+      // an earlier attempt still resolves the command instead of falling into a gap.
+      const resend = () => {
+        remaining -= 1;
+        if (remaining > 0 && generation === this.generation && this.connected) {
+          setTimer(send, this.retryDelayMs);
+        } else {
+          this.fail(timeoutError());
+        }
+      };
+      const send = () => {
+        if (!this.connected || generation !== this.generation) {
+          reject(new DisconnectedError('Session ended'));
+          return;
+        }
+        this.lastWrite = Date.now();
+        this.emit({ type: 'tx', command: command.name, data: data.slice() });
+        // Observe every write immediately. A disconnect can reject reply while a write is pending.
+        written = Promise.resolve()
+          .then(() => {
+            if (!this.connected || generation !== this.generation) {
+              throw new DisconnectedError('Session ended');
+            }
+            return this.transport.write(data);
+          })
+          .catch((error) => {
+            if (generation === this.generation) {
+              this.fail(error instanceof Error ? error : new Error(String(error)));
+            }
+            reject(error);
+          });
+        setTimer(resend, timeout);
+      };
       this.pending = operation;
-      this.lastWrite = Date.now();
-      this.emit({ type: 'tx', command: command.name, data: data.slice() });
-      // Observe both promises immediately. A disconnect can reject reply while native write is pending.
-      const written = Promise.resolve()
-        .then(() => {
-          if (!this.connected || generation !== this.generation) {
-            throw new DisconnectedError('Session ended');
-          }
-          return this.transport.write(data);
-        })
-        .catch((error) => {
-          if (generation === this.generation) {
-            this.fail(error instanceof Error ? error : new Error(String(error)));
-          }
-          throw error;
-        });
+      // Install before write: a notification can precede the native write promise resolution.
+      send();
       try {
         const [, value] = await Promise.race([Promise.all([written, reply]), cancelled]);
         return { command: command.name, ...value };
@@ -307,28 +348,28 @@ export class HappyGoDriver {
     return result;
   }
   getDeviceInfo(): Promise<CommandResult> {
-    return this.execute(commands.deviceInfo());
+    return this.execute(commands.deviceInfo(), this.queryAttempts);
   }
   getDeviceState(): Promise<CommandResult> {
-    return this.execute(commands.deviceState());
+    return this.execute(commands.deviceState(), this.queryAttempts);
   }
   getAppointment(): Promise<CommandResult> {
-    return this.execute(commands.appointment(this.model.family));
+    return this.execute(commands.appointment(this.model.family), this.queryAttempts);
   }
   getTodayCups(): Promise<CommandResult> {
-    return this.execute(commands.todayCups(this.model.family));
+    return this.execute(commands.todayCups(this.model.family), this.queryAttempts);
   }
   getHistory(): Promise<CommandResult> {
-    return this.execute(commands.history());
+    return this.execute(commands.history(), this.queryAttempts);
   }
   clearHistory(): Promise<CommandResult> {
     return this.execute(commands.history(true));
   }
   getTemperatureSettings(): Promise<CommandResult> {
-    return this.execute(commands.temperatureSettings());
+    return this.execute(commands.temperatureSettings(), this.queryAttempts);
   }
   getWorkParameters(): Promise<CommandResult> {
-    return this.execute(commands.workParameters());
+    return this.execute(commands.workParameters(), this.queryAttempts);
   }
   async resetSettings(): Promise<CommandResult> {
     const result = await this.execute(commands.reset());
@@ -337,7 +378,7 @@ export class HappyGoDriver {
     return result;
   }
   syncTime(date = new Date(), zone: 'local' | 'utc' = 'local'): Promise<CommandResult> {
-    return this.execute(commands.setTime(date, zone));
+    return this.execute(commands.setTime(date, zone), this.queryAttempts);
   }
   setAppointment(value: Appointment): Promise<CommandResult> {
     return this.execute(commands.setAppointment(this.model.family, value));
@@ -358,9 +399,10 @@ export class HappyGoDriver {
     if (!bounds) {
       throw new DisconnectedError('Temperature settings unavailable');
     }
-    if (wire < bounds.minWire || wire > bounds.maxWire) {
+    const range = temperatureRange(bounds.minWire, bounds.maxWire, unit);
+    if (value < range.min || value > range.max) {
       throw new RangeError(
-        `Temperature must encode to ${bounds.minWire}..${bounds.maxWire} Fahrenheit`,
+        `Temperature must be ${range.min}..${range.max} ${unit === 'celsius' ? 'Celsius' : 'Fahrenheit'}`,
       );
     }
     return this.execute(commands.temperature(this.model.family, wire));
@@ -406,8 +448,14 @@ export class HappyGoDriver {
         throw new DisconnectedError('Session ended');
       }
     };
+    // The original PCM flow spaces every query by 40ms. A query written immediately
+    // after a response can be ignored.
+    const pause = async () => {
+      await sleep(40);
+      ensureSession();
+    };
     const info = await this.getDeviceInfo();
-    ensureSession();
+    await pause();
     if (options.detectModel) {
       if (info.response.kind !== 'deviceInfo' || !info.response.model) {
         const error = new ProtocolError('Unrecognized PCM project', 'modelMismatch');
@@ -430,17 +478,17 @@ export class HappyGoDriver {
     }
     if (options.syncClock) {
       await this.syncTime();
-      ensureSession();
+      await pause();
     }
     await this.getTemperatureSettings();
-    ensureSession();
+    await pause();
     await this.getWorkParameters();
-    ensureSession();
+    await pause();
     await this.getDeviceState();
-    ensureSession();
+    await pause();
     await this.getAppointment();
-    ensureSession();
+    await pause();
     await this.getTodayCups();
-    ensureSession();
+    await pause();
   }
 }

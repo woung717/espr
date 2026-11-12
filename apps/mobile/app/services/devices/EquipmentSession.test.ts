@@ -2,11 +2,22 @@ import { crc16 } from "@espr/blackmirror-ble"
 import { encodeFrame } from "@espr/happygo-ble"
 
 import { EquipmentSession, type SavedDevice } from "./EquipmentSession"
-import type { BleEvent, NativeBle } from "../../../modules/device-session/NativeBle"
+import type {
+  BleEvent,
+  NativeBle,
+  GattProfile,
+  LinkOptions,
+} from "../../../modules/device-session/NativeBle"
 
 class NativePeer implements NativeBle {
   listeners = new Set<(event: BleEvent) => void>()
   links = new Map<string, string>()
+  profiles: Array<{
+    id: string
+    requiresBond: boolean
+    gatt: GattProfile
+    options: LinkOptions
+  }> = []
   written: number[][] = []
   pairingProbes: number[][] = []
   bondGate?: Promise<void>
@@ -20,6 +31,8 @@ class NativePeer implements NativeBle {
   ignoreWork = false
   workParameters = [1, 2, 0, 10, 3, 0, 10]
   target = 140
+  temperatureMin = 100
+  temperatureMax = 200
   reportedMachine = "PCM03SMAX"
   reportedScale = "TES016"
   emit(event: BleEvent) {
@@ -38,7 +51,15 @@ class NativePeer implements NativeBle {
   }
   async scan() {}
   async stopScan() {}
-  async open(id: string, requiresBond: boolean, token: string, pairingProbe: number[]) {
+  async open(
+    id: string,
+    requiresBond: boolean,
+    token: string,
+    pairingProbe: number[],
+    gatt: GattProfile,
+    options: LinkOptions,
+  ) {
+    this.profiles.push({ id, requiresBond, gatt, options })
     this.links.set(id, token)
     if (requiresBond) {
       this.pairingProbes.push(pairingProbe)
@@ -66,6 +87,11 @@ class NativePeer implements NativeBle {
     const crc = crc16(Uint8Array.from(data))
     this.data(id, [...data, crc >> 8, crc & 255])
   }
+  ack(id: string, code: number) {
+    const data = [165, 90, 3, code, 0, 1, 1]
+    const crc = crc16(Uint8Array.from(data))
+    this.data(id, [...data, crc >> 8, crc & 255])
+  }
   async write(id: string, _token: string, bytes: number[]) {
     this.written.push(bytes)
     if (bytes[0] === 127) {
@@ -88,7 +114,7 @@ class NativePeer implements NativeBle {
           : code === 0
             ? [0, 50, 0, 60, this.machineState, 0]
             : code === 0x15
-              ? [100, 200, this.target]
+              ? [this.temperatureMin, this.temperatureMax, this.target]
               : code === 0x17
                 ? this.workParameters
                 : code === 0x24
@@ -97,6 +123,10 @@ class NativePeer implements NativeBle {
       this.data(id, [...encodeFrame(code, payload, 126)])
     } else {
       const code = bytes[3]
+      if (bytes[2] === 3) {
+        this.ack(id, code)
+        return
+      }
       const payload =
         code === 19
           ? Array.from(this.wrongModel ? "TES017" : this.reportedScale, (c) => c.charCodeAt(0))
@@ -141,6 +171,10 @@ test("registration uses the real machine driver and saves only verified state", 
   native.discover("machine", "machine")
   await session.register("machine", "PCM03SMAX")
   const snapshot = await session.getState()
+  expect(native.profiles[0]).toMatchObject({
+    requiresBond: false,
+    options: { mtu: 210, settleMs: 300 },
+  })
   expect(native.written[0]).toEqual([127, 0, 5, 140, 8])
   expect(snapshot.devices[0]).toMatchObject({
     registered: true,
@@ -149,6 +183,29 @@ test("registration uses the real machine driver and saves only verified state", 
     battery: 50,
   })
   expect(store.save).toHaveBeenCalledTimes(1)
+  await session.dispose()
+})
+
+test("a transient first connection failure retries without a failed state", async () => {
+  const { native, session } = setup()
+  let opens = 0
+  const originalOpen = native.open.bind(native)
+  native.open = async (id, bond, token, probe, gatt, options) => {
+    opens += 1
+    if (opens === 1)
+      throw Object.assign(new Error("connectionFailed"), { code: "connectionFailed" })
+    return originalOpen(id, bond, token, probe, gatt, options)
+  }
+  native.discover("machine", "machine")
+  const registering = session.register("machine", "PCM03SMAX")
+  await new Promise((resolve) => setTimeout(resolve, 100))
+  expect((await session.getState()).devices[0].state).toBe("connecting")
+  await registering
+  expect(opens).toBe(2)
+  expect((await session.getState()).devices[0]).toMatchObject({
+    registered: true,
+    state: "ready",
+  })
   await session.dispose()
 })
 
@@ -164,6 +221,10 @@ test("scale protocol initialization waits for native bond readiness", async () =
   expect((await session.getState()).devices[0].state).toBe("pairing")
   expect(native.written).toEqual([])
   expect(native.pairingProbes).toEqual([[165, 90, 2, 19, 0, 0, 158, 176]])
+  expect(native.profiles[0]).toMatchObject({
+    requiresBond: true,
+    options: { mtu: 247, settleMs: 0 },
+  })
   expect(store.save).not.toHaveBeenCalled()
   bonded()
   await registering
@@ -317,12 +378,12 @@ test("an old failed attempt cannot overwrite a retry while native cleanup finish
     releaseOpen = resolve
   })
   let opens = 0
-  native.open = async (id, bond, token, probe) => {
+  native.open = async (id, bond, token, probe, gatt, options) => {
     if (++opens === 2) {
       secondOpen()
       await opening
     }
-    await originalOpen(id, bond, token, probe)
+    await originalOpen(id, bond, token, probe, gatt, options)
   }
   native.discover("machine", "machine")
   const failed = session.register("machine", "PCM03SMAX")
@@ -405,6 +466,25 @@ test("temperature writes use device bounds, read back the target, and keep prese
   await session.removePreset("machine", "Morning")
   expect((await session.getState()).devices[0].presets).toEqual([])
   await restored.dispose()
+  await session.dispose()
+})
+
+test("temperature writes round Celsius bounds like the original app and allow 96 C", async () => {
+  const { native, store, session } = setup()
+  native.discover("machine", "machine")
+  native.temperatureMax = 204
+  await session.register("machine", "PCM03SMAX")
+  await session.setTemperature("machine", 96, "celsius")
+  expect((await session.getState()).devices[0].temperatureSettings?.presetWire).toBe(205)
+  const writes = () => native.written.filter((bytes) => bytes[0] === 127 && bytes[4] === 0x16)
+  expect(writes().at(-1)?.[5]).toBe(205)
+  await expect(session.setTemperature("machine", 97, "celsius")).rejects.toThrow()
+  await session.savePreset("machine", "Maximum", 96, "celsius")
+  expect((await session.getState()).devices[0].presets).toEqual([{ name: "Maximum", wire: 205 }])
+  await expect(session.savePreset("machine", "Too hot", 97, "celsius")).rejects.toThrow()
+  await session.setTemperatureUnit("machine", "fahrenheit")
+  await expect(session.setTemperature("machine", 205, "fahrenheit")).rejects.toThrow()
+  expect(store.save).toHaveBeenCalled()
   await session.dispose()
 })
 
@@ -737,4 +817,59 @@ test("a reconnect delayed by scanning is retained until the scan ends", async ()
     await session.dispose()
     jest.useRealTimers()
   }
+})
+
+test("timer mode starts on a weight rise and requires a new rise after reset", async () => {
+  const { native, store, session } = setup()
+  const wait = (ms = 250) => new Promise((resolve) => setTimeout(resolve, ms))
+  const measurement = (weightRaw: number, seconds = 0) => [
+    (weightRaw >>> 24) & 255,
+    (weightRaw >>> 16) & 255,
+    (weightRaw >>> 8) & 255,
+    weightRaw & 255,
+    0,
+    0,
+    (seconds >>> 8) & 255,
+    seconds & 255,
+    0,
+  ]
+  const state = async () => (await session.getState()).devices[0]
+  const starts = () =>
+    native.written.filter(
+      (bytes) => bytes[0] === 0xa5 && bytes[3] === 2 && bytes[5] === 1 && bytes[6] === 1,
+    ).length
+  native.reportedScale = "TES017"
+  native.discover("scale", "scale")
+  await session.register("scale", "DOT")
+  await session.setScaleTimerMode("scale", true)
+  expect(store.save).toHaveBeenLastCalledWith([
+    expect.objectContaining({ id: "scale", timerMode: true }),
+  ])
+  native.report("scale", 1, measurement(0))
+  await wait()
+  expect(await state()).toMatchObject({ weightGrams: 0, timerRunning: false })
+  native.report("scale", 1, measurement(100))
+  await wait()
+  expect(await state()).toMatchObject({ timerRunning: true, timerPaused: false })
+  const started = starts()
+  expect(started).toBeGreaterThan(0)
+  native.report("scale", 1, measurement(100, 3))
+  expect(await state()).toMatchObject({ timerSeconds: 3, timerSource: "device" })
+  await session.scaleAction("scale", "pauseTimer")
+  expect(await state()).toMatchObject({ timerRunning: false, timerPaused: true })
+  await session.scaleAction("scale", "resetTimer")
+  expect(await state()).toMatchObject({
+    timerRunning: false,
+    timerPaused: false,
+    timerSeconds: 0,
+  })
+  native.report("scale", 1, measurement(100))
+  await wait()
+  expect(starts()).toBe(started)
+  native.report("scale", 1, measurement(0))
+  await wait()
+  native.report("scale", 1, measurement(100))
+  await wait()
+  expect(starts()).toBe(started + 1)
+  await session.dispose()
 })
