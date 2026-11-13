@@ -49,6 +49,8 @@ function automatic(data, t) {
     t.rx(c, [0, 1, 65, 1, 66, 0]);
   } else if (c === 0) {
     t.rx(c, [0, 50, 0, 60, 0, 0, 0, 140]);
+  } else if (c === 0x16) {
+    t.rx(c, [data[5]]);
   } else if (c === 0x15) {
     t.rx(c, [100, 200, 140]);
   } else if (c === 0x17) {
@@ -182,6 +184,7 @@ test('query resend recovers a dropped response', async () => {
   const result = await d.getTemperatureSettings();
   assert.equal(result.response.kind, 'temperatureSettings');
   assert.equal(t.writes.length, 2);
+  assert.ok(t.writes[1].time - t.writes[0].time >= 170);
   await d.disconnect();
 });
 
@@ -438,6 +441,175 @@ test('Celsius bounds round like the original app and allow a 96 C maximum', asyn
     await assert.rejects(d.setTemperature(205, 'fahrenheit'), RangeError);
     assert.equal(t.writes.filter((w) => w.data[4] === 0x16).length, 2);
   } finally {
+    await d.disconnect();
+  }
+});
+
+test('temperature changes pace writes and readbacks for firmware that drops fast commands', async () => {
+  let lastWrite = -Infinity;
+  let target = 140;
+  const t = new FakeTransport(async (data, peer) => {
+    const now = Date.now();
+    const gap = now - lastWrite;
+    lastWrite = now;
+    // Reproduce the physical trace: a fast next command loses its response.
+    if (gap < 170) {
+      return;
+    }
+    await sleep(60);
+    if (data[4] === 0x16) {
+      target = data[5];
+      peer.rx(0x16, [target]);
+    } else if (data[4] === 0x15) {
+      peer.rx(0x15, [100, 204, target]);
+    }
+  });
+  const d = new HappyGoDriver(t, 'PCM03SMAXP', { timeoutMs: 100 });
+  try {
+    await d.connect();
+    await d.getTemperatureSettings();
+    for (const temperature of [70, 71, 72]) {
+      await d.setTemperature(temperature);
+      const result = await d.getTemperatureSettings();
+      assert.equal(result.response.presetWire, Math.round(temperature * 1.8 + 32));
+    }
+    assert.equal(t.writes.filter((w) => w.data[4] === 0x16).length, 3);
+    assert.equal(d.isConnected, true);
+  } finally {
+    await d.disconnect();
+  }
+});
+
+test('a lost temperature receipt is verified by a read without replay or disconnect', async () => {
+  let target = 140;
+  const t = new FakeTransport((data, peer) => {
+    if (data[4] === 0x15) {
+      peer.rx(0x15, [100, 204, target]);
+    }
+    if (data[4] === 0x16) {
+      target = data[5];
+    }
+  });
+  const d = new HappyGoDriver(t, 'PCM03SMAXP', { timeoutMs: 40 });
+  try {
+    await d.connect();
+    await d.getTemperatureSettings();
+    const result = await d.setTemperature(70);
+    assert.equal(result.response.kind, 'temperatureSettings');
+    assert.equal(result.response.presetWire, 158);
+    assert.equal(t.writes.filter((w) => w.data[4] === 0x16).length, 1);
+    assert.equal(d.isConnected, true);
+  } finally {
+    await d.disconnect();
+  }
+});
+
+test('an ignored temperature write fails verification while retaining a responding link', async () => {
+  const t = new FakeTransport((data, peer) => {
+    if (data[4] === 0x15) {
+      peer.rx(0x15, [100, 204, 140]);
+    }
+    if (data[4] === 0x16) {
+      peer.rx(0x16, [140]);
+    } // A stale receipt must not confirm 158 F.
+  });
+  const d = new HappyGoDriver(t, 'PCM03SMAXP', { timeoutMs: 40 });
+  try {
+    await d.connect();
+    await d.getTemperatureSettings();
+    await assert.rejects(d.setTemperature(70), CommandTimeoutError);
+    assert.equal(t.writes.filter((w) => w.data[4] === 0x16).length, 1);
+    assert.equal(d.isConnected, true);
+  } finally {
+    await d.disconnect();
+  }
+});
+
+test('a lost temperature receipt and dead readback still invalidate the link', async () => {
+  let reads = 0;
+  const t = new FakeTransport((data, peer) => {
+    if (data[4] === 0x15 && reads++ === 0) {
+      peer.rx(0x15, [100, 204, 140]);
+    }
+  });
+  const d = new HappyGoDriver(t, 'PCM03SMAXP', { timeoutMs: 40 });
+  try {
+    await d.connect();
+    await d.getTemperatureSettings();
+    await assert.rejects(d.setTemperature(70), CommandTimeoutError);
+    assert.equal(d.isConnected, false);
+    assert.equal(t.writes.filter((w) => w.data[4] === 0x16).length, 1);
+  } finally {
+    await d.disconnect();
+  }
+});
+
+test('command cooldown starts after a matched response rather than only the prior send', async () => {
+  let readyAt = -Infinity;
+  let target = 140;
+  const t = new FakeTransport(async (data, peer) => {
+    if (Date.now() < readyAt) {
+      return;
+    }
+    await sleep(100);
+    if (data[4] === 0x16) {
+      target = data[5];
+      peer.rx(0x16, [target]);
+    } else if (data[4] === 0x15) {
+      peer.rx(0x15, [100, 204, target]);
+    }
+    readyAt = Date.now() + 120;
+  });
+  const d = new HappyGoDriver(t, 'PCM03SMAXP', { timeoutMs: 150 });
+  try {
+    await d.connect();
+    await d.getTemperatureSettings();
+    await d.setTemperature(70);
+    const result = await d.getTemperatureSettings();
+    assert.equal(result.response.presetWire, 158);
+    assert.equal(d.isConnected, true);
+  } finally {
+    await d.disconnect();
+  }
+});
+
+test('identity milestone precedes remaining reads and follows model verification', async () => {
+  const t = new FakeTransport((data, transport) => {
+    if (data[4] === 8) {
+      transport.rx(8, [0, 1, 65, 1, 66, 9, ...Buffer.from('PCM03SMAX')]);
+    } else {
+      automatic(data, transport);
+    }
+  });
+  const d = new HappyGoDriver(t, 'PCM03', { minWriteGapMs: 20 });
+  let release;
+  const gate = new Promise((resolve) => {
+    release = resolve;
+  });
+  let identified;
+  const reached = new Promise((resolve) => {
+    identified = resolve;
+  });
+  await d.connect();
+  const loading = d.initialize({
+    detectModel: true,
+    onIdentified: () => {
+      assert.equal(d.model.id, 'PCM03SMAX');
+      identified();
+      return gate;
+    },
+  });
+  try {
+    await reached;
+    assert.deepEqual(
+      t.writes.map((write) => write.data[4]),
+      [8],
+    );
+    release();
+    await loading;
+  } finally {
+    release();
+    await loading;
     await d.disconnect();
   }
 });

@@ -4,10 +4,11 @@ import { Text } from "@/components/Text"
 import { TextField } from "@/components/TextField"
 import { useAppTheme } from "@/theme/context"
 
-import type { DeviceRecord, DeviceSession } from "../../../modules/device-session/types"
+import type { DeviceRecord, DeviceSession } from "../../../../modules/device-session/types"
 
 export const en = {
   start: "Start heated extraction",
+  actionLabels: { hotExtraction: "Heat+brew", hotWater: "Heat", onlyExtraction: "Brew" },
   water: "Start hot water",
   extract: "Start extraction",
   stop: "Stop machine",
@@ -19,14 +20,18 @@ export const en = {
   decrease: "Decrease",
   increase: "Increase",
   unit: "Temperature unit",
+  loadPreset: "Load preset",
+  noPresets: "No saved presets",
+  cancel: "Cancel",
+  confirmSave: "Save",
   presetName: "Preset name",
   savePreset: "Save preset",
   removePreset: "Delete preset",
   apply: "Apply",
   pressure: "Extraction pressure",
   pressureLevels: ["Low", "Medium", "High"],
-  soaking: "Soaking time",
-  standstill: "Standstill time",
+  soaking: "Pre-infusion time",
+  standstill: "Pre-infusion wait time",
   extraction: "Extraction time",
   saveParameters: "Save extraction settings",
   appointment: "Time preset",
@@ -51,7 +56,7 @@ export const en = {
   timerStart: "Start",
   timerStop: "Stop",
   timerResume: "Resume",
-  timerReset: "Reset",
+  timerResetStop: "Stop and reset timer",
   waiting: "Select a sensor to display weight",
   timer: "Scale timer",
   appTimer: "App timer",
@@ -63,6 +68,7 @@ export const en = {
 }
 export const ko: typeof en = {
   start: "가열 추출 시작",
+  actionLabels: { hotExtraction: "가열+추출", hotWater: "가열", onlyExtraction: "추출" },
   water: "온수 시작",
   extract: "추출 시작",
   stop: "머신 정지",
@@ -74,14 +80,18 @@ export const ko: typeof en = {
   decrease: "감소",
   increase: "증가",
   unit: "온도 단위",
+  loadPreset: "프리셋 불러오기",
+  noPresets: "저장된 프리셋이 없습니다",
+  cancel: "취소",
+  confirmSave: "저장",
   presetName: "프리셋 이름",
   savePreset: "프리셋 저장",
   removePreset: "프리셋 삭제",
   apply: "적용",
   pressure: "추출 압력",
   pressureLevels: ["낮음", "중간", "높음"],
-  soaking: "침수 시간",
-  standstill: "대기 시간",
+  soaking: "프리인퓨전 시간",
+  standstill: "프리인퓨전 대기 시간",
   extraction: "추출 시간",
   saveParameters: "추출 설정 저장",
   appointment: "예약",
@@ -106,7 +116,7 @@ export const ko: typeof en = {
   timerStart: "시작",
   timerStop: "정지",
   timerResume: "재개",
-  timerReset: "초기화",
+  timerResetStop: "타이머 정지 및 초기화",
   waiting: "센서를 선택하면 무게가 표시됩니다",
   timer: "저울 타이머",
   appTimer: "앱 타이머",
@@ -130,12 +140,14 @@ export function Field({
   onChange,
   disabled = false,
   numericInput = true,
+  autoFocus = false,
 }: {
   label: string
   value: string
   onChange: (text: string) => void
   disabled?: boolean
   numericInput?: boolean
+  autoFocus?: boolean
 }) {
   const { colors } = useAppTheme().theme
   return (
@@ -143,6 +155,7 @@ export function Field({
       <Text text={label} />
       <TextField
         accessibilityLabel={label}
+        autoFocus={autoFocus}
         value={value}
         onChangeText={onChange}
         editable={!disabled}
@@ -202,11 +215,14 @@ export interface ControlProps {
   device: DeviceRecord
   session: DeviceSession
   t: typeof en
+  error?: string
   pending: boolean
   unavailable: boolean | undefined
   locked: boolean
   act: (action: () => Promise<void>) => Promise<boolean>
-  save: (action: () => Promise<void>) => Promise<void>
+  autoSaving: boolean
+  autoSave: (action: () => Promise<void>, detail: string) => void
+  save: (action: () => Promise<void>, detail?: string) => Promise<boolean>
 }
 
 /** Skip polling while a command or operation owns the machine, and while pushed status is fresh. */

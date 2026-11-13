@@ -29,3 +29,6 @@ analysis/**/firmware/
 !/bins/*.xapk
 !/bins/*.bin
 !/bins/*.tmy
+
+# Rust outputs are rebuilt for each native platform.
+**/target/

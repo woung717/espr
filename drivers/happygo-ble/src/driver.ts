@@ -4,6 +4,7 @@ import {
   commands,
   type PcmMode,
   type TemperatureUnit,
+  temperatureMatchesWire,
   temperatureRange,
   temperatureToWire,
   type WorkParameters,
@@ -49,8 +50,13 @@ export interface DriverOptions {
   queryTimeoutMs?: number;
   retryDelayMs?: number;
 }
+interface CommandPolicy {
+  keepLinkOnTimeout?: boolean;
+  matches?: (message: Message) => boolean;
+}
 interface Pending {
   code: number;
+  matches?: (message: Message) => boolean;
   resolve: (value: { message: Message; response: Response }) => void;
   reject: (error: Error) => void;
   timer: ReturnType<typeof setTimeout>;
@@ -72,6 +78,7 @@ export class HappyGoDriver {
   private tail: Promise<unknown> = Promise.resolve();
   private pending?: Pending;
   private lastWrite = -Infinity;
+  private lastResponse = -Infinity;
   private readonly timeoutMs: number;
   private readonly minWriteGapMs: number;
   private readonly queryAttempts: number;
@@ -87,7 +94,7 @@ export class HappyGoDriver {
   ) {
     this.modelProfile = profile(model);
     this.timeoutMs = options.timeoutMs ?? 5000;
-    this.minWriteGapMs = options.minWriteGapMs ?? 20;
+    this.minWriteGapMs = options.minWriteGapMs ?? 180;
     this.queryAttempts = options.queryAttempts ?? 1;
     this.queryTimeoutMs = options.queryTimeoutMs ?? this.timeoutMs;
     this.retryDelayMs = options.retryDelayMs ?? 100;
@@ -152,6 +159,7 @@ export class HappyGoDriver {
       this.decoder.reset();
       this.assembler.reset();
       this.lastWrite = -Infinity;
+      this.lastResponse = -Infinity;
       this.workSettings = undefined;
       this.tempSettings = undefined;
       this.latestStatus = undefined;
@@ -241,7 +249,12 @@ export class HappyGoDriver {
         }
         // Resolve the matching full response, never an intermediate protocol fragment.
         const pending = this.pending;
-        if (pending && pending.code === message.command) {
+        if (
+          pending &&
+          pending.code === message.command &&
+          (!pending.matches || pending.matches(message))
+        ) {
+          this.lastResponse = Date.now();
           pending.resolve({ message, response });
         }
         this.emit({ type: 'response', message, response });
@@ -253,7 +266,11 @@ export class HappyGoDriver {
       }
     }
   }
-  private execute(command: Command, attempts = 1): Promise<CommandResult> {
+  private execute(
+    command: Command,
+    attempts = 1,
+    policy: CommandPolicy = {},
+  ): Promise<CommandResult> {
     const generation = this.generation;
     // Snapshot mutable payload before the operation is queued.
     const data = encodeFrame(command.code, command.payload);
@@ -261,8 +278,10 @@ export class HappyGoDriver {
       if (!this.connected || generation !== this.generation) {
         throw new DisconnectedError('Session ended');
       }
-      while (Date.now() - this.lastWrite < this.minWriteGapMs) {
-        await sleep(this.minWriteGapMs - (Date.now() - this.lastWrite));
+      while (Date.now() - Math.max(this.lastWrite, this.lastResponse) < this.minWriteGapMs) {
+        await sleep(
+          this.minWriteGapMs - (Date.now() - Math.max(this.lastWrite, this.lastResponse)),
+        );
       }
       if (!this.connected || generation !== this.generation) {
         throw new DisconnectedError('Session ended');
@@ -278,9 +297,14 @@ export class HappyGoDriver {
       });
       let timer = setTimeout(() => {}, 0);
       let remaining = attempts;
-      const timeout = attempts > 1 ? this.queryTimeoutMs : this.timeoutMs;
+      const timeout = policy.keepLinkOnTimeout
+        ? Math.min(this.timeoutMs, this.queryTimeoutMs)
+        : attempts > 1
+          ? this.queryTimeoutMs
+          : this.timeoutMs;
       const operation: Pending = {
         code: command.responseCode,
+        matches: policy.matches,
         resolve,
         reject: (error) => {
           reject(error);
@@ -295,15 +319,24 @@ export class HappyGoDriver {
       };
       const timeoutError = () =>
         new CommandTimeoutError(
-          `${command.name} timed out; reconnect before issuing further commands`,
+          `${command.name} timed out${policy.keepLinkOnTimeout ? '' : '; reconnect before issuing further commands'}`,
         );
       let written: Promise<void> = Promise.resolve();
+      let writeCompleted = false;
       // Keep the pending response installed while resending. A late notification from
       // an earlier attempt still resolves the command instead of falling into a gap.
       const resend = () => {
         remaining -= 1;
         if (remaining > 0 && generation === this.generation && this.connected) {
-          setTimer(send, this.retryDelayMs);
+          setTimer(
+            send,
+            Math.max(
+              this.retryDelayMs,
+              this.minWriteGapMs - (Date.now() - Math.max(this.lastWrite, this.lastResponse)),
+            ),
+          );
+        } else if (policy.keepLinkOnTimeout && writeCompleted) {
+          operation.reject(timeoutError());
         } else {
           this.fail(timeoutError());
         }
@@ -322,6 +355,9 @@ export class HappyGoDriver {
               throw new DisconnectedError('Session ended');
             }
             return this.transport.write(data);
+          })
+          .then(() => {
+            writeCompleted = true;
           })
           .catch((error) => {
             if (generation === this.generation) {
@@ -405,7 +441,31 @@ export class HappyGoDriver {
         `Temperature must be ${range.min}..${range.max} ${unit === 'celsius' ? 'Celsius' : 'Fahrenheit'}`,
       );
     }
-    return this.execute(commands.temperature(this.model.family, wire));
+    try {
+      return await this.execute(commands.temperature(this.model.family, wire), 1, {
+        keepLinkOnTimeout: true,
+        matches: (message) =>
+          message.payload.length > 0 && temperatureMatchesWire(message.payload[0], value, unit),
+      });
+    } catch (error) {
+      if (
+        !(error instanceof CommandTimeoutError) ||
+        !this.connected ||
+        generation !== this.generation
+      ) {
+        throw error;
+      }
+      // A lost setter receipt does not prove the GATT link is dead. Verify by a
+      // distinct read command, without replaying the temperature mutation.
+      const result = await this.getTemperatureSettings();
+      if (
+        result.response.kind === 'temperatureSettings' &&
+        temperatureMatchesWire(result.response.presetWire, value, unit)
+      ) {
+        return { ...result, command: 'setTemperature' };
+      }
+      throw error;
+    }
   }
   async setWorkParameters(value: WorkParameters): Promise<CommandResult> {
     const generation = this.generation;
@@ -441,7 +501,13 @@ export class HappyGoDriver {
     return result;
   }
   /** Explicit initialization. Does not start heating, clear history, reset, or enter OTA. */
-  async initialize(options: { syncClock?: boolean; detectModel?: boolean } = {}): Promise<void> {
+  async initialize(
+    options: {
+      syncClock?: boolean;
+      detectModel?: boolean;
+      onIdentified?: () => void | Promise<void>;
+    } = {},
+  ): Promise<void> {
     const generation = this.generation;
     const ensureSession = () => {
       if (!this.connected || generation !== this.generation) {
@@ -456,13 +522,15 @@ export class HappyGoDriver {
     };
     const info = await this.getDeviceInfo();
     await pause();
-    if (options.detectModel) {
+    if (options.detectModel || options.onIdentified) {
       if (info.response.kind !== 'deviceInfo' || !info.response.model) {
         const error = new ProtocolError('Unrecognized PCM project', 'modelMismatch');
         this.fail(error);
         throw error;
       }
-      this.modelProfile = profile(info.response.model);
+      if (options.detectModel) {
+        this.modelProfile = profile(info.response.model);
+      }
     }
     if (
       info.response.kind === 'deviceInfo' &&
@@ -476,6 +544,8 @@ export class HappyGoDriver {
       this.fail(error);
       throw error;
     }
+    await options.onIdentified?.();
+    ensureSession();
     if (options.syncClock) {
       await this.syncTime();
       await pause();

@@ -5,6 +5,7 @@ export interface AdapterSnapshot {
   bluetoothState: "poweredOn" | "poweredOff" | "unauthorized" | "unsupported" | "unknown"
 }
 export type BleEvent =
+  | { type: "extraction"; snapshot: string }
   | ({ type: "adapter" } & AdapterSnapshot)
   | {
       type: "discovery"
@@ -31,6 +32,12 @@ export interface LinkOptions {
   settleMs: number
 }
 export interface NativeBle {
+  startExtraction?(config: string): Promise<void>
+  stopExtraction?(reason: string): Promise<void>
+  getExtractionSnapshot?(): Promise<string>
+  getExtractionHistory?(): Promise<string>
+  getExtractionRecord?(id: string): Promise<string | null>
+
   getState(): Promise<AdapterSnapshot>
   scan(): Promise<void>
   stopScan(): Promise<void>

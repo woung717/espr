@@ -1,7 +1,7 @@
 import CoreBluetooth
 import Foundation
 
-/// OS-only BLE transport. Device protocols are implemented by the TypeScript driver packages.
+/// Native BLE owner. Rust owns the automatic extraction critical path.
 final class DeviceCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     typealias Completion = (String?) -> Void
     let queue = DispatchQueue(label: "com.espr.device-session")
@@ -11,6 +11,60 @@ final class DeviceCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     private var links: [String: Link] = [:]
     private var scanning = false
     private var scanGeneration = 0
+    private lazy var extraction = NativeExtraction(
+        queue: queue,
+        directory: FileManager.default
+            .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("extraction-rust-v1"),
+        send: { [weak self] id, token, bytes, completion in
+            guard let self else { completion("deviceUnavailable"); return }; rawWrite(
+                id: id,
+                token: token,
+                bytes: bytes,
+                completion: completion
+            )
+        },
+        changed: { [weak self] event in self?.emit(event) }
+    )
+    func startExtraction(_ text: String, completion: @escaping Completion) {
+        guard let data = text.data(using: .utf8),
+              let value = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        else { completion("invalidSetting"); return }
+        for role in ["machine", "scale"] {
+            guard let id = value[role + "Id"] as? String,
+                  let token = value[role + "Token"] as? String, let link = links[id],
+                  link.token == token, link.opening == nil, link.closing == nil,
+                  link.writing == nil,
+                  link.reading == nil else { completion("deviceUnavailable"); return }
+        }
+        extraction.start(text, completion: completion)
+    }
+
+    func stopExtraction(_ reason: String, completion: @escaping Completion) {
+        extraction.stop(
+            reason,
+            completion: completion
+        )
+    }
+
+    func backgroundExtraction() {
+        extraction.stop("background")
+    }
+
+    var extractionSnapshot: String {
+        extraction.snapshot
+    }
+
+    func extractionHistory(_ completion: @escaping (String?, String?) -> Void) {
+        extraction.history(completion)
+    }
+
+    func extractionRecord(_ id: String, completion: @escaping (String?, String?) -> Void) {
+        extraction.record(
+            id,
+            completion: completion
+        )
+    }
 
     private final class Link {
         let service: CBUUID
@@ -143,6 +197,16 @@ final class DeviceCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     }
 
     func write(id: String, token: String, bytes: [UInt8], completion: @escaping Completion) {
+        guard !extraction.owns(id, token) else { completion("operationActive"); return }
+        rawWrite(id: id, token: token, bytes: bytes, completion: completion)
+    }
+
+    private func rawWrite(
+        id: String,
+        token: String,
+        bytes: [UInt8],
+        completion: @escaping Completion
+    ) {
         guard let link = links[id], link.token == token, link.opening == nil, link.closing == nil,
               let peripheral = peripherals[id], let tx = link.tx,
               peripheral.state == .connected else { completion("disconnected"); return }
@@ -173,6 +237,7 @@ final class DeviceCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
         characteristic: String,
         completion: @escaping (String?, [UInt8]?) -> Void
     ) {
+        guard !extraction.owns(id, token) else { completion("operationActive", nil); return }
         guard let link = links[id], link.token == token, link.opening == nil, link.closing == nil,
               let peripheral = peripherals[id]
         else { completion(
@@ -192,6 +257,7 @@ final class DeviceCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     }
 
     func close(id: String, token: String, completion: @escaping Completion) {
+        guard !extraction.owns(id, token) else { completion("operationActive"); return }
         guard let link = links[id], link.token == token,
               let peripheral = peripherals[id] else { completion(nil); return }
         guard link.closing == nil else { completion("connectionBusy"); return }
@@ -274,6 +340,7 @@ final class DeviceCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     ) {
         let id = peripheral.identifier.uuidString
         guard let link = links.removeValue(forKey: id) else { return }
+        extraction.disconnected(id, token: link.token)
         link.reading?("disconnected", nil)
         link.opening?("disconnected"); link.writing?("disconnected"); link.closing?(nil)
         emit(["type": "disconnected", "id": id, "token": link.token])
@@ -366,6 +433,7 @@ final class DeviceCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
         didUpdateValueFor characteristic: CBCharacteristic,
         error: Error?
     ) {
+        let receivedMs = ProcessInfo.processInfo.systemUptime * 1000
         let id = peripheral.identifier.uuidString
         if let link = links[id], link.readID == characteristic.uuid, let completion = link.reading {
             link.reading = nil; link.readID = nil
@@ -383,6 +451,7 @@ final class DeviceCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
         {
             finishOpening(id, link)
         }
+        extraction.receive(id, token: link.token, bytes: Array(bytes), receivedMs: receivedMs)
         emit(["type": "data", "id": id, "token": link.token, "bytes": Array(bytes)])
     }
 
@@ -401,6 +470,7 @@ final class DeviceCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     }
 
     func shutdown() {
+        extraction.shutdown()
         timer?.cancel(); timer = nil; central.stopScan()
         for id in Array(links.keys) {
             fail(id, "disconnected")

@@ -1,0 +1,87 @@
+# Native extraction core
+
+Rust owns automatic extraction's protocol decoding, causal features, prediction, stop decisions,
+command framing and learning. Kotlin/Swift retain the existing single GATT owner and execute Rust's
+write actions directly. React Native receives display snapshots; it does not schedule the stop write.
+Normal registration, settings and manual controls continue through the existing driver packages.
+
+## Build and checks
+
+Install rustup, then run `rustup show` from the repository root to install the toolchain pinned in
+`rust-toolchain.toml`. This includes rustfmt and Clippy. Android additionally requires NDK
+27.1.12297006 and Rust targets matching the requested ABIs:
+
+```sh
+rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+npm --prefix apps/mobile run android -- --device
+```
+
+Gradle builds the static Rust library before CMake links the JNI bridge. The default ABIs are
+arm64-v8a, armeabi-v7a and x86_64; `reactNativeArchitectures` restricts both Rust and CMake. For an
+x86 build also install `i686-linux-android`. Set `ANDROID_NDK_HOME` to override the NDK location.
+
+For iOS install full Xcode and the required Rust targets:
+
+```sh
+rustup target add aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios
+npm --prefix apps/mobile run ios
+```
+
+The CocoaPods build phase links a Rust static library matching the current platform/architectures.
+A native rebuild is required after this migration; Metro reload alone cannot add the native bridge.
+
+```sh
+npm run format                  # TS, Kotlin, Swift and Rust
+npm run lint                    # Includes rustfmt --check and Clippy -D warnings
+npm run test:rust                # Protocol, state machine, numerical parity regressions
+```
+
+## Numerical implementation
+
+The 32-feature RLS update uses ndarray 0.17, without an external BLAS dependency. Both candidate
+implementations used the same regularization, forgetting factor, innovation bound and covariance
+normalization. The benchmark included conversion to/from the existing persisted Vec schema.
+
+A release-mode comparison on the development Mac on 2026-11-14 used 1,000 warm-up updates followed
+by five rounds of 100,000 updates per implementation. Median results were 1,540 ns/update for
+ndarray and 1,772 ns/update for nalgebra's fixed-size SMatrix/SVector (about 13% less elapsed time
+for ndarray in that run). These are host measurements, not Android performance claims. RLS learns
+once after a verified shot; this difference is not a claim of a measurable BLE response improvement.
+The benchmark and temporary Swift host harness were removed after validation at the user's request.
+Only ndarray remains a production dependency. Android debug module/app builds passed for all three
+default ABIs, and the packaged Kotlin/JNI/Rust entry point was called successfully on the connected
+Android device without actuating equipment. The temporary device harness was removed as well.
+
+The frozen migration fixture was generated from the former TypeScript implementation. All 32
+features, coefficients and covariance entries are checked at 1e-10 tolerance. The duplicate TypeScript
+controller, math, onset detection, model initialization/validation and RTT collector were removed.
+Rust is the sole implementation; TS retains the UI adapter, device-context mapping and legacy reads. Library context: [nalgebra fixed-size storage](https://www.nalgebra.rs/docs/user_guide/vectors_and_matrices/)
+and [ndarray arrays](https://docs.rs/ndarray/latest/ndarray/struct.ArrayBase.html).
+
+## Ownership and failure behavior
+
+Each controller captures the current machine and scale connection tokens. The host rejects ordinary
+JS reads, writes and disconnects for these reserved links until control finishes. Native receive
+callbacks timestamp notifications before sending them to Rust, before forwarding display data to JS.
+The native BLE queue drives a 50 ms watchdog. Writes require both GATT completion and a matching
+protocol response before the next command; machine commands are spaced by 180 ms and scale
+commands by 100 ms. Stops are latched; a lost stop receipt leads to status queries, not mutation replay.
+
+The C ABI accepts JSON events and returns JSON action/snapshot batches. It catches Rust panics and
+requires each returned allocation to be freed exactly once. Native hosts persist coalesced records on
+separate ordered I/O queues. Records contain raw native packets, receive/process timestamps,
+accepted samples, decision features and the learned model. Before each shot, Rust queries machine
+status five times, then scale battery five times, and uses each set's median RTT as a fixed query
+feature for that shot. It then tares and starts extraction. Prior RTTs are never loaded or supplied
+by JS; actual start/stop RTTs are measured separately when those operations occur. Failed or timed-out
+preflight queries abort before tare/start. Raw five-sample sets and their medians are retained in
+`summary.preflightRtt`. OLD_DOUBLE has no query command: its scale RTT remains unavailable while
+machine preflight and legacy automatic tare still run. The learned model is committed in the
+same atomic record as its training label. Unfinished records from a previous process are displayed
+as interrupted and never trained.
+
+Background entry currently requests a native stop. This removes reliance on JS for that request,
+but does not provide an Android foreground service, iOS background execution entitlement, or a
+guarantee after force termination. Real device extraction accuracy and platform background behavior
+still require hardware validation. Full iOS compilation requires Xcode; Foundation/CoreBluetooth
+Swift typechecking and a real Swift/Rust C ABI host simulation were validated on this environment.

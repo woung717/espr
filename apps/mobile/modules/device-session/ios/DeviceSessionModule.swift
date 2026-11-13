@@ -90,6 +90,54 @@ public final class DeviceSessionModule: Module {
                 completion: self.completion(promise)
             ) }
         }
+        AsyncFunction("startExtraction") { (config: String, promise: Promise) in
+            self.operate(promise) { $0.startExtraction(
+                config,
+                completion: self.completion(promise)
+            ) }
+        }
+        AsyncFunction("stopExtraction") { (reason: String, promise: Promise) in
+            self.operate(promise) { $0.stopExtraction(
+                reason,
+                completion: self.completion(promise)
+            ) }
+        }
+        AsyncFunction("getExtractionSnapshot") { (promise: Promise) in
+            self.operate(promise) { promise.resolve($0.extractionSnapshot) }
+        }
+        AsyncFunction("getExtractionHistory") { (promise: Promise) in
+            self
+                .operate(promise) { $0.extractionHistory { error, result in
+                    if let error {
+                        promise.reject(
+                            error,
+                            error
+                        )
+                    } else {
+                        promise.resolve(result)
+                    }
+                } }
+        }
+        AsyncFunction("getExtractionRecord") { (id: String, promise: Promise) in
+            self
+                .operate(promise) { $0.extractionRecord(id) { error, result in
+                    if let error {
+                        promise.reject(
+                            error,
+                            error
+                        )
+                    } else {
+                        promise.resolve(result)
+                    }
+                } }
+        }
+        OnAppEntersBackground {
+            if let central = self
+                .central
+            {
+                central.queue.async { central.backgroundExtraction() }
+            }
+        }
         OnDestroy {
             if let central = self.central {
                 central.queue.async { central.shutdown() }

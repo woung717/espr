@@ -8,6 +8,10 @@ import type {
   GattProfile,
   LinkOptions,
 } from "../../../modules/device-session/NativeBle"
+import { ExtractionStorage } from "../extraction/ExtractionStorage"
+
+// Real driver pacing makes multi-device integration scenarios exceed Jest's 5 s default.
+jest.setTimeout(15000)
 
 class NativePeer implements NativeBle {
   listeners = new Set<(event: BleEvent) => void>()
@@ -21,6 +25,7 @@ class NativePeer implements NativeBle {
   written: number[][] = []
   pairingProbes: number[][] = []
   bondGate?: Promise<void>
+  reportTareZero = false
   failBond = false
   wrongModel = false
   unit = 0
@@ -28,6 +33,9 @@ class NativePeer implements NativeBle {
   requiresClock = false
   clockSynced = false
   machineState = 0
+  machineBattery = 50
+  machineChargeFlags = 0
+  scaleBattery = 90
   ignoreWork = false
   workParameters = [1, 2, 0, 10, 3, 0, 10]
   target = 140
@@ -46,7 +54,7 @@ class NativePeer implements NativeBle {
       },
     }
   }
-  async getState() {
+  async getState(): ReturnType<NativeBle["getState"]> {
     return { scanning: false, bluetoothState: "poweredOn" as const }
   }
   async scan() {}
@@ -105,26 +113,29 @@ class NativePeer implements NativeBle {
         this.workParameters[4] = bytes[7]
         if (bytes.length > 8) this.workParameters[7] = bytes[8]
       }
-      if (code === 2 && !this.ignoreWork) this.machineState = bytes[6] ? [1, 5, 3][bytes[5]] : 0
+      if (code === 2 && !this.ignoreWork) this.machineState = bytes[6] ? [5, 1, 3][bytes[5]] : 0
       if (code === 0x16) this.target = bytes[5]
       const project = this.wrongModel ? "unknown" : this.reportedMachine
       const payload =
         code === 8
           ? [0, 1, 65, 1, 66, project.length, ...Array.from(project, (c) => c.charCodeAt(0))]
           : code === 0
-            ? [0, 50, 0, 60, this.machineState, 0]
+            ? [0, this.machineBattery, this.machineChargeFlags, 60, this.machineState, 0]
             : code === 0x15
               ? [this.temperatureMin, this.temperatureMax, this.target]
               : code === 0x17
                 ? this.workParameters
                 : code === 0x24
                   ? this.appointment
-                  : [1]
+                  : code === 0x16
+                    ? [bytes[5]]
+                    : [1]
       this.data(id, [...encodeFrame(code, payload, 126)])
     } else {
       const code = bytes[3]
       if (bytes[2] === 3) {
         this.ack(id, code)
+        if (code === 0xd && this.reportTareZero) this.report(id, 1, [0, 0, 0, 0, 0, 0, 0, 0, 0])
         return
       }
       const payload =
@@ -133,7 +144,7 @@ class NativePeer implements NativeBle {
           : code === 6
             ? [this.unit]
             : code === 5
-              ? [3, 90]
+              ? [3, this.scaleBattery]
               : code === 8
                 ? [1, 0]
                 : code === 0x18
@@ -162,8 +173,15 @@ function setup() {
       saved = records
     }),
   }
-  const session = new EquipmentSession(native, store)
-  return { native, store, session }
+  const values = new Map<string, string>()
+  const extractionStore = new ExtractionStorage({
+    getString: (key) => values.get(key),
+    set: (key, value) => {
+      values.set(key, value)
+    },
+  })
+  const session = new EquipmentSession(native, store, extractionStore)
+  return { native, store, session, extractionStore }
 }
 
 test("registration uses the real machine driver and saves only verified state", async () => {
@@ -182,7 +200,7 @@ test("registration uses the real machine driver and saves only verified state", 
     temperature: 60,
     battery: 50,
   })
-  expect(store.save).toHaveBeenCalledTimes(1)
+  expect(store.save).toHaveBeenCalled()
   await session.dispose()
 })
 
@@ -872,4 +890,643 @@ test("timer mode starts on a weight rise and requires a new rise after reset", a
   await wait()
   expect(starts()).toBe(started + 1)
   await session.dispose()
+})
+
+test.each([
+  ["hotExtraction", 1, 1],
+  ["hotWater", 0, 5],
+  ["onlyExtraction", 2, 3],
+] as const)(
+  "machine %s uses the original HappyGo WorkMode and tolerates a delayed state",
+  async (mode, wireMode, state) => {
+    const { native, session } = setup()
+    native.discover("machine", "machine")
+    await session.register("machine", "PCM03SMAX")
+    const write = native.write.bind(native)
+    let pendingState: number | undefined
+    let stale = false
+    native.write = async (id, token, bytes) => {
+      if (bytes[0] === 127 && bytes[4] === 2) {
+        pendingState = bytes[6] ? [5, 1, 3][bytes[5]] : 0
+        stale = true
+        native.ignoreWork = true
+      } else if (bytes[0] === 127 && bytes[4] === 0 && pendingState !== undefined) {
+        if (stale) stale = false
+        else native.machineState = pendingState
+      }
+      await write(id, token, bytes)
+    }
+    try {
+      await expect(session.startOperation("machine", mode)).resolves.toBeUndefined()
+      expect(
+        native.written
+          .filter((bytes) => bytes[0] === 127 && bytes[4] === 2)
+          .map((bytes) => bytes.slice(5)),
+      ).toEqual([[wireMode, 1]])
+      expect((await session.getState()).devices[0]).toMatchObject({
+        machineState: state,
+        operation: "running",
+        operationMode: mode,
+      })
+      await expect(session.stopOperation("machine")).resolves.toBeUndefined()
+      expect(
+        native.written
+          .filter((bytes) => bytes[0] === 127 && bytes[4] === 2)
+          .map((bytes) => bytes.slice(5)),
+      ).toEqual([
+        [wireMode, 1],
+        [wireMode, 0],
+      ])
+      expect((await session.getState()).devices[0]).toMatchObject({
+        machineState: 0,
+        operation: "idle",
+      })
+    } finally {
+      await session.dispose()
+    }
+  },
+)
+
+test("an acknowledged start without a state change remains uncertain and is never replayed", async () => {
+  const { native, session } = setup()
+  native.discover("machine", "machine")
+  await session.register("machine", "PCM03SMAX")
+  native.ignoreWork = true
+  try {
+    await expect(session.startOperation("machine", "hotExtraction")).rejects.toMatchObject({
+      code: "operationUnconfirmed",
+    })
+    expect((await session.getState()).devices[0].operation).toBe("checkDevice")
+    await expect(session.unregister("machine")).rejects.toMatchObject({ code: "operationActive" })
+    expect(native.written.filter((bytes) => bytes[0] === 127 && bytes[4] === 2)).toHaveLength(1)
+  } finally {
+    await session.dispose()
+  }
+})
+
+test.each([
+  [96, "celsius", 204, true],
+  [92, "celsius", 197, true],
+  [91, "celsius", 195, true],
+  [92, "celsius", 195, false],
+  [198, "fahrenheit", 197, false],
+] as const)(
+  "temperature %s %s verifies a reported %s F without hiding a mismatch",
+  async (target, unit, reported, succeeds) => {
+    const { native, session } = setup()
+    native.discover("machine", "machine")
+    native.temperatureMax = 204
+    await session.register("machine", "PCM03SMAX")
+    const write = native.write.bind(native)
+    native.write = async (id, token, bytes) => {
+      await write(id, token, bytes)
+      if (bytes[0] === 127 && bytes[4] === 0x16) native.target = reported
+    }
+    try {
+      const setting = session.setTemperature("machine", target, unit)
+      if (succeeds) await expect(setting).resolves.toBeUndefined()
+      else await expect(setting).rejects.toMatchObject({ code: "invalidData" })
+      expect((await session.getState()).devices[0].temperatureSettings?.presetWire).toBe(reported)
+      expect(native.written.filter((bytes) => bytes[0] === 127 && bytes[4] === 0x16)).toHaveLength(
+        1,
+      )
+    } finally {
+      await session.dispose()
+    }
+  },
+)
+
+test.each([true, false])(
+  "a lost temperature receipt verifies actual state without disconnect (applied=%s)",
+  async (applied) => {
+    const { native, session } = setup()
+    native.discover("machine", "machine")
+    await session.register("machine", "PCM03SMAX")
+    const write = native.write.bind(native)
+    native.write = async (id, token, bytes) => {
+      if (bytes[0] === 127 && bytes[4] === 0x16) {
+        native.written.push(bytes)
+        if (applied) native.target = bytes[5]
+        return
+      }
+      await write(id, token, bytes)
+    }
+    try {
+      const result = session.setTemperature("machine", 70, "celsius")
+      if (applied) await expect(result).resolves.toBeUndefined()
+      else await expect(result).rejects.toMatchObject({ name: "CommandTimeoutError" })
+      expect((await session.getState()).devices[0]).toMatchObject({
+        state: "ready",
+        temperatureSettings: { presetWire: applied ? 158 : 140 },
+      })
+      expect(native.links.has("machine")).toBe(true)
+      expect(native.written.filter((bytes) => bytes[0] === 127 && bytes[4] === 0x16)).toHaveLength(
+        1,
+      )
+    } finally {
+      await session.dispose()
+    }
+  },
+)
+
+test("a machine full-charge flag overrides its lower raw battery estimate", async () => {
+  const { native, session } = setup()
+  native.machineBattery = 85
+  native.machineChargeFlags = 0xc0
+  native.discover("machine", "machine")
+  try {
+    await session.register("machine", "PCM03SMAX")
+    expect((await session.getState()).devices[0]).toMatchObject({
+      battery: 100,
+      full: true,
+      charging: false,
+    })
+  } finally {
+    await session.dispose()
+  }
+})
+
+test("foreground resume refreshes the battery of already connected equipment", async () => {
+  const { native, session } = setup()
+  native.machineBattery = 85
+  native.machineChargeFlags = 0x80
+  native.scaleBattery = 75
+  native.reportedScale = "TES017"
+  native.discover("machine", "machine")
+  native.discover("scale", "scale")
+  try {
+    await session.register("machine", "PCM03SMAX")
+    await session.register("scale", "DOT")
+    native.machineChargeFlags = 0x40
+    native.scaleBattery = 100
+    await session.resume()
+    const devices = (await session.getState()).devices
+    expect(devices.find((device) => device.id === "machine")).toMatchObject({
+      battery: 100,
+      full: true,
+    })
+    expect(devices.find((device) => device.id === "scale")).toMatchObject({ battery: 100 })
+  } finally {
+    await session.dispose()
+  }
+})
+
+test.each([false, true])(
+  "background reads keep controls enabled and recheck queued settings (running=%s)",
+  async (running) => {
+    const { native, session } = setup()
+    native.discover("machine", "machine")
+    await session.register("machine", "PCM03SMAX")
+    const write = native.write.bind(native)
+    let release!: () => void
+    let entered!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const reading = new Promise<void>((resolve) => {
+      entered = resolve
+    })
+    let hold = true
+    native.write = async (id, token, bytes) => {
+      if (hold && bytes[0] === 127 && bytes[4] === 0) {
+        hold = false
+        entered()
+        await gate
+      }
+      await write(id, token, bytes)
+    }
+    const before = native.written.filter((bytes) => bytes[0] === 127 && bytes[4] === 0).length
+    const refresh = session.refreshMachine("machine")
+    let setting: Promise<void> | undefined
+    let battery: Promise<void> | undefined
+    try {
+      await reading
+      expect((await session.getState()).devices[0].commandPending).not.toBe(true)
+      battery = session.refreshBattery("machine")
+      setting = session.setTemperature("machine", 70, "celsius")
+      expect(native.written.filter((bytes) => bytes[0] === 127 && bytes[4] === 0x16)).toHaveLength(
+        0,
+      )
+      if (running) native.machineState = 3
+      const verified = running
+        ? expect(setting).rejects.toMatchObject({ code: "operationActive" })
+        : expect(setting).resolves.toBeUndefined()
+      release()
+      await Promise.all([refresh, battery, verified])
+      expect(native.written.filter((bytes) => bytes[0] === 127 && bytes[4] === 0)).toHaveLength(
+        before + 1,
+      )
+      expect((await session.getState()).devices[0]).toMatchObject({
+        state: "ready",
+        commandPending: false,
+        temperatureSettings: { presetWire: running ? 140 : 158 },
+      })
+    } finally {
+      release()
+      await Promise.allSettled([refresh, battery, setting])
+      await session.dispose()
+    }
+  },
+)
+
+test("pull reconnect replaces only an unresponsive link without replaying controls", async () => {
+  const { native, session } = setup()
+  native.reportedScale = "TES017"
+  native.discover("machine", "machine")
+  native.discover("scale", "scale")
+  try {
+    await session.register("machine", "PCM03SMAX")
+    await session.register("scale", "DOT")
+    const oldLinks = new Map(native.links)
+    const before = native.written.length
+    const write = native.write.bind(native)
+    let started!: () => void
+    const readStarted = new Promise<void>((resolve) => {
+      started = resolve
+    })
+    native.write = async (id, token, bytes) => {
+      if (id === "machine" && token === oldLinks.get("machine") && bytes[4] === 0) {
+        started()
+        return
+      }
+      return write(id, token, bytes)
+    }
+    const read = session.refreshBattery("machine").catch(() => {})
+    await readStarted
+    // The already pending read has no response; new sessions can answer normally.
+    await Promise.all([session.reconnectSaved(), session.reconnectSaved()])
+    await read
+    const devices = (await session.getState()).devices
+    expect(devices.map((d) => d.state)).toEqual(["ready", "ready"])
+    expect(native.links.get("machine")).not.toBe(oldLinks.get("machine"))
+    expect(native.links.get("scale")).toBe(oldLinks.get("scale"))
+    expect(native.profiles).toHaveLength(3)
+    expect(
+      native.written
+        .slice(before)
+        .filter((bytes) => bytes[0] === 127 && [2, 0x16, 0x18, 0x23].includes(bytes[4])),
+    ).toHaveLength(0)
+  } finally {
+    await session.dispose()
+  }
+})
+
+test("periodic battery refresh never opens disconnected equipment", async () => {
+  const native = new NativePeer()
+  const session = new EquipmentSession(native, {
+    load: () => [
+      { id: "machine", name: "Machine", category: "machine", model: "PCM03SMAX", selected: true },
+      { id: "scale", name: "Scale", category: "scale", model: "DOT", selected: true },
+    ],
+    save: () => {},
+  })
+  try {
+    await session.refreshBatteries()
+    await session.refreshBatteries()
+    expect(native.profiles).toHaveLength(0)
+    expect(native.written).toHaveLength(0)
+    expect((await session.getState()).devices.every((d) => d.state === "disconnected")).toBe(true)
+  } finally {
+    await session.dispose()
+  }
+})
+
+test("pull reconnect queries healthy equipment without replacing either link", async () => {
+  const { native, session } = setup()
+  native.reportedScale = "TES017"
+  native.discover("machine", "machine")
+  native.discover("scale", "scale")
+  try {
+    await session.register("machine", "PCM03SMAX")
+    await session.register("scale", "DOT")
+    const links = new Map(native.links)
+    const before = native.written.length
+    await session.reconnectSaved()
+    expect(native.links).toEqual(links)
+    expect(native.profiles).toHaveLength(2)
+    expect(native.written.slice(before).map((b) => (b[0] === 127 ? b[4] : b[3]))).toEqual([0, 5])
+  } finally {
+    await session.dispose()
+  }
+})
+
+test.each(["machine", "scale"] as const)(
+  "periodic queries mark an unresponsive %s disconnected without reconnecting",
+  async (silent) => {
+    const { native, session } = setup()
+    native.reportedScale = "TES017"
+    native.discover("machine", "machine")
+    native.discover("scale", "scale")
+    try {
+      await session.register("machine", "PCM03SMAX")
+      await session.register("scale", "DOT")
+      const write = native.write.bind(native)
+      native.write = async (id, token, bytes) => {
+        if (id === silent) return
+        return write(id, token, bytes)
+      }
+      const opens = native.profiles.length
+      await session.refreshBatteries()
+      const devices = (await session.getState()).devices
+      expect(devices.find((d) => d.id === silent)).toMatchObject({
+        state: "disconnected",
+        battery: null,
+        temperature: null,
+      })
+      expect(devices.find((d) => d.id !== silent)?.state).toBe("ready")
+      expect(native.links.has(silent)).toBe(false)
+      jest.useFakeTimers({ doNotFake: ["performance"] })
+      await jest.advanceTimersByTimeAsync(20000)
+      jest.useRealTimers()
+      await session.refreshBatteries()
+      expect(native.profiles).toHaveLength(opens)
+    } finally {
+      await session.dispose()
+      jest.useRealTimers()
+    }
+  },
+)
+
+test("a pending scale connection does not block commands to the ready machine", async () => {
+  const { native, session } = setup()
+  native.discover("machine", "machine")
+  native.discover("scale", "scale")
+  await session.selectDevice("machine", "PCM03SMAX")
+  let release!: () => void
+  native.bondGate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  let entered!: () => void
+  const started = new Promise<void>((resolve) => {
+    entered = resolve
+  })
+  const open = native.open.bind(native)
+  native.open = async (...args) => {
+    if (args[0] === "scale") entered()
+    return open(...args)
+  }
+  const connecting = session.selectDevice("scale", "DOT")
+  try {
+    await started
+    await expect(session.syncClock("machine")).resolves.toBeUndefined()
+    expect((await session.getState()).devices.find((d) => d.id === "machine")?.state).toBe("ready")
+  } finally {
+    release()
+    await connecting
+    await session.dispose()
+  }
+})
+
+test("a pending machine connection leaves scale controls and category selection available", async () => {
+  const { native, session } = setup()
+  native.reportedScale = "TES017"
+  native.discover("scale", "scale")
+  native.discover("machine", "machine")
+  await session.selectDevice("scale", "DOT")
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  let entered!: () => void
+  const started = new Promise<void>((resolve) => {
+    entered = resolve
+  })
+  const open = native.open.bind(native)
+  native.open = async (...args) => {
+    if (args[0] === "machine") {
+      entered()
+      await gate
+    }
+    return open(...args)
+  }
+  const connecting = session.selectDevice("machine", "PCM03SMAX")
+  try {
+    await started
+    await expect(session.scaleAction("scale", "tare")).resolves.toBeUndefined()
+    await expect(session.selectDevice("scale")).resolves.toBeUndefined()
+  } finally {
+    release()
+    await connecting
+    await session.dispose()
+  }
+})
+
+test("manual disconnect keeps registration and suppresses retries and foreground restoration until explicit connect", async () => {
+  const { native, session } = setup()
+  native.discover("machine", "machine")
+  await session.selectDevice("machine", "PCM03SMAX")
+  const opens = native.profiles.length
+  const before = native.written.length
+  try {
+    await session.disconnectDevice("machine")
+    expect((await session.getState()).devices[0]).toMatchObject({
+      registered: true,
+      selected: true,
+      state: "disconnected",
+      temperature: null,
+      battery: null,
+    })
+    expect(native.links.has("machine")).toBe(false)
+    jest.useFakeTimers({ doNotFake: ["performance"] })
+    await jest.advanceTimersByTimeAsync(20000)
+    jest.useRealTimers()
+    await session.resume()
+    await session.refreshBatteries()
+    expect(native.profiles).toHaveLength(opens)
+    expect(native.written).toHaveLength(before)
+    await session.selectDevice("machine")
+    expect((await session.getState()).devices[0].state).toBe("ready")
+    expect(native.profiles).toHaveLength(opens + 1)
+  } finally {
+    await session.dispose()
+    jest.useRealTimers()
+  }
+})
+
+test.each(["machine", "scale"] as const)(
+  "%s is connected after identity while remaining values load from its last display cache",
+  async (category) => {
+    const { native, session, store } = setup()
+    native.reportedScale = "TES017"
+    native.discover(category, category)
+    await session.selectDevice(category, category === "machine" ? "PCM03SMAX" : "DOT")
+    if (category === "scale") {
+      native.report("scale", 1, [0, 0, 0, 123, 0, 0, 0, 42, 0])
+      expect((await session.getState()).devices[0].weightGrams).toBeGreaterThan(0)
+      expect((await session.getState()).devices[0].timerSeconds).toBeGreaterThan(0)
+    }
+    await session.disconnectDevice(category)
+    await session.dispose()
+    native.machineBattery = 74
+    native.scaleBattery = 72
+    native.target = 160
+    const restored = new EquipmentSession(native, {
+      load: () => JSON.parse(JSON.stringify(store.load())),
+      save: (records) => store.save(records),
+    })
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let entered!: () => void
+    const started = new Promise<void>((resolve) => {
+      entered = resolve
+    })
+    const write = native.write.bind(native)
+    native.write = async (id, token, bytes) => {
+      if ((category === "machine" && bytes[4] === 4) || (category === "scale" && bytes[3] === 6)) {
+        entered()
+        await gate
+      }
+      return write(id, token, bytes)
+    }
+    const connecting = restored.selectDevice(category)
+    try {
+      await started
+      expect((await restored.getState()).devices[0]).toMatchObject({
+        registered: true,
+        state: "ready",
+        initializing: true,
+        battery: category === "machine" ? 50 : 90,
+        ...(category === "machine"
+          ? { temperature: 60, temperatureSettings: { presetWire: 140 } }
+          : { weightGrams: 0, timerSeconds: 0 }),
+      })
+      expect(store.load()[0].lastKnown?.battery).toBe(category === "machine" ? 50 : 90)
+      release()
+      await connecting
+      expect((await restored.getState()).devices[0]).toMatchObject({
+        initializing: false,
+        battery: category === "machine" ? 74 : 72,
+        ...(category === "machine" ? { temperatureSettings: { presetWire: 160 } } : {}),
+      })
+    } finally {
+      release()
+      await connecting
+      await restored.dispose()
+    }
+  },
+)
+
+test.each(["machine", "scale"] as const)(
+  "a %s initial-value failure preserves the identified registration",
+  async (category) => {
+    const { native, session, store } = setup()
+    native.reportedScale = "TES017"
+    native.discover(category, category)
+    const write = native.write.bind(native)
+    native.write = async (id, token, bytes) => {
+      if ((category === "machine" && bytes[4] === 4) || (category === "scale" && bytes[3] === 6))
+        throw Object.assign(new Error("Link unavailable"), { code: "gattUnavailable" })
+      return write(id, token, bytes)
+    }
+    try {
+      await session.selectDevice(category, category === "machine" ? "PCM03SMAX" : "DOT")
+      expect((await session.getState()).devices[0]).toMatchObject({
+        registered: true,
+        state: "disconnected",
+        initializing: false,
+      })
+      expect(store.load()).toHaveLength(1)
+      expect(native.profiles).toHaveLength(1)
+    } finally {
+      await session.dispose()
+    }
+  },
+)
+
+test("automatic extraction delegates bound identities to native and excludes JS writes", async () => {
+  const { native, session } = setup()
+  native.discover("machine", "machine")
+  native.discover("scale", "scale")
+  await session.register("machine", "PCM03SMAX")
+  await session.register("scale", "BASIC3")
+  const startExtraction = jest.fn(async (_config: string) => {})
+  const stopExtraction = jest.fn(async (_reason: string) => {})
+  Object.assign(native, {
+    startExtraction,
+    stopExtraction,
+    getExtractionSnapshot: async () => "{}",
+  })
+  try {
+    const writes = native.written.length
+    await session.startAutomaticExtraction({
+      machineId: "machine",
+      scaleId: "scale",
+      machineModel: "ignored",
+      scaleModel: "ignored",
+      doseGrams: 18,
+      targetGrams: 36,
+      mode: "onlyExtraction",
+    })
+    const config = JSON.parse(startExtraction.mock.calls[0][0])
+    expect(config).toMatchObject({
+      machineModel: "PCM03SMAX",
+      scaleModel: "BASIC3",
+      machineToken: native.links.get("machine"),
+      scaleToken: native.links.get("scale"),
+      unit: "g",
+      preinfusion: { enabled: true, timeSeconds: 2, waitSeconds: 3 },
+      machineContext: { targetTemperatureC: 60, temperatureC: 60, pressureSetting: 1 },
+    })
+    expect(config).not.toHaveProperty("latency")
+    expect(native.written).toHaveLength(writes)
+    await session.refreshBatteries()
+    expect(native.written).toHaveLength(writes)
+    await expect(session.scaleAction("scale", "tare")).rejects.toMatchObject({
+      code: "operationActive",
+    })
+    await expect(session.reconnectSaved()).rejects.toMatchObject({ code: "operationActive" })
+    const summary = {
+      ...config,
+      phase: "completed",
+      weightGrams: 36,
+      finalGrams: 36,
+      stopConfirmed: true,
+      learningApplied: true,
+      sampleCount: 1,
+    }
+    native.emit({
+      type: "extraction",
+      snapshot: JSON.stringify({ state: summary, samples: [{ elapsedMs: 1000, weightGrams: 36 }] }),
+    })
+    expect((await session.getState()).automaticExtraction).toMatchObject({
+      phase: "completed",
+      finalGrams: 36,
+    })
+    expect(native.written).toHaveLength(writes)
+    Object.assign(native, {
+      getExtractionHistory: async () => JSON.stringify([summary]),
+      getExtractionRecord: async () => JSON.stringify({ summary, samples: [] }),
+    })
+    expect(await session.getExtractionHistory()).toEqual([summary])
+    expect((await session.getExtractionRecord(summary.id))?.summary).toEqual(summary)
+  } finally {
+    await session.dispose()
+  }
+})
+
+test("automatic extraction requires the rebuilt native module with no JS fallback", async () => {
+  const { native, session } = setup()
+  native.discover("machine", "machine")
+  native.discover("scale", "scale")
+  await session.register("machine", "PCM03SMAX")
+  await session.register("scale", "BASIC3")
+  try {
+    const writes = native.written.length
+    await expect(
+      session.startAutomaticExtraction({
+        machineId: "machine",
+        scaleId: "scale",
+        machineModel: "PCM03SMAX",
+        scaleModel: "BASIC3",
+        doseGrams: 18,
+        targetGrams: 36,
+        mode: "onlyExtraction",
+      }),
+    ).rejects.toMatchObject({ code: "deviceUnavailable" })
+    expect(native.written).toHaveLength(writes)
+  } finally {
+    await session.dispose()
+  }
 })

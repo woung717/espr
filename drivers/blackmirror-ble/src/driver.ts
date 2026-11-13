@@ -616,7 +616,9 @@ export class BlackMirrorDriver {
       firmware: fields[3],
     };
   }
-  async initialize(options: { detectModel?: boolean } = {}): Promise<void> {
+  async initialize(
+    options: { detectModel?: boolean; onIdentified?: () => void | Promise<void> } = {},
+  ): Promise<void> {
     if (this.initializing) {
       throw new Error('Initialization in progress');
     }
@@ -631,9 +633,13 @@ export class BlackMirrorDriver {
         if (modelFromFirmware(info.modelName) !== this.model.id) {
           throw new ProtocolError(`Expected TES08, received ${info.modelName}`, 'modelMismatch');
         }
+        await options.onIdentified?.();
+        this.checkSession(generation);
       } else {
         this.detectingModel = options.detectModel ?? false;
         await this.getModel();
+        this.checkSession(generation);
+        await options.onIdentified?.();
         this.checkSession(generation);
         const result = await this.getUnit();
         this.checkSession(generation);

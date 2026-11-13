@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useLayoutEffect, useMemo, useRef, useState } from "react"
 import { Pressable, ScrollView, StyleSheet, View } from "react-native"
 import { Feather } from "@expo/vector-icons"
 
@@ -30,6 +30,7 @@ export function NumberPicker({
 }) {
   const { colors } = useAppTheme().theme
   const [width, setWidth] = useState(0)
+  const [contentWidth, setContentWidth] = useState(0)
   const scroller = useRef<ScrollView>(null)
   const values = useMemo(
     () => Array.from({ length: Math.max(0, max - min + 1) }, (_, index) => min + index),
@@ -37,10 +38,14 @@ export function NumberPicker({
   )
   const current = Math.min(max, Math.max(min, value))
   const index = Math.max(0, values.indexOf(current))
-  useEffect(() => {
-    if (width <= 0) return
+  const horizontalPadding = Math.max(0, (width - ITEM_WIDTH) / 2)
+  const expectedContentWidth = values.length * ITEM_WIDTH + horizontalPadding * 2
+  useLayoutEffect(() => {
+    // A scroll before native content layout can be clamped to the old bounds.
+    // Recenter only after both the viewport and its padded content are ready.
+    if (width <= 0 || contentWidth < expectedContentWidth - 1) return
     scroller.current?.scrollTo({ x: index * ITEM_WIDTH, animated: false })
-  }, [width, index])
+  }, [width, contentWidth, expectedContentWidth, index])
   const settle = (offset: number) => {
     const next = values[Math.min(values.length - 1, Math.max(0, Math.round(offset / ITEM_WIDTH)))]
     if (next != null && next !== current) onChange(next)
@@ -67,21 +72,18 @@ export function NumberPicker({
         >
           <Feather name="minus" size={18} color={colors.text} />
         </Pressable>
-        <View
-          onLayout={(event) => setWidth(event.nativeEvent.layout.width)}
-          style={[styles.window, { borderColor: colors.border }]}
-        >
+        <View style={[styles.window, { borderColor: colors.border }]}>
           <ScrollView
             ref={scroller}
             horizontal
+            onLayout={(event) => setWidth(event.nativeEvent.layout.width)}
+            onContentSizeChange={(nextWidth) => setContentWidth(nextWidth)}
+            contentInsetAdjustmentBehavior="never"
             decelerationRate="fast"
             scrollEnabled={!disabled}
             showsHorizontalScrollIndicator={false}
             snapToInterval={ITEM_WIDTH}
-            contentContainerStyle={[
-              styles.content,
-              { paddingHorizontal: Math.max(0, (width - ITEM_WIDTH) / 2) },
-            ]}
+            contentContainerStyle={[styles.content, { paddingHorizontal: horizontalPadding }]}
             onMomentumScrollEnd={(event) => settle(event.nativeEvent.contentOffset.x)}
           >
             {values.map((item) => (
@@ -102,6 +104,11 @@ export function NumberPicker({
               </Pressable>
             ))}
           </ScrollView>
+          <View
+            pointerEvents="none"
+            accessible={false}
+            style={[styles.selection, { borderColor: colors.tint }]}
+          />
         </View>
         <Pressable
           accessibilityRole="button"
@@ -130,6 +137,16 @@ const styles = StyleSheet.create({
   header: { alignItems: "center", flexDirection: "row", justifyContent: "space-between" },
   item: { alignItems: "center", height: 46, justifyContent: "center", width: ITEM_WIDTH },
   scale: { flexDirection: "row", justifyContent: "space-between", paddingHorizontal: 52 },
+  selection: {
+    borderRadius: 8,
+    borderWidth: 2,
+    bottom: 3,
+    left: "50%",
+    marginLeft: -ITEM_WIDTH / 2,
+    position: "absolute",
+    top: 3,
+    width: ITEM_WIDTH,
+  },
   step: {
     alignItems: "center",
     borderRadius: 8,

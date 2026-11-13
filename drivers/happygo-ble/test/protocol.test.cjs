@@ -9,8 +9,11 @@ test('independent known frame vectors and PCM commands', () => {
   assert.equal(d.hex(d.encodeFrame(0)), '7f 00 05 84 00');
   assert.equal(d.hex(d.encodeFrame(2, [60])), '7f 00 06 c3 02 3c');
   assert.equal(d.commands.temperature('pcm', 140).code, 0x16);
-  assert.deepEqual(arr(d.commands.work('pcm', true, 'hotExtraction').payload), [0, 1]);
+  assert.deepEqual(arr(d.commands.work('pcm', true, 'hotExtraction').payload), [1, 1]);
   assert.deepEqual(arr(d.commands.work('pcm', false, 'onlyExtraction').payload), [2, 0]);
+  assert.deepEqual(arr(d.commands.work('pcm', true, 'hotWater').payload), [0, 1]);
+  assert.deepEqual(arr(d.commands.work('pcm', false, 'hotExtraction').payload), [1, 0]);
+  assert.deepEqual(arr(d.commands.work('pcm', false, 'hotWater').payload), [0, 0]);
   assert.throws(() => d.commands.work('pcm', true));
   assert.equal(d.temperatureToWire(60, 'celsius'), 140);
   assert.throws(() => d.temperatureToWire(NaN, 'celsius'));
@@ -130,6 +133,10 @@ test('response PCM status offsets, enums and battery boundaries', () => {
   assert.equal(pcm.state, 'hotExtractioning');
   assert.equal(pcm.temperature.value, 60);
   assert.equal(pcm.full, true);
+  assert.equal(pcm.batteryValue, 50);
+  assert.equal(pcm.batteryPercent, 100);
+  assert.equal(d.parseStatus('pcm', Uint8Array.from([0, 85, 0x80, 60, 0, 0])).batteryPercent, 85);
+  assert.equal(d.parseStatus('pcm', Uint8Array.from([0, 85, 0x40, 60, 0, 0])).batteryPercent, 100);
   assert.equal(pcm.batteryLevel, 4);
   assert.equal(d.parseStatus('pcm', Uint8Array.from([0, 50, 0, 60, 0, 0])).batteryLevel, 2);
   assert.equal(d.parseStatus('pcm', Uint8Array.from([0, 51, 0, 60, 0, 0])).batteryLevel, 3);

@@ -1,0 +1,150 @@
+export type ExtractionPhase =
+  | "measuring"
+  | "preparing"
+  | "starting"
+  | "extracting"
+  | "stopping"
+  | "settling"
+  | "completed"
+  | "fault"
+export type ExtractionReason =
+  | "preflightFailed"
+  | "tareFailed"
+  | "target"
+  | "manual"
+  | "staleScale"
+  | "invalidSample"
+  | "cupMoved"
+  | "connectionLost"
+  | "background"
+  | "timeLimit"
+  | "stopUnconfirmed"
+  | "startFailed"
+  | "storageFailed"
+  | "interrupted"
+export interface PredictionModel {
+  version: 6
+  coefficients: number[]
+  covariance: number[][]
+  learnedShots: number
+}
+export interface PredictionLatency {
+  machineStartRttMs?: number
+  machineStopRttMs?: number
+  machineStatusRttMs?: number
+  scaleQueryRttMs?: number
+  scaleIntervalMs?: number
+  scaleJitterMs?: number
+  observedAgeMs?: number
+}
+export interface MachineExtractionContext {
+  targetTemperatureC?: number
+  temperatureC?: number
+  pressureSetting?: number
+  temperatureAgeMs?: number
+}
+export interface ExtractionSample {
+  machineContext?: MachineExtractionContext
+  latency?: PredictionLatency
+  elapsedMs: number
+  weightGrams: number
+  reportedFlow: number | null
+  controlFlow: number | null
+  predictedFinalGrams: number | null
+}
+export interface ExtractionEvent {
+  elapsedMs: number
+  type: string
+  deviceId?: string
+  command?: string
+  rttMs?: number
+}
+export interface PreinfusionSettings {
+  enabled: boolean
+  timeSeconds: number
+  waitSeconds: number
+}
+export interface ExtractionConfig {
+  machineContext?: MachineExtractionContext
+  preinfusion?: PreinfusionSettings
+  machineId: string
+  scaleId: string
+  machineModel: string
+  scaleModel: string
+  machineFirmware?: string | null
+  scaleFirmware?: string | null
+  sensor?: string
+  mode: "hotExtraction" | "onlyExtraction"
+  doseGrams: number
+  targetGrams: number
+}
+export interface ExtractionSummary extends ExtractionConfig {
+  preflightRtt?: {
+    statistic: "median"
+    machineSamplesMs: number[]
+    scaleSamplesMs: number[]
+    scaleQuerySupported: boolean
+    machineStatusRttMs: number
+    scaleQueryRttMs: number | null
+  }
+  isExample?: boolean
+  id: string
+  startedAt: string
+  phase: ExtractionPhase
+  reason?: ExtractionReason
+  flowStartedAtMs?: number
+  durationMs: number
+  weightGrams: number
+  controlFlow: number | null
+  predictedFinalGrams: number | null
+  finalGrams?: number
+  errorGrams?: number
+  stopConfirmed: boolean
+  stopWeightGrams?: number
+  stopFlow?: number
+  stopElapsedMs?: number
+  model: PredictionModel
+  modelKey: string
+  learningApplied: boolean
+  predictionFeatures?: number[]
+  stopFeatures?: number[]
+  decisionLatency?: PredictionLatency
+  decisionMachineContext?: MachineExtractionContext
+  nextLearnedShots?: number
+  sampleCount: number
+}
+export interface ExtractionRecord {
+  summary: ExtractionSummary
+  samples: ExtractionSample[]
+  events: ExtractionEvent[]
+  rawSamples: {
+    receivedMonotonicMs: number
+    processedMonotonicMs: number
+    weightGrams: number | null
+    reportedFlow: number | null
+    overload: boolean
+  }[]
+  machineSamples: {
+    elapsedMs: number
+    stateCode: number
+    errorCode: number
+    temperatureC: number
+  }[]
+}
+export interface ExtractionStore {
+  loadModel(key: string): PredictionModel | undefined
+  listShots(): ExtractionSummary[]
+  loadShot(id: string): ExtractionRecord | undefined
+}
+export function modelKey(config: ExtractionConfig) {
+  return JSON.stringify([
+    config.machineId,
+    config.machineModel,
+    config.machineFirmware ?? "unknown",
+    config.scaleId,
+    config.scaleModel,
+    config.scaleFirmware ?? "unknown",
+    config.sensor ?? "total",
+    config.mode,
+  ])
+}

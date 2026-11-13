@@ -5,5 +5,26 @@ group = 'expo.modules.devicesession'
 version = '0.1.0'
 android {
   namespace 'expo.modules.devicesession'
-  defaultConfig { versionCode 1; versionName '0.1.0' }
+  defaultConfig {
+    versionCode 1; versionName '0.1.0'
+    ndk { abiFilters.clear(); abiFilters.addAll((findProperty('reactNativeArchitectures') ?: 'arm64-v8a,armeabi-v7a,x86_64').split(',')) }
+  }
 }
+
+android {
+  ndkVersion '27.1.12297006'
+  externalNativeBuild { cmake { path 'src/main/cpp/CMakeLists.txt' } }
+}
+
+def rustBuild = tasks.register('buildExtractionRust', Exec) {
+  def mobile = projectDir.toPath().resolve('../../../').normalize().toFile()
+  workingDir mobile
+  commandLine 'node', 'scripts/build-rust.mjs', 'android', (findProperty('reactNativeArchitectures') ?: 'arm64-v8a,armeabi-v7a,x86_64')
+  inputs.property('architectures', (findProperty('reactNativeArchitectures') ?: 'arm64-v8a,armeabi-v7a,x86_64'))
+  inputs.file(new File(mobile, '../../native/extraction-core/Cargo.toml'))
+  inputs.file(new File(mobile, '../../rust-toolchain.toml'))
+  inputs.dir(new File(mobile, '../../native/extraction-core/src'))
+  inputs.file(new File(mobile, '../../native/extraction-core/Cargo.lock'))
+  outputs.dir(new File(projectDir, 'build/rust'))
+}
+tasks.matching { it.name.startsWith('configureCMake') || it.name.startsWith('buildCMake') || it.name == 'preBuild' }.configureEach { dependsOn rustBuild }

@@ -23,6 +23,7 @@ export interface Status {
   kind: 'status';
   family: Family;
   batteryValue: number;
+  batteryPercent: number;
   batteryLevel: number;
   charging: boolean;
   full: boolean;
@@ -122,6 +123,7 @@ export function parseStatus(family: Family, data: Uint8Array): Status {
     kind: 'status',
     family,
     batteryValue,
+    batteryPercent: full ? 100 : Math.min(100, Math.max(0, batteryValue)),
     batteryLevel,
     charging: charging && !full,
     full,

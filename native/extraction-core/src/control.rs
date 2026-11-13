@@ -1,0 +1,1147 @@
+use crate::{
+    math::{self, Model, Sample},
+    protocol::{self, Decoder, Frame},
+};
+use serde_json::{Value, json};
+use std::collections::VecDeque;
+#[derive(Clone, PartialEq, Debug)]
+enum Kind {
+    MachineProbe,
+    ScaleProbe,
+    Tare,
+    BeforeStart,
+    Start,
+    StartStatus,
+    Stop,
+    StopStatus,
+}
+struct Command {
+    id: u64,
+    role: &'static str,
+    kind: Kind,
+    bytes: Vec<u8>,
+    sent: Option<f64>,
+    written: bool,
+    reply: Option<(f64, Vec<u8>)>,
+}
+pub struct Control {
+    pub config: Value,
+    pub summary: Value,
+    model: Model,
+    trained: Option<Model>,
+    samples: Vec<Sample>,
+    raw: Vec<Value>,
+    events: Vec<Value>,
+    machine_samples: Vec<Value>,
+    packets: Vec<Value>,
+    origin: f64,
+    now: f64,
+    last_received: f64,
+    last_weight: f64,
+    last_save: f64,
+    last_publish: f64,
+    zero: Option<(f64, f64)>,
+    interval: Option<f64>,
+    jitter: f64,
+    machine_decoder: Decoder,
+    scale_decoder: Decoder,
+    queue: VecDeque<Command>,
+    pending: Option<Command>,
+    next_id: u64,
+    not_before: f64,
+    stop_latched: bool,
+    zero_ready: bool,
+    tare_ready: bool,
+    tare_sent: Option<f64>,
+    tare_deadline: f64,
+    machine_probes: Vec<f64>,
+    scale_probes: Vec<f64>,
+    start_deadline: f64,
+    unit: String,
+    sensor: String,
+    legacy: bool,
+    mode: u8,
+    latency: Value,
+    context: Value,
+    context_time: f64,
+    stop_deadline: f64,
+    actions: Vec<Value>,
+    dirty: bool,
+}
+impl Control {
+    pub fn new(mut config: Value, now: f64) -> Result<Self, String> {
+        let target = math::num(&config, "targetGrams");
+        let dose = math::num(&config, "doseGrams");
+        if !(1.0..=200.0).contains(&target) || !(1.0..=40.0).contains(&dose) || !now.is_finite() {
+            return Err("invalidSetting".into());
+        }
+        let mode = match config["mode"].as_str() {
+            Some("hotExtraction") => 1,
+            Some("onlyExtraction") => 2,
+            _ => return Err("invalidSetting".into()),
+        };
+        if !["PCM03", "PCM03S", "PCM03SPRO", "PCM03SMAX", "PCM03SMAXP"]
+            .contains(&config["machineModel"].as_str().unwrap_or(""))
+            || !["OLD_DOUBLE", "DOT", "BASIC3", "ESPRO"]
+                .contains(&config["scaleModel"].as_str().unwrap_or(""))
+        {
+            return Err("unsupportedModel".into());
+        }
+        let legacy = config["scaleModel"] == "OLD_DOUBLE";
+        let unit = config["unit"]
+            .as_str()
+            .unwrap_or(if legacy { "g" } else { "" })
+            .to_string();
+        if !["g", "oz"].contains(&unit.as_str()) {
+            return Err("unknownUnit".into());
+        }
+        for key in [
+            "id",
+            "machineId",
+            "scaleId",
+            "machineToken",
+            "scaleToken",
+            "modelKey",
+            "startedAt",
+        ] {
+            if config[key].as_str().is_none_or(str::is_empty) {
+                return Err("invalidSetting".into());
+            }
+        }
+        config.as_object_mut().unwrap().remove("latency");
+        let model = Model::load(&config["model"]);
+        let mut summary = config.clone();
+        summary["phase"] = json!("measuring");
+        summary["durationMs"] = json!(0);
+        summary["weightGrams"] = json!(0);
+        summary["controlFlow"] = Value::Null;
+        summary["predictedFinalGrams"] = Value::Null;
+        summary["stopConfirmed"] = json!(false);
+        summary["learningApplied"] = json!(false);
+        summary["sampleCount"] = json!(0);
+        summary["model"] = json!(model);
+        let context = if config["machineContext"].is_object() {
+            config["machineContext"].clone()
+        } else {
+            json!({})
+        };
+        let mut c = Self {
+            sensor: config["sensor"].as_str().unwrap_or("total").into(),
+            config,
+            summary,
+            model,
+            trained: None,
+            samples: vec![],
+            raw: vec![],
+            events: vec![],
+            machine_samples: vec![],
+            packets: vec![],
+            origin: now,
+            now,
+            last_received: now,
+            last_weight: 0.0,
+            last_save: now,
+            last_publish: f64::NEG_INFINITY,
+            zero: None,
+            interval: None,
+            jitter: 0.0,
+            machine_decoder: Decoder::default(),
+            scale_decoder: Decoder::default(),
+            queue: VecDeque::new(),
+            pending: None,
+            next_id: 0,
+            not_before: now + 180.0,
+            stop_latched: false,
+            zero_ready: false,
+            tare_ready: false,
+            tare_sent: None,
+            tare_deadline: 0.0,
+            machine_probes: vec![],
+            scale_probes: vec![],
+            start_deadline: 0.0,
+            unit,
+            legacy,
+            mode,
+            latency: json!({}),
+            context: context.clone(),
+            context_time: now - math::num(&context, "temperatureAgeMs"),
+            stop_deadline: 0.0,
+            actions: vec![],
+            dirty: true,
+        };
+        c.event("rttMeasurementStarted");
+        c.query(Kind::MachineProbe);
+        Ok(c)
+    }
+    fn begin_tare(&mut self) {
+        // The stop RTT is unknown until this shot stops; query RTTs are distinct features.
+        let median = |values: &[f64]| {
+            let mut sorted = values.to_vec();
+            sorted.sort_by(f64::total_cmp);
+            sorted[2]
+        };
+        self.latency["machineStatusRttMs"] = json!(median(&self.machine_probes));
+        if !self.legacy {
+            self.latency["scaleQueryRttMs"] = json!(median(&self.scale_probes));
+        }
+        self.summary["preflightRtt"] = json!({
+            "statistic":"median", "machineSamplesMs":self.machine_probes,
+            "scaleSamplesMs":self.scale_probes, "scaleQuerySupported":!self.legacy,
+            "machineStatusRttMs":self.latency["machineStatusRttMs"],
+            "scaleQueryRttMs":self.latency["scaleQueryRttMs"]
+        });
+        self.event("rttMeasurementCompleted");
+        self.set_phase("preparing");
+        self.tare_deadline = self.now + 5000.0;
+        self.event("tareRequested");
+        let bytes = if self.legacy {
+            vec![0]
+        } else {
+            protocol::scale(3, 0xd, &[0, 0])
+        };
+        self.enqueue("scale", Kind::Tare, bytes);
+    }
+    fn probe_scale(&mut self) {
+        self.enqueue("scale", Kind::ScaleProbe, protocol::scale(2, 5, &[]));
+    }
+    pub fn active(&self) -> bool {
+        !matches!(self.phase(), "completed" | "fault")
+    }
+    fn phase(&self) -> &str {
+        self.summary["phase"].as_str().unwrap_or("fault")
+    }
+    fn event(&mut self, name: &str) {
+        self.events
+            .push(json!({"elapsedMs":self.now-self.origin,"type":name}));
+    }
+    fn set_phase(&mut self, phase: &str) {
+        self.summary["phase"] = json!(phase);
+        self.dirty = true;
+    }
+    fn enqueue(&mut self, role: &'static str, kind: Kind, bytes: Vec<u8>) {
+        self.next_id += 1;
+        self.queue.push_back(Command {
+            id: self.next_id,
+            role,
+            kind,
+            bytes,
+            sent: None,
+            written: false,
+            reply: None,
+        });
+    }
+    fn query(&mut self, kind: Kind) {
+        self.enqueue("machine", kind, protocol::machine(0, &[]));
+    }
+    pub fn stop(&mut self, reason: &str) {
+        if !self.active() {
+            if reason == "storageFailed" && self.phase() != "fault" {
+                self.fault(reason)
+            }
+            return;
+        }
+        if matches!(self.phase(), "measuring" | "preparing") {
+            self.queue.clear();
+            self.pending = None;
+            self.fault(reason);
+            return;
+        }
+        if self.stop_latched {
+            if reason != "target" && reason != "manual" {
+                self.summary["reason"] = json!(reason);
+                if self.phase() == "settling" {
+                    self.fault(reason)
+                }
+            }
+            return;
+        }
+        self.stop_latched = true;
+        self.summary["reason"] = json!(reason);
+        self.summary["stopElapsedMs"] = json!(self.now - self.origin);
+        self.summary["stopWeightGrams"] = self.summary["weightGrams"].clone();
+        self.summary["stopFlow"] = self.summary["controlFlow"].clone();
+        self.summary["stopFeatures"] = self.summary["predictionFeatures"].clone();
+        self.summary["decisionLatency"] = self.latency.clone();
+        self.summary["decisionMachineContext"] = self.context.clone();
+        self.set_phase("stopping");
+        self.event(&format!("stopRequested:{reason}"));
+        self.queue.clear();
+        self.stop_deadline = self.now + 8000.0;
+        // Keep an already transmitted GATT operation owned until completion. Drop only unsent work.
+        self.enqueue("machine", Kind::Stop, protocol::machine(2, &[self.mode, 0]));
+    }
+    fn fault(&mut self, reason: &str) {
+        self.summary["reason"] = json!(reason);
+        self.summary["learningApplied"] = json!(false);
+        self.trained = None;
+        self.set_phase("fault");
+        self.event(&format!("fault:{reason}"));
+        self.queue.clear();
+        self.pending = None;
+    }
+    fn zero_start(&mut self) {
+        if self.phase() == "preparing" && self.zero_ready && self.tare_ready {
+            self.event("zeroConfirmed");
+            self.set_phase("starting");
+            self.last_received = self.now;
+            self.query(Kind::BeforeStart)
+        }
+    }
+    fn finish_command(&mut self) {
+        if !self
+            .pending
+            .as_ref()
+            .is_some_and(|p| p.written && p.reply.is_some())
+        {
+            return;
+        }
+        let p = self.pending.take().unwrap();
+        let (reply_time, data) = p.reply.unwrap();
+        let rtt = reply_time - p.sent.unwrap();
+        self.not_before =
+            self.now.max(reply_time) + if p.role == "machine" { 180.0 } else { 100.0 };
+        self.events.push(json!({"elapsedMs":reply_time-self.origin,"type":"commandResponse","deviceId":self.config[if p.role=="machine"{"machineId"}else{"scaleId"}],"command":format!("{:?}",p.kind),"rttMs":rtt}));
+        match p.kind {
+            Kind::MachineProbe => {
+                if data.len() < 6 || data[5] != 0 || ![0, 2, 4, 6].contains(&data[4]) || rtt < 0.0 {
+                    self.fault("preflightFailed");
+                } else {
+                    self.machine_probes.push(rtt);
+                    if self.machine_probes.len() < 5 {
+                        self.query(Kind::MachineProbe);
+                    } else if self.legacy {
+                        self.begin_tare();
+                    } else {
+                        self.probe_scale();
+                    }
+                }
+            }
+            Kind::ScaleProbe => {
+                if data.len() < 2 || data[1] > 100 || rtt < 0.0 {
+                    self.fault("preflightFailed");
+                } else {
+                    self.scale_probes.push(rtt);
+                    if self.scale_probes.len() < 5 {
+                        self.probe_scale();
+                    } else {
+                        self.begin_tare();
+                    }
+                }
+            }
+            Kind::Tare => {
+                if !self.legacy && data.first() != Some(&1) {
+                    self.fault("tareFailed")
+                } else {
+                    self.tare_ready = true;
+                    self.zero_start()
+                }
+            }
+            Kind::BeforeStart => {
+                if data.len() < 6 || data[5] != 0 || ![0, 2, 4, 6].contains(&data[4]) {
+                    self.fault("startFailed")
+                } else if !self.stop_latched {
+                    self.enqueue(
+                        "machine",
+                        Kind::Start,
+                        protocol::machine(2, &[self.mode, 1]),
+                    );
+                }
+            }
+            Kind::Start => {
+                self.latency["machineStartRttMs"] = json!(rtt);
+                if data.first() != Some(&1) {
+                    self.stop("startFailed")
+                } else if !self.stop_latched {
+                    self.query(Kind::StartStatus)
+                }
+            }
+            Kind::StartStatus => {
+                if data.len() >= 6 && data[5] == 0 && data[4] == if self.mode == 1 { 1 } else { 3 }
+                {
+                    if !self.stop_latched {
+                        self.set_phase("extracting");
+                        self.event("startConfirmed")
+                    }
+                } else if !self.stop_latched {
+                    if self.now < self.start_deadline && data.len() >= 6 && data[5] == 0 {
+                        self.query(Kind::StartStatus);
+                    } else {
+                        self.stop("startFailed");
+                    }
+                }
+            }
+            Kind::Stop => {
+                self.latency["machineStopRttMs"] = json!(rtt);
+                self.query(Kind::StopStatus)
+            }
+            Kind::StopStatus => {
+                if data.len() >= 6 && data[5] == 0 && [0, 2, 4, 6].contains(&data[4]) {
+                    self.summary["stopConfirmed"] = json!(true);
+                    self.event("stopConfirmed");
+                    let reason = self.summary["reason"]
+                        .as_str()
+                        .unwrap_or("target")
+                        .to_string();
+                    if ["target", "manual"].contains(&reason.as_str()) {
+                        self.set_phase("settling");
+                        self.zero = None
+                    } else {
+                        self.fault(&reason)
+                    }
+                } else if self.now < self.stop_deadline {
+                    self.query(Kind::StopStatus)
+                } else {
+                    self.fault("stopUnconfirmed")
+                }
+            }
+        }
+    }
+    pub fn written(&mut self, id: u64, error: bool) {
+        if self.pending.as_ref().is_none_or(|p| p.id != id) {
+            return;
+        }
+        if error {
+            self.pending = None;
+            if self.stop_latched {
+                self.fault("stopUnconfirmed")
+            } else if self.phase() == "measuring" {
+                self.fault("preflightFailed")
+            } else if self.phase() == "preparing" {
+                self.fault("tareFailed")
+            } else {
+                self.stop("startFailed")
+            }
+            return;
+        }
+        let p = self.pending.as_mut().unwrap();
+        p.written = true;
+        if self.legacy && p.kind == Kind::Tare {
+            p.reply = Some((self.now, vec![1]));
+        }
+        self.event("gattWriteCompleted");
+        self.finish_command();
+    }
+    pub fn data(&mut self, role: &str, bytes: &[u8], received: f64) {
+        if !self.active() {
+            return;
+        }
+        self.packets.push(json!({"role":role,"receivedMonotonicMs":received,"processedMonotonicMs":self.now,"bytes":bytes}));
+        if role == "scale" && self.legacy {
+            if let Some((w, q, over)) = protocol::measurement(bytes, true, &self.unit, &self.sensor)
+            {
+                self.weight(w, q, over, received)
+            }
+            return;
+        }
+        let frames = if role == "machine" {
+            self.machine_decoder.push(bytes, true, received)
+        } else {
+            self.scale_decoder.push(bytes, false, received)
+        };
+        for frame in frames {
+            if !self.active() {
+                break;
+            }
+            self.frame(role, frame, received)
+        }
+    }
+    fn frame(&mut self, role: &str, frame: Frame, received: f64) {
+        if role == "machine" && frame.code == 0 && frame.payload.len() >= 6 {
+            self.context["temperatureC"] = json!(frame.payload[3]);
+            self.context_time = received;
+            self.machine_samples.push(json!({"elapsedMs":received-self.origin,"stateCode":frame.payload[4],"errorCode":frame.payload[5],"temperatureC":frame.payload[3]}));
+            if frame.payload[5] != 0 {
+                if self.phase() == "measuring" {
+                    self.fault("preflightFailed");
+                } else {
+                    self.stop("invalidSample");
+                }
+            }
+        }
+        if role == "scale" && frame.code == 6 && frame.op != 3 {
+            match frame.payload.first() {
+                Some(0) => self.unit = "g".into(),
+                Some(1) => self.unit = "oz".into(),
+                _ => {
+                    self.stop("invalidSample");
+                    return;
+                }
+            }
+        }
+        if role == "scale" && frame.code == 1 && frame.op != 3 {
+            if let Some((w, q, over)) =
+                protocol::measurement(&frame.payload, false, &self.unit, &self.sensor)
+            {
+                self.weight(w, q, over, received)
+            } else {
+                self.stop("invalidSample")
+            }
+        }
+        if let Some(p) = self.pending.as_mut() {
+            let matched = if role == "machine" {
+                p.role == role
+                    && frame.code
+                        == if matches!(p.kind, Kind::Start | Kind::Stop) {
+                            2
+                        } else {
+                            0
+                        }
+            } else {
+                p.role == role
+                    && match p.kind {
+                        Kind::Tare => frame.op == 3 && frame.code == 0xd,
+                        Kind::ScaleProbe => frame.op == 2 && frame.code == 5,
+                        _ => false,
+                    }
+            };
+            if matched && p.reply.is_none() {
+                p.reply = Some((received, frame.payload));
+                self.finish_command()
+            }
+        }
+    }
+    fn weight(&mut self, w: f64, q: Option<f64>, over: bool, received: f64) {
+        self.raw.push(json!({"receivedMonotonicMs":received,"processedMonotonicMs":self.now,"weightGrams":w,"reportedFlow":q,"overload":over}));
+        if self.phase() == "measuring" {
+            return;
+        }
+        if self.phase() == "preparing" {
+            if w.abs() <= 0.2 && !over && self.tare_sent.is_some_and(|sent| received >= sent) {
+                self.zero_ready = true;
+                self.zero_start()
+            }
+            return;
+        }
+        if received <= self.last_received && !self.samples.is_empty() {
+            return;
+        }
+        if !received.is_finite()
+            || self.now - received > 1500.0
+            || received > self.now + 50.0
+            || (!self.samples.is_empty() && received - self.last_received > 1500.0)
+        {
+            self.stop("staleScale");
+            return;
+        }
+        if over || !w.is_finite() || q.is_some_and(|v| !v.is_finite()) {
+            self.stop("invalidSample");
+            return;
+        }
+        if w < -0.5 || (!self.samples.is_empty() && w < self.last_weight - 1.0) {
+            self.stop("cupMoved");
+            return;
+        }
+        if !self.samples.is_empty()
+            && (w - self.last_weight) / ((received - self.last_received) / 1000.0) > 15.0
+        {
+            self.stop("invalidSample");
+            return;
+        }
+        if !self.samples.is_empty() {
+            let dt = received - self.last_received;
+            self.jitter = self
+                .interval
+                .map(|i| 0.8 * self.jitter + 0.2 * (dt - i).abs())
+                .unwrap_or(0.0);
+            self.interval = Some(self.interval.map(|i| 0.8 * i + 0.2 * dt).unwrap_or(dt));
+        }
+        self.last_received = received;
+        self.last_weight = w;
+        let t = received - self.origin;
+        let flow = math::flow(&self.samples, t, w);
+        if flow.is_some_and(|v| !(-0.5..=15.0).contains(&v)) {
+            self.stop("invalidSample");
+            return;
+        }
+        self.latency["scaleIntervalMs"] = json!(self.interval);
+        self.latency["scaleJitterMs"] = json!(self.jitter);
+        self.latency["observedAgeMs"] = json!((self.now - received).max(0.0));
+        self.context["temperatureAgeMs"] = json!((self.now - self.context_time).max(0.0));
+        if self.summary["flowStartedAtMs"].is_null() {
+            let mut pts: Vec<_> = self
+                .samples
+                .iter()
+                .map(|p| (p.elapsed_ms, p.weight_grams))
+                .collect();
+            pts.push((t, w));
+            if let Some(start) = math::onset(&pts) {
+                self.summary["flowStartedAtMs"] = json!(start.0);
+                self.event("sustainedOutflowDetected")
+            }
+        }
+        let features = if let Some(f) = flow.filter(|_| self.summary["flowStartedAtMs"].is_number())
+        {
+            Some(math::features(
+                &self.samples,
+                t,
+                w,
+                f.max(0.0),
+                math::num(&self.config, "doseGrams"),
+                &self.latency,
+                (&self.config["preinfusion"], &self.context),
+            ))
+        } else {
+            None
+        };
+        let predicted = features.as_ref().map(|x| w + self.model.predict(x));
+        self.samples.push(Sample {
+            elapsed_ms: t,
+            weight_grams: w,
+            reported_flow: q,
+            control_flow: flow,
+            predicted_final_grams: predicted,
+            latency: self.latency.clone(),
+            machine_context: self.context.clone(),
+        });
+        self.summary["durationMs"] = json!(t);
+        self.summary["weightGrams"] = json!(w);
+        self.summary["controlFlow"] = json!(flow);
+        self.summary["predictedFinalGrams"] = json!(predicted);
+        self.summary["predictionFeatures"] = json!(features);
+        self.summary["sampleCount"] = json!(self.samples.len());
+        let target = math::num(&self.config, "targetGrams");
+        if !self.stop_latched
+            && (w >= target
+                || (w >= 0.3
+                    && flow.unwrap_or(0.0) >= 0.1
+                    && predicted.is_some_and(|p| p >= target)))
+        {
+            self.stop("target")
+        }
+        if self.phase() == "settling" {
+            let zero = q.map(|v| v == 0.0).unwrap_or(true);
+            if !zero || self.zero.is_some_and(|(_, zw)| (w - zw).abs() >= 0.05) {
+                self.zero = None
+            } else {
+                self.zero.get_or_insert((received, w));
+            }
+            if self
+                .zero
+                .is_some_and(|(since, _)| received - since >= 3000.0)
+            {
+                self.finish()
+            }
+        }
+    }
+    fn finish(&mut self) {
+        self.set_phase("completed");
+        let w = math::num(&self.summary, "weightGrams");
+        let error = w - math::num(&self.config, "targetGrams");
+        self.summary["finalGrams"] = json!(w);
+        self.summary["errorGrams"] = json!(error);
+        self.event("zeroFlowHeld3000ms");
+        if self.summary["reason"] == "target"
+            && self.summary["stopConfirmed"] == true
+            && math::num(&self.summary, "stopFlow") >= 0.3
+            && error.abs() <= 10.0
+            && self.summary["isExample"] != true
+            && let Some(x) = self.summary["stopFeatures"].as_array()
+        {
+            let x: Vec<f64> = x.iter().filter_map(Value::as_f64).collect();
+            let residual = w - math::num(&self.summary, "stopWeightGrams");
+            if x.len() == math::N && residual >= 0.0 {
+                let m = self.model.learn(&x, residual);
+                self.summary["learningApplied"] = json!(true);
+                self.summary["nextLearnedShots"] = json!(m.learned_shots);
+                self.trained = Some(m)
+            }
+        }
+    }
+    pub fn tick(&mut self) {
+        if !self.active() {
+            return;
+        }
+        if self.phase() == "measuring" && self.now - self.origin > 25000.0 {
+            self.fault("preflightFailed");
+            return;
+        }
+        if self.phase() == "preparing" && self.now > self.tare_deadline {
+            self.fault("tareFailed");
+            return;
+        }
+        if !matches!(self.phase(), "measuring" | "preparing")
+            && self.now - self.last_received > 1500.0
+        {
+            self.stop("staleScale")
+        }
+        if self.now - self.origin > 240000.0
+            || self.summary["stopElapsedMs"]
+                .as_f64()
+                .is_some_and(|t| self.now - self.origin - t > 60000.0)
+        {
+            self.stop("timeLimit")
+        }
+        if self
+            .pending
+            .as_ref()
+            .is_some_and(|p| p.sent.is_some_and(|t| self.now - t > 2000.0))
+        {
+            let p = self.pending.take().unwrap();
+            if p.kind == Kind::Stop && p.written {
+                self.event("stopReceiptMissing");
+                self.not_before = self.now + 180.0;
+                self.query(Kind::StopStatus)
+            } else if self.stop_latched {
+                if !p.written {
+                    self.fault("stopUnconfirmed")
+                } else {
+                    self.not_before = self.now + 180.0;
+                    if p.kind == Kind::StopStatus {
+                        self.query(Kind::StopStatus);
+                    }
+                }
+            } else if self.phase() == "measuring" {
+                self.fault("preflightFailed")
+            } else if self.phase() == "preparing" {
+                self.fault("tareFailed")
+            } else {
+                self.stop("startFailed")
+            }
+        }
+        if self.stop_latched && self.phase() == "stopping" && self.now > self.stop_deadline {
+            self.fault("stopUnconfirmed")
+        }
+        if self.pending.is_none()
+            && self.now >= self.not_before
+            && self.active()
+            && let Some(mut p) = self.queue.pop_front()
+        {
+            p.sent = Some(self.now);
+            if p.kind == Kind::Tare {
+                self.tare_sent = Some(self.now);
+            }
+            if p.kind == Kind::Start {
+                self.start_deadline = self.now + 5000.0;
+            }
+            self.events.push(json!({"elapsedMs":self.now-self.origin,"type":"commandTransmitted","command":format!("{:?}",p.kind),"deviceId":self.config[if p.role=="machine"{"machineId"}else{"scaleId"}]}));
+            self.actions
+                .push(json!({"id":p.id,"role":p.role,"bytes":p.bytes}));
+            self.pending = Some(p)
+        }
+    }
+    pub fn record(&self) -> Value {
+        json!({"summary":self.summary,"samples":self.samples,"rawSamples":self.raw,"machineSamples":self.machine_samples,"events":self.events,"nativePackets":self.packets,"trainedModel":self.trained,"latency":self.latency,"backend":"rust"})
+    }
+    pub fn apply(&mut self, input: &Value) -> Value {
+        let now = math::num(input, "nowMs");
+        if now.is_finite() && now >= self.now {
+            self.now = now
+        } else {
+            return json!({"error":"invalidClock"});
+        }
+        match input["op"].as_str().unwrap_or("tick") {
+            "data" => {
+                let b: Vec<u8> = input["bytes"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|v| v.as_u64().filter(|b| *b <= 255).map(|b| b as u8))
+                    .collect();
+                self.data(
+                    input["role"].as_str().unwrap_or(""),
+                    &b,
+                    input["receivedMs"].as_f64().unwrap_or(now),
+                );
+            }
+            "written" => self.written(
+                input["id"].as_u64().unwrap_or(0),
+                input["error"].as_bool().unwrap_or(false),
+            ),
+            "stop" => self.stop(input["reason"].as_str().unwrap_or("manual")),
+            "disconnected" if self.active() => {
+                if matches!(self.phase(), "measuring" | "preparing") {
+                    self.fault("connectionLost")
+                } else if input["role"] == "machine" {
+                    self.fault("stopUnconfirmed")
+                } else {
+                    self.stop("connectionLost")
+                }
+            }
+            "record" => return json!({"record":self.record()}),
+            _ => {}
+        }
+        self.tick();
+        let publish = self.dirty || self.now - self.last_publish >= 250.0;
+        let save = self.dirty || self.now - self.last_save >= 1000.0;
+        let mut out = json!({"active":self.active(),"actions":std::mem::take(&mut self.actions)});
+        if publish {
+            self.last_publish = self.now;
+            out["state"] = self.summary.clone();
+            out["samples"] = json!(self.samples)
+        }
+        if save {
+            self.last_save = self.now;
+            out["record"] = self.record()
+        }
+        self.dirty = false;
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn config() -> Value {
+        json!({"id":"shot","startedAt":"2026-11-14T00:00:00Z","machineId":"machine","scaleId":"scale","machineToken":"m1","scaleToken":"s1","modelKey":"pair","machineModel":"PCM03","scaleModel":"BASIC3","unit":"g","mode":"onlyExtraction","doseGrams":18,"targetGrams":20})
+    }
+    fn new() -> Control {
+        Control::new(config(), 0.0).unwrap()
+    }
+    fn at(c: &mut Control, now: f64) -> Value {
+        c.apply(&json!({"op":"tick","nowMs":now}))
+    }
+    fn send_next(c: &mut Control) {
+        at(c, c.now.max(c.not_before));
+        assert!(c.pending.is_some());
+    }
+    fn reply(c: &mut Control, role: &str, code: u8, payload: &[u8], now: f64) {
+        let bytes = if role == "machine" {
+            let mut b = protocol::machine(code, payload);
+            b[0] = 126;
+            b[3] = 0;
+            b[3] = b.iter().fold(0u8, |s, v| s.wrapping_add(*v));
+            b
+        } else {
+            protocol::scale(if code == 5 { 2 } else { 3 }, code, payload)
+        };
+        c.apply(&json!({"op":"data","role":role,"bytes":bytes,"receivedMs":now,"nowMs":now}));
+    }
+    fn complete(c: &mut Control, rtt: f64, code: u8, payload: &[u8]) {
+        let p = c.pending.as_ref().unwrap();
+        let id = p.id;
+        let role = p.role;
+        let now = p.sent.unwrap() + rtt;
+        c.apply(&json!({"op":"written","id":id,"nowMs":now}));
+        reply(c, role, code, payload, now);
+    }
+    fn preflight(c: &mut Control) {
+        for rtt in [40.0, 42.0, 43.0, 45.0, 180.0] {
+            send_next(c);
+            complete(c, rtt, 0, &[0, 90, 0, 90, 0, 0]);
+        }
+        if !c.legacy {
+            for rtt in [20.0, 22.0, 24.0, 26.0, 190.0] {
+                send_next(c);
+                complete(c, rtt, 5, &[0, 90]);
+            }
+        }
+        assert_eq!(c.phase(), "preparing");
+    }
+    fn startup(c: &mut Control) {
+        preflight(c);
+        send_next(c);
+        complete(c, 30.0, 13, &[1]);
+        c.now += 20.0;
+        c.weight(0.0, Some(0.0), false, c.now);
+        send_next(c);
+        complete(c, 30.0, 0, &[0, 90, 0, 90, 0, 0]);
+        send_next(c);
+        complete(c, 30.0, 2, &[1]);
+        send_next(c);
+        complete(c, 30.0, 0, &[0, 90, 0, 90, 3, 0]);
+        assert_eq!(c.phase(), "extracting");
+    }
+    #[test]
+    fn five_queries_per_device_use_medians_before_any_tare_or_start() {
+        let mut value = config();
+        value["latency"] = json!({"machineStopRttMs":999,"scaleQueryRttMs":999});
+        let mut c = Control::new(value, 0.0).unwrap();
+        assert_eq!(c.phase(), "measuring");
+        assert_eq!(c.latency, json!({}));
+        preflight(&mut c);
+        assert_eq!(
+            c.summary["preflightRtt"]["machineSamplesMs"]
+                .as_array()
+                .unwrap()
+                .len(),
+            5
+        );
+        assert_eq!(
+            c.summary["preflightRtt"]["scaleSamplesMs"]
+                .as_array()
+                .unwrap()
+                .len(),
+            5
+        );
+        assert_eq!(c.latency["machineStatusRttMs"], 43.0);
+        assert_eq!(c.latency["scaleQueryRttMs"], 24.0);
+        assert!(c.latency["machineStopRttMs"].is_null());
+        assert_eq!(c.queue.front().unwrap().kind, Kind::Tare);
+        assert!(
+            !c.events
+                .iter()
+                .any(|e| e["command"] == "Tare" || e["command"] == "Start")
+        );
+        assert_eq!(c.summary["preflightRtt"]["statistic"], "median");
+    }
+    #[test]
+    fn preflight_timeout_never_tares_or_starts() {
+        let mut c = new();
+        send_next(&mut c);
+        let deadline = c.now + 2001.0;
+        at(&mut c, deadline);
+        assert_eq!(c.summary["reason"], "preflightFailed");
+        assert_eq!(c.phase(), "fault");
+        assert!(c.queue.is_empty());
+        assert!(c.tare_sent.is_none());
+        assert!(c.trained.is_none());
+    }
+    #[test]
+    fn preflight_write_failure_and_invalid_reply_abort_without_starting() {
+        let mut c = new();
+        send_next(&mut c);
+        let id = c.pending.as_ref().unwrap().id;
+        let now = c.now + 1.0;
+        c.apply(&json!({"op":"written","id":id,"error":true,"nowMs":now}));
+        assert_eq!(c.summary["reason"], "preflightFailed");
+        assert!(c.tare_sent.is_none());
+        let mut c = new();
+        send_next(&mut c);
+        complete(&mut c, 20.0, 0, &[0, 90, 0, 90, 3, 0]);
+        assert_eq!(c.summary["reason"], "preflightFailed");
+    }
+    #[test]
+    fn unsolicited_scale_frames_do_not_satisfy_battery_probe() {
+        let mut c = new();
+        for _ in 0..5 {
+            send_next(&mut c);
+            complete(&mut c, 40.0, 0, &[0, 90, 0, 90, 0, 0]);
+        }
+        send_next(&mut c);
+        let now = c.now + 1.0;
+        reply(&mut c, "scale", 6, &[0], now);
+        assert_eq!(c.pending.as_ref().unwrap().kind, Kind::ScaleProbe);
+        assert!(c.scale_probes.is_empty());
+    }
+    #[test]
+    fn legacy_scale_does_not_fabricate_query_rtt() {
+        let mut value = config();
+        value["scaleModel"] = json!("OLD_DOUBLE");
+        let mut c = Control::new(value, 0.0).unwrap();
+        preflight(&mut c);
+        assert_eq!(c.summary["preflightRtt"]["scaleQuerySupported"], false);
+        assert!(c.scale_probes.is_empty());
+        assert!(c.latency["scaleQueryRttMs"].is_null());
+        assert_eq!(c.queue.front().unwrap().bytes, [0]);
+    }
+    #[test]
+    fn cancelling_or_disconnect_during_preflight_never_sends_a_mutation() {
+        let mut c = new();
+        send_next(&mut c);
+        c.stop("manual");
+        assert_eq!(c.phase(), "fault");
+        assert!(c.queue.is_empty());
+        assert!(c.tare_sent.is_none());
+        let mut c = new();
+        c.apply(&json!({"op":"disconnected","role":"machine","nowMs":1}));
+        assert_eq!(c.summary["reason"], "connectionLost");
+    }
+    #[test]
+    fn cached_zero_before_tare_cannot_start_machine() {
+        let mut c = new();
+        c.weight(0.0, Some(0.0), false, 0.0);
+        preflight(&mut c);
+        send_next(&mut c);
+        complete(&mut c, 20.0, 13, &[1]);
+        assert_eq!(c.phase(), "preparing");
+        assert!(c.queue.is_empty());
+        let deadline = c.tare_deadline + 1.0;
+        at(&mut c, deadline);
+        assert_eq!(c.summary["reason"], "tareFailed");
+    }
+    #[test]
+    fn reply_before_gatt_completion_preserves_single_operation_ownership() {
+        let mut c = new();
+        send_next(&mut c);
+        let id = c.pending.as_ref().unwrap().id;
+        let now = c.now + 40.0;
+        reply(&mut c, "machine", 0, &[0, 90, 0, 90, 0, 0], now);
+        assert!(c.pending.is_some());
+        assert!(c.machine_probes.is_empty());
+        c.apply(&json!({"op":"written","id":id,"nowMs":now+10.0}));
+        assert_eq!(c.machine_probes, [40.0]);
+        assert!(c.pending.is_none());
+    }
+    #[test]
+    fn native_receive_predicts_stops_once_and_learns_without_javascript() {
+        let mut c = new();
+        startup(&mut c);
+        for i in 1..=120 {
+            c.now += 100.0;
+            c.weight(i as f64 * 0.2, Some(2.0), false, c.now);
+            c.tick();
+            if c.stop_latched {
+                break;
+            }
+        }
+        assert_eq!(c.summary["reason"], "target");
+        assert!(math::num(&c.summary, "stopWeightGrams") < 20.0);
+        assert_eq!(c.pending.as_ref().unwrap().kind, Kind::Stop);
+        complete(&mut c, 10.0, 2, &[1]);
+        send_next(&mut c);
+        complete(&mut c, 20.0, 0, &[0, 90, 0, 90, 0, 0]);
+        assert_eq!(c.phase(), "settling");
+        for _ in 1..=33 {
+            c.now += 100.0;
+            c.weight(20.0, Some(0.0), false, c.now);
+        }
+        assert_eq!(c.phase(), "completed");
+        assert_eq!(c.summary["learningApplied"], true);
+        assert_eq!(c.trained.as_ref().unwrap().learned_shots, 1);
+        assert_eq!(c.latency["machineStatusRttMs"], 43.0);
+        assert_eq!(
+            c.events
+                .iter()
+                .filter(|e| e["type"] == "commandTransmitted" && e["command"] == "Stop")
+                .count(),
+            1
+        );
+        assert!(c.summary["stopFeatures"].is_array());
+    }
+    #[test]
+    fn missing_stop_ack_queries_status_without_replaying_mutation() {
+        let mut c = new();
+        startup(&mut c);
+        c.stop("manual");
+        send_next(&mut c);
+        let id = c.pending.as_ref().unwrap().id;
+        let now = c.now + 10.0;
+        c.apply(&json!({"op":"written","id":id,"nowMs":now}));
+        c.last_received = now + 2001.0;
+        at(&mut c, now + 2001.0);
+        send_next(&mut c);
+        assert_eq!(c.pending.as_ref().unwrap().kind, Kind::StopStatus);
+        complete(&mut c, 10.0, 0, &[0, 90, 0, 90, 0, 0]);
+        assert_eq!(c.summary["stopConfirmed"], true);
+    }
+    #[test]
+    fn stale_scale_requests_native_stop_and_disconnection_prevents_learning() {
+        let mut c = new();
+        startup(&mut c);
+        let now = c.last_received + 1501.0;
+        at(&mut c, now);
+        assert_eq!(c.summary["reason"], "staleScale");
+        c.apply(&json!({"op":"disconnected","role":"machine","nowMs":now+1.0}));
+        assert_eq!(c.phase(), "fault");
+        assert_eq!(c.summary["reason"], "stopUnconfirmed");
+        assert!(c.trained.is_none());
+    }
+    #[test]
+    fn failed_start_write_still_allows_a_stop_attempt() {
+        let mut c = new();
+        startup(&mut c);
+        c.set_phase("starting");
+        c.enqueue("machine", Kind::Start, protocol::machine(2, &[2, 1]));
+        send_next(&mut c);
+        let id = c.pending.as_ref().unwrap().id;
+        let now = c.now + 1.0;
+        c.apply(&json!({"op":"written","id":id,"error":true,"nowMs":now}));
+        assert_eq!(c.pending.as_ref().unwrap().kind, Kind::Stop);
+    }
+    #[test]
+    fn stop_is_latched_and_invalid_clock_cannot_change_state() {
+        let mut c = new();
+        startup(&mut c);
+        c.stop("manual");
+        c.stop("manual");
+        assert_eq!(c.queue.iter().filter(|p| p.kind == Kind::Stop).count(), 1);
+        assert_eq!(
+            c.apply(&json!({"op":"tick","nowMs":1}))["error"],
+            "invalidClock"
+        );
+    }
+    #[test]
+    fn completed_result_survives_native_shutdown_disconnect() {
+        let mut c = new();
+        c.set_phase("completed");
+        c.summary["learningApplied"] = json!(true);
+        c.apply(&json!({"op":"disconnected","role":"machine","nowMs":1}));
+        assert_eq!(c.phase(), "completed");
+        assert_eq!(c.summary["learningApplied"], true);
+    }
+    fn confirm_stop(c: &mut Control) {
+        if c.pending.is_none() {
+            send_next(c);
+        }
+        complete(c, 10.0, 2, &[1]);
+        send_next(c);
+        complete(c, 10.0, 0, &[0, 90, 0, 90, 0, 0]);
+    }
+    #[test]
+    fn manual_background_and_failure_stops_never_train() {
+        for reason in ["manual", "background", "connectionLost", "storageFailed"] {
+            let mut c = new();
+            startup(&mut c);
+            c.stop(reason);
+            confirm_stop(&mut c);
+            for _ in 0..33 {
+                c.now += 100.0;
+                c.weight(0.0, Some(0.0), false, c.now);
+            }
+            assert_eq!(c.summary["learningApplied"], false);
+            assert!(c.trained.is_none());
+        }
+    }
+    #[test]
+    fn nonzero_drip_resets_stabilization_and_missing_samples_do_not_finish() {
+        let mut c = new();
+        startup(&mut c);
+        c.stop("manual");
+        confirm_stop(&mut c);
+        for _ in 0..25 {
+            c.now += 100.0;
+            c.weight(0.0, Some(0.0), false, c.now);
+        }
+        assert_eq!(c.phase(), "settling");
+        c.now += 100.0;
+        c.weight(0.0, Some(0.1), false, c.now);
+        for _ in 0..30 {
+            c.now += 100.0;
+            c.weight(0.0, Some(0.0), false, c.now);
+        }
+        assert_eq!(c.phase(), "settling");
+        let now = c.now + 1600.0;
+        at(&mut c, now);
+        assert_eq!(c.phase(), "fault");
+        assert_eq!(c.summary["reason"], "staleScale");
+        assert!(c.trained.is_none());
+    }
+    #[test]
+    fn cup_removal_requests_stop_and_excludes_learning() {
+        let mut c = new();
+        startup(&mut c);
+        c.now += 100.0;
+        c.weight(2.0, Some(1.0), false, c.now);
+        c.now += 100.0;
+        c.weight(0.0, Some(0.0), false, c.now);
+        assert_eq!(c.summary["reason"], "cupMoved");
+        confirm_stop(&mut c);
+        assert_eq!(c.phase(), "fault");
+        assert!(c.trained.is_none());
+    }
+    #[test]
+    fn stop_during_start_waits_for_native_gatt_ownership() {
+        let mut c = new();
+        preflight(&mut c);
+        send_next(&mut c);
+        complete(&mut c, 20.0, 13, &[1]);
+        c.now += 20.0;
+        c.weight(0.0, Some(0.0), false, c.now);
+        send_next(&mut c);
+        complete(&mut c, 20.0, 0, &[0, 90, 0, 90, 0, 0]);
+        send_next(&mut c);
+        assert_eq!(c.pending.as_ref().unwrap().kind, Kind::Start);
+        c.stop("background");
+        assert_eq!(c.pending.as_ref().unwrap().kind, Kind::Start);
+        complete(&mut c, 20.0, 2, &[1]);
+        send_next(&mut c);
+        assert_eq!(c.pending.as_ref().unwrap().kind, Kind::Stop);
+        assert_eq!(
+            c.events
+                .iter()
+                .filter(|e| e["type"] == "commandTransmitted" && e["command"] == "Stop")
+                .count(),
+            1
+        );
+    }
+}

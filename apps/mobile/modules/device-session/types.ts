@@ -8,6 +8,12 @@ import type {
 } from "@espr/happygo-ble"
 
 import type { SessionErrorCode } from "../../app/services/devices/SessionFailure"
+import type {
+  ExtractionConfig,
+  ExtractionRecord,
+  ExtractionSummary,
+  ExtractionSample,
+} from "../../app/services/extraction/types"
 
 export const MACHINE_MODELS = ["PCM03", "PCM03S", "PCM03SPRO", "PCM03SMAX", "PCM03SMAXP"] as const
 export const SCALE_MODELS = ["OLD_DOUBLE", "DOT", "BASIC3", "ESPRO"] as const
@@ -28,11 +34,14 @@ export interface DeviceRecord {
   presets?: { name: string; wire: number }[]
   operation?: "idle" | "starting" | "running" | "stopping" | "checkDevice"
   operationMode?: PcmMode
+  initializing?: boolean
+  lastKnown?: LastKnownValues
   commandPending?: boolean
   selected?: boolean
   sensor?: "total" | "down" | "up"
   temperature?: number | null
   battery?: number | null
+  batteryCheckedAtMs?: number | null
   charging?: boolean | null
   full?: boolean | null
   machineState?: number | null
@@ -50,6 +59,23 @@ export interface DeviceRecord {
   hardware?: string | null
   receivedAtMs?: number | null
 }
+export type LastKnownValues = Pick<
+  DeviceRecord,
+  | "temperature"
+  | "battery"
+  | "charging"
+  | "full"
+  | "machineState"
+  | "machineError"
+  | "temperatureSettings"
+  | "workParameters"
+  | "appointment"
+  | "clockSyncedAt"
+  | "unit"
+  | "firmware"
+  | "hardware"
+  | "overloadRaw"
+>
 export interface Candidate {
   id: string
   name: string
@@ -57,6 +83,9 @@ export interface Candidate {
   models: DeviceModel[]
 }
 export interface SessionSnapshot {
+  automaticExtraction?: ExtractionSummary
+  automaticExtractionSamples?: ExtractionSample[]
+
   scanning: boolean
   bluetoothState: "poweredOn" | "poweredOff" | "unauthorized" | "unsupported" | "unknown"
   candidates: Candidate[]
@@ -64,8 +93,16 @@ export interface SessionSnapshot {
   error?: SessionErrorCode | null
 }
 export interface DeviceSession {
+  startAutomaticExtraction(config: ExtractionConfig): Promise<void>
+  stopAutomaticExtraction(): Promise<void>
+  suspendAutomaticExtraction(): Promise<void>
+  getExtractionHistory(): Promise<ExtractionSummary[]>
+  getExtractionRecord(id: string): Promise<ExtractionRecord | undefined>
+
   getState(): Promise<SessionSnapshot>
   resume(): Promise<void>
+  refreshBatteries(): Promise<void>
+  reconnectSaved(): Promise<void>
   scan(): Promise<void>
   stopScan(): Promise<void>
   register(id: string, model?: DeviceModel): Promise<void>
@@ -76,11 +113,13 @@ export interface DeviceSession {
   startOperation(id: string, mode: PcmMode): Promise<void>
   stopOperation(id: string): Promise<void>
   refreshMachine(id: string): Promise<void>
+  refreshBattery(id: string): Promise<void>
   setTemperature(id: string, value: number, unit: TemperatureUnit): Promise<void>
   setTemperatureUnit(id: string, unit: TemperatureUnit): Promise<void>
   savePreset(id: string, name: string, value: number, unit: TemperatureUnit): Promise<void>
   removePreset(id: string, name: string): Promise<void>
   selectDevice(id: string, model?: DeviceModel): Promise<void>
+  disconnectDevice(id: string): Promise<void>
   unregister(id: string): Promise<void>
   selectSensor(id: string, sensor: "total" | "down" | "up"): Promise<void>
   setScaleTimerMode(id: string, enabled: boolean): Promise<void>

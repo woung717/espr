@@ -1,8 +1,6 @@
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { View } from "react-native"
 import type { RangeValue } from "@espr/happygo-ble"
-
-import { Button } from "@/components/Button"
 
 import { styles, type ControlProps } from "./controls"
 import { ValueSlider } from "./ValueSlider"
@@ -33,7 +31,8 @@ export function ExtractionSettings({
   t,
   unavailable,
   locked,
-  save,
+  autoSave,
+  autoSaving,
 }: ControlProps) {
   const work = device.workParameters
   const [parameters, setParameters] = useState<WorkState>({
@@ -41,8 +40,10 @@ export function ExtractionSettings({
     soaking: 0,
     standstill: 0,
   })
+  const latest = useRef(parameters)
+  latest.current = parameters
   useEffect(() => {
-    if (!work) return
+    if (!work || autoSaving) return
     setParameters({
       pressure: aligned(work.pressure.value, work.pressure),
       soaking: aligned(work.soaking.value, work.soaking),
@@ -51,7 +52,24 @@ export function ExtractionSettings({
         ? { extraction: aligned(work.extraction.value, work.extraction, 10) }
         : {}),
     })
-  }, [work])
+  }, [work, autoSaving])
+  function changeParameter(key: keyof WorkState, value: number) {
+    if (latest.current[key] === value) return
+    const next = { ...latest.current, [key]: value }
+    latest.current = next
+    setParameters(next)
+    const labels = {
+      pressure: t.pressure,
+      soaking: t.soaking,
+      standstill: t.standstill,
+      extraction: t.extraction,
+    }
+    const displayed =
+      key === "pressure" && work
+        ? `${t.pressureLevels[pressureLevel(value, work.pressure)]}(${value})`
+        : String(value)
+    autoSave(() => session.setWorkParameters(device.id, next), `${labels[key]}: ${displayed}`)
+  }
   return (
     <View style={styles.column}>
       {work && (
@@ -62,8 +80,8 @@ export function ExtractionSettings({
             min={work.pressure.min}
             max={work.pressure.max}
             disabled={unavailable || locked}
-            valueText={t.pressureLevels[pressureLevel(parameters.pressure, work.pressure)]}
-            onChange={(pressure) => setParameters((current) => ({ ...current, pressure }))}
+            valueText={`${t.pressureLevels[pressureLevel(parameters.pressure, work.pressure)]}(${parameters.pressure})`}
+            onChange={(value) => changeParameter("pressure", value)}
           />
           <ValueSlider
             label={t.soaking}
@@ -71,7 +89,7 @@ export function ExtractionSettings({
             min={work.soaking.min}
             max={work.soaking.max}
             disabled={unavailable || locked}
-            onChange={(soaking) => setParameters((current) => ({ ...current, soaking }))}
+            onChange={(value) => changeParameter("soaking", value)}
           />
           <ValueSlider
             label={t.standstill}
@@ -79,7 +97,7 @@ export function ExtractionSettings({
             min={work.standstill.min}
             max={work.standstill.max}
             disabled={unavailable || locked}
-            onChange={(standstill) => setParameters((current) => ({ ...current, standstill }))}
+            onChange={(value) => changeParameter("standstill", value)}
           />
           {work.extraction && parameters.extraction != null && (
             <ValueSlider
@@ -89,25 +107,9 @@ export function ExtractionSettings({
               max={work.extraction.max}
               step={10}
               disabled={unavailable || locked}
-              onChange={(extraction) => setParameters((current) => ({ ...current, extraction }))}
+              onChange={(value) => changeParameter("extraction", value)}
             />
           )}
-          <Button
-            text={t.saveParameters}
-            disabled={unavailable || locked}
-            onPress={() => {
-              void save(() =>
-                session.setWorkParameters(device.id, {
-                  pressure: parameters.pressure,
-                  soaking: parameters.soaking,
-                  standstill: parameters.standstill,
-                  ...(work.extraction && parameters.extraction != null
-                    ? { extraction: parameters.extraction }
-                    : {}),
-                }),
-              )
-            }}
-          />
         </>
       )}
     </View>

@@ -1,0 +1,4 @@
+module EsprControlFFI {
+  header "espr_control.h"
+  export *
+}

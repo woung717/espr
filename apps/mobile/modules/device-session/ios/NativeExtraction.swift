@@ -1,0 +1,283 @@
+import CryptoKit
+import EsprControlFFI
+import Foundation
+
+/// No React/JS dependency: native receive, Rust processing and native writes share one serial
+/// queue.
+final class NativeExtraction {
+    typealias Completion = (String?) -> Void
+    private let queue: DispatchQueue
+    private let io = DispatchQueue(label: "com.espr.extraction-storage", qos: .utility)
+    private let directory: URL
+    private let send: (String, String, [UInt8], @escaping Completion) -> Void
+    private let changed: ([String: Any]) -> Void
+    private var handle: UInt64 = 0
+    private var config: [String: Any] = [:]
+    private var active = false
+    private var generation = 0
+    private var current: [String: Any] = [:]
+    private var lastRecord: [String: Any]?
+    private var timer: DispatchSourceTimer?
+    private var waiters: [Completion] = []
+    init(
+        queue: DispatchQueue,
+        directory: URL,
+        send: @escaping (String, String, [UInt8], @escaping Completion) -> Void,
+        changed: @escaping ([String: Any]) -> Void
+    ) {
+        self.queue = queue; self.directory = directory; self.send = send; self.changed = changed
+    }
+
+    private var now: Double {
+        ProcessInfo.processInfo.systemUptime * 1000
+    }
+
+    private func encode(_ value: Any) -> String {
+        guard let data = try? JSONSerialization.data(withJSONObject: value), let text = String(
+            data: data,
+            encoding: .utf8
+        ) else { return "{}" }; return text
+    }
+
+    private func call(_ input: [String: Any]) -> [String: Any] {
+        let output = encode(input).withCString { espr_core_call($0) }
+        guard let output else { return ["error": "corePanic"] }
+        defer { espr_core_free(output) }
+        return (try? JSONSerialization
+            .jsonObject(with: Data(String(cString: output).utf8))) as? [String: Any] ??
+            ["error": "corePanic"]
+    }
+
+    func owns(_ id: String, _ token: String) -> Bool {
+        active &&
+            ((config["machineId"] as? String == id && config["machineToken"] as? String == token) ||
+                (config["scaleId"] as? String == id && config["scaleToken"] as? String == token))
+    }
+
+    var snapshot: String {
+        encode(current)
+    }
+
+    func start(_ json: String, completion: @escaping Completion) {
+        guard !active else { completion("operationActive"); return }
+        guard let data = json.data(using: .utf8),
+              var parsed = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        else { completion("invalidSetting"); return }
+        if handle != 0 {
+            _ = call(["op": "release", "handle": handle])
+        }
+        handle = 0; timer?.cancel(); timer = nil; current = [:]
+        generation += 1; let expected = generation; config = parsed; active = true
+        io.async { [self] in
+            do {
+                try FileManager.default.createDirectory(
+                    at: directory,
+                    withIntermediateDirectories: true
+                )
+                let records = ((try? FileManager.default.contentsOfDirectory(
+                    at: directory,
+                    includingPropertiesForKeys: nil
+                )) ?? []).filter { $0.pathExtension == "json" }
+                    .compactMap { url -> [String: Any]? in
+                        guard let data = try? Data(contentsOf: url)
+                        else { return nil
+                        }; return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+                    }
+                let latest = records.filter { record in
+                    let summary = record["summary"] as? [String: Any]
+                    return summary?["modelKey"] as? String == parsed["modelKey"] as? String &&
+                        record["trainedModel"] is [String: Any]
+                }
+                .sorted {
+                    (($0["summary"] as? [String: Any])?["startedAt"] as? String ?? "") >
+                        (($1["summary"] as? [String: Any])?["startedAt"] as? String ?? "")
+                }.first
+                if let model = latest?["trainedModel"] as? [String: Any] {
+                    parsed["model"] = model
+                }
+                let ready = parsed
+                queue.async { [self] in
+                    guard generation == expected else { completion("deviceUnavailable"); return }
+                    let batch = call(["op": "create", "config": ready, "nowMs": now])
+                    if let error = batch["error"] as? String {
+                        active = false; completion(error); return
+                    }
+                    handle = (batch["handle"] as? NSNumber)?.uint64Value ?? 0
+                    apply(batch, expected)
+                    let clock = DispatchSource.makeTimerSource(queue: queue)
+                    clock.schedule(deadline: .now(), repeating: .milliseconds(50))
+                    clock
+                        .setEventHandler { [weak self] in
+                            guard let self else { return }; if active {
+                                event(["op": "tick"])
+                            } else {
+                                timer?.cancel(); timer = nil
+                            }
+                        }
+                    clock.resume(); timer = clock; completion(nil)
+                }
+            } catch {
+                queue
+                    .async { [self] in
+                        if generation == expected {
+                            active = false
+                        }; completion("storageFailed")
+                    }
+            }
+        }
+    }
+
+    func receive(_ id: String, token: String, bytes: [UInt8], receivedMs: Double) {
+        guard owns(id, token), handle != 0 else { return }
+        event([
+            "op": "data",
+            "role": id == config["machineId"] as? String ? "machine" : "scale",
+            "bytes": bytes,
+            "receivedMs": receivedMs,
+        ])
+    }
+
+    func disconnected(_ id: String, token: String) {
+        guard owns(id, token) else { return }
+        guard handle != 0 else { stop("connectionLost"); return }
+        event([
+            "op": "disconnected",
+            "role": id == config["machineId"] as? String ? "machine" : "scale",
+        ])
+    }
+
+    func stop(_ reason: String, completion: Completion? = nil) {
+        guard active else { completion?(nil); return }
+        guard handle != 0 else { generation += 1; active = false; completion?(nil); return }
+        if let completion {
+            waiters.append(completion)
+        }
+        event(["op": "stop", "reason": reason])
+    }
+
+    private func event(_ input: [String: Any]) {
+        var input = input; input["handle"] = handle; input["nowMs"] = now
+        apply(call(input), generation)
+    }
+
+    private func apply(_ batch: [String: Any], _ expected: Int) {
+        guard generation == expected else { return }
+        guard batch["error"] == nil
+        else {
+            let pending = waiters; waiters.removeAll(); pending
+                .forEach { $0("stopUnconfirmed") }; return
+        }
+        active = batch["active"] as? Bool ?? active
+        for action in batch["actions"] as? [[String: Any]] ?? [] {
+            let machine = action["role"] as? String == "machine"
+            guard let id = config[machine ? "machineId" : "scaleId"] as? String,
+                  let token = config[machine ? "machineToken" : "scaleToken"] as? String,
+                  let actionID = action["id"],
+                  let values = action["bytes"] as? [UInt8] else { continue }
+            send(id, token, values) { [weak self] error in self?.queue.async { [weak self] in
+                guard let self, generation == expected else { return }; event([
+                    "op": "written",
+                    "id": actionID,
+                    "error": error != nil,
+                ])
+            } }
+        }
+        if let state = batch["state"] as? [String: Any] {
+            current = ["state": state, "samples": batch["samples"] as? [Any] ?? []]
+            changed(["type": "extraction", "snapshot": encode(current)])
+            if state["stopConfirmed"] as? Bool == true || state["phase"] as? String == "fault" {
+                let error = state["reason"] as? String == "stopUnconfirmed" ? "stopUnconfirmed" :
+                    nil
+                let pending = waiters; waiters.removeAll(); pending.forEach { $0(error) }
+            }
+        }
+        if var record = batch["record"] as? [String: Any],
+           let summary = record["summary"] as? [String: Any], let id = summary["id"] as? String
+        {
+            record["savedAtUnixMs"] = Date().timeIntervalSince1970 * 1000
+            lastRecord = record
+            let encoded = Data(encode(record).utf8)
+            io.async { [self] in
+                do { try FileManager.default.createDirectory(
+                    at: directory,
+                    withIntermediateDirectories: true
+                ); try encoded.write(to: file(id), options: .atomic) } catch { queue.async {
+                    [self] in if generation == expected {
+                        event([
+                            "op": "stop",
+                            "reason": "storageFailed",
+                        ])
+                    }
+                } }
+            }
+        }
+    }
+
+    private func file(_ id: String) -> URL {
+        let digest = SHA256.hash(data: Data(id.utf8)).map { String(format: "%02x", $0) }.joined()
+        return directory.appendingPathComponent(digest + ".json")
+    }
+
+    func history(_ completion: @escaping (String?, String?) -> Void) {
+        let currentID = (lastRecord?["summary"] as? [String: Any])?["id"] as? String
+        io.async { [self] in
+            let records = ((try? FileManager.default.contentsOfDirectory(
+                at: directory,
+                includingPropertiesForKeys: nil
+            )) ?? []).filter { $0.pathExtension == "json" }.compactMap { url -> [String: Any]? in
+                guard let data = try? Data(contentsOf: url),
+                      let record = (try? JSONSerialization.jsonObject(
+                          with: data
+                      )) as? [String: Any],
+                      var summary = record["summary"] as? [String: Any] else { return nil }
+                if summary["id"] as? String != currentID,
+                   !["completed", "fault"]
+                       .contains(summary["phase"] as? String ?? "")
+                {
+                    summary["phase"] = "fault"; summary["reason"] =
+                        "interrupted"; summary["learningApplied"] = false
+                }
+                return summary
+            }.sorted { ($0["startedAt"] as? String ?? "") > ($1["startedAt"] as? String ?? "") }
+            let encoded = encode(records); queue.async { completion(nil, encoded) }
+        }
+    }
+
+    func record(_ id: String, completion: @escaping (String?, String?) -> Void) {
+        if let lastRecord,
+           (lastRecord["summary"] as? [String: Any])?["id"] as? String == id
+        {
+            completion(
+                nil,
+                encode(lastRecord)
+            ); return
+        }
+        io.async { [self] in
+            var value: String?
+            if let data = try? Data(contentsOf: file(id)),
+               var record = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+               var summary = record["summary"] as? [String: Any]
+            {
+                if !["completed", "fault"]
+                    .contains(summary["phase"] as? String ?? "")
+                {
+                    summary["phase"] = "fault"; summary["reason"] =
+                        "interrupted"; summary["learningApplied"] = false
+                }
+                record["summary"] = summary; value = encode(record)
+            }
+            let result = value; queue.async { completion(nil, result) }
+        }
+    }
+
+    func shutdown() {
+        stop("background")
+        if handle != 0 {
+            event(["op": "disconnected", "role": "machine"]); _ = call([
+                "op": "release",
+                "handle": handle,
+            ])
+        }
+        generation += 1; active = false; timer?.cancel(); timer = nil
+    }
+}

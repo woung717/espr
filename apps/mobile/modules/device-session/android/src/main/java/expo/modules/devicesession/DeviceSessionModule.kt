@@ -73,6 +73,44 @@ class DeviceSessionModule : Module() {
         AsyncFunction("close") { id: String, token: String, promise: Promise ->
             operate(promise) { it.close(id, token, complete(promise)) }
         }
+        AsyncFunction("startExtraction") { config: String, promise: Promise ->
+            operate(promise) { it.startExtraction(config, complete(promise)) }
+        }
+        AsyncFunction("stopExtraction") { reason: String, promise: Promise ->
+            operate(promise) { it.stopExtraction(reason, complete(promise)) }
+        }
+        AsyncFunction("getExtractionSnapshot") { promise: Promise ->
+            operate(promise) { promise.resolve(it.extractionSnapshot()) }
+        }
+        AsyncFunction("getExtractionHistory") { promise: Promise ->
+            operate(promise) {
+                it.extractionHistory { error, result ->
+                    if (error ==
+                        null
+                    ) {
+                        promise.resolve(result)
+                    } else {
+                        promise.reject(error, error, null)
+                    }
+                }
+            }
+        }
+        AsyncFunction("getExtractionRecord") { id: String, promise: Promise ->
+            operate(promise) {
+                it.extractionRecord(id) { error, result ->
+                    if (error ==
+                        null
+                    ) {
+                        promise.resolve(result)
+                    } else {
+                        promise.reject(error, error, null)
+                    }
+                }
+            }
+        }
+        OnActivityEntersBackground {
+            central?.let { manager -> manager.handler.post { manager.backgroundExtraction() } }
+        }
         OnDestroy {
             central?.let { manager -> manager.handler.post { manager.shutdown() } }
             central = null

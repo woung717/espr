@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.22.1)
+project(espr_control)
+add_library(extraction_core STATIC IMPORTED)
+set_target_properties(extraction_core PROPERTIES IMPORTED_LOCATION "${CMAKE_CURRENT_SOURCE_DIR}/../../../build/rust/${ANDROID_ABI}/libespr_extraction_core.a")
+add_library(espr_control SHARED RustControlBridge.cpp)
+target_include_directories(espr_control PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../../../../../../../native/extraction-core/include")
+target_link_libraries(espr_control extraction_core log dl m)
+target_link_options(espr_control PRIVATE "-Wl,-z,max-page-size=16384")

@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useMemo, useState } from "react"
 import { StyleSheet, View } from "react-native"
 
 import { Text } from "@/components/Text"
@@ -28,6 +28,14 @@ export function ValueSlider({
   const low = Math.min(min, max)
   const high = Math.max(min, max)
   const span = high - low || 1
+  const stops = useMemo(() => {
+    const values = Array.from(
+      { length: Math.floor((high - low) / step) + 1 },
+      (_, index) => low + index * step,
+    )
+    if (values[values.length - 1] !== high) values.push(high)
+    return values
+  }, [low, high, step])
   const ratio = Math.min(1, Math.max(0, (value - low) / span))
   const update = (x: number) => {
     if (disabled || width <= 0 || !Number.isFinite(x)) return
@@ -67,6 +75,21 @@ export function ValueSlider({
         <View pointerEvents="none" style={[styles.track, { backgroundColor: colors.border }]}>
           <View style={[styles.fill, { backgroundColor: colors.tint, width: `${ratio * 100}%` }]} />
         </View>
+        {stops.map((stop, index) => (
+          <View
+            key={stop}
+            pointerEvents="none"
+            accessible={false}
+            style={[
+              styles.tick,
+              (index === 0 || index === stops.length - 1 || index % 5 === 0) && styles.majorTick,
+              {
+                backgroundColor: stop <= value ? colors.tint : colors.textDim,
+                left: `${((stop - low) / span) * 100}%`,
+              },
+            ]}
+          />
+        ))}
         <View
           pointerEvents="none"
           style={[styles.thumb, { backgroundColor: colors.tint, left: `${ratio * 100}%` }]}
@@ -84,6 +107,7 @@ const styles = StyleSheet.create({
   container: { gap: 8 },
   fill: { borderRadius: 2, height: 4 },
   header: { alignItems: "center", flexDirection: "row", justifyContent: "space-between" },
+  majorTick: { height: 12, top: 14 },
   scale: { flexDirection: "row", justifyContent: "space-between" },
   thumb: {
     borderRadius: 10,
@@ -93,6 +117,7 @@ const styles = StyleSheet.create({
     top: 10,
     width: 20,
   },
+  tick: { height: 8, marginLeft: -0.5, position: "absolute", top: 16, width: 1 },
   touch: { height: 40, justifyContent: "center" },
   track: { borderRadius: 2, height: 4 },
 })

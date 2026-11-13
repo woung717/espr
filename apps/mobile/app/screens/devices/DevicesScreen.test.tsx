@@ -1,0 +1,1648 @@
+import { AppState, Modal, RefreshControl, type AppStateStatus } from "react-native"
+import { MaterialCommunityIcons } from "@expo/vector-icons"
+import { act, fireEvent, render, waitFor } from "@testing-library/react-native"
+import { SafeAreaInsetsContext } from "react-native-safe-area-context"
+
+import { exampleExtraction } from "@/services/extraction/exampleExtraction"
+import type { ExtractionSummary } from "@/services/extraction/types"
+import { ThemeProvider } from "@/theme/context"
+
+import { DevicesScreen } from "./DevicesScreen"
+import { shouldRefreshMachine } from "./equipment/controls"
+import type { DeviceSession, SessionSnapshot } from "../../../modules/device-session"
+
+jest.mock("../../../modules/device-session", () => ({
+  deviceSession: null,
+  MACHINE_MODELS: ["PCM03", "PCM03S", "PCM03SPRO", "PCM03SMAX"],
+  SCALE_MODELS: ["DOT", "BASIC3", "ESPRO"],
+}))
+
+jest.mock("@expo/vector-icons", () => ({
+  Feather: () => null,
+  MaterialCommunityIcons: jest.fn(() => null),
+}))
+
+beforeEach(() => {
+  AppState.currentState = "active"
+  jest.spyOn(AppState, "addEventListener").mockReturnValue({ remove: jest.fn() })
+})
+
+function nativeSession(initial?: Partial<SessionSnapshot>) {
+  let listener: ((state: SessionSnapshot) => void) | undefined
+  const state: SessionSnapshot = {
+    scanning: false,
+    bluetoothState: "poweredOn",
+    candidates: [],
+    devices: [],
+    ...initial,
+  }
+  const session: DeviceSession = {
+    startAutomaticExtraction: jest.fn(async () => {}),
+    stopAutomaticExtraction: jest.fn(async () => {}),
+    suspendAutomaticExtraction: jest.fn(async () => {}),
+    getExtractionHistory: jest.fn(async () => []),
+    getExtractionRecord: jest.fn(async () => undefined),
+    resume: jest.fn(async () => {}),
+    refreshBatteries: jest.fn(async () => {
+      for (const device of state.devices)
+        if (
+          device.registered &&
+          device.state === "ready" &&
+          !device.commandPending &&
+          device.model !== "OLD_DOUBLE"
+        )
+          await session.refreshBattery(device.id)
+    }),
+    reconnectSaved: jest.fn(async () => {}),
+    getState: jest.fn(async () => state),
+    scan: jest.fn(async () => {}),
+    stopScan: jest.fn(async () => {}),
+    setAppointment: jest.fn(async () => {}),
+    syncClock: jest.fn(async () => {}),
+    setWorkParameters: jest.fn(async (id, value) => {
+      state.devices = state.devices.map((device) => {
+        if (device.id !== id || !device.workParameters) return device
+        const work = device.workParameters
+        return {
+          ...device,
+          workParameters: {
+            ...work,
+            pressure: { ...work.pressure, value: value.pressure },
+            soaking: { ...work.soaking, value: value.soaking },
+            standstill: { ...work.standstill, value: value.standstill },
+            ...(work.extraction && value.extraction != null
+              ? { extraction: { ...work.extraction, value: value.extraction } }
+              : {}),
+          },
+        }
+      })
+      listener?.({ ...state })
+    }),
+    refreshSettings: jest.fn(async () => {}),
+    startOperation: jest.fn(async () => {}),
+    stopOperation: jest.fn(async () => {}),
+    refreshMachine: jest.fn(async () => {}),
+    refreshBattery: jest.fn(async () => {}),
+    setTemperature: jest.fn(async (id, value, unit) => {
+      state.devices = state.devices.map((device) =>
+        device.id === id && device.temperatureSettings
+          ? {
+              ...device,
+              temperatureSettings: {
+                ...device.temperatureSettings,
+                presetWire: Math.round(unit === "celsius" ? value * 1.8 + 32 : value),
+              },
+            }
+          : device,
+      )
+      listener?.({ ...state })
+    }),
+    setTemperatureUnit: jest.fn(async () => {}),
+    savePreset: jest.fn(async () => {}),
+    removePreset: jest.fn(async () => {}),
+    selectDevice: jest.fn(async () => {}),
+    disconnectDevice: jest.fn(async () => {}),
+    unregister: jest.fn(async () => {}),
+    selectSensor: jest.fn(async () => {}),
+    setScaleTimerMode: jest.fn(async () => {}),
+    scaleAction: jest.fn(async () => {}),
+    register: jest.fn(async () => {}),
+    addListener: jest.fn((_event, callback) => {
+      listener = callback
+      return { remove: jest.fn() }
+    }),
+  }
+  return {
+    session,
+    emit: (next: Partial<SessionSnapshot>) => {
+      act(() => {
+        Object.assign(state, next)
+        listener?.({ ...state })
+      })
+    },
+  }
+}
+function show(session: DeviceSession | null) {
+  return render(
+    <SafeAreaInsetsContext.Provider value={{ top: 44, bottom: 34, left: 0, right: 0 }}>
+      <ThemeProvider>
+        <DevicesScreen session={session} />
+      </ThemeProvider>
+    </SafeAreaInsetsContext.Provider>,
+  )
+}
+
+test("an empty registration screen searches through the native session", async () => {
+  const bridge = nativeSession()
+  const view = show(bridge.session)
+  await waitFor(() => expect(bridge.session.getState).toHaveBeenCalled())
+  expect(view.getByText("Connect your equipment")).toBeTruthy()
+  expect(view.queryByText("Find nearby devices")).toBeNull()
+  fireEvent.press(view.getByText("Add Espresso Machine"))
+  await act(async () => {})
+  await waitFor(() => expect(bridge.session.scan).toHaveBeenCalledTimes(1))
+})
+
+test("registration asks the session to detect the model instead of presenting a model picker", async () => {
+  const bridge = nativeSession({
+    candidates: [{ id: "machine", name: "Hi-t-1", rssi: -42, models: ["PCM03", "PCM03SMAX"] }],
+  })
+  const view = show(bridge.session)
+  await act(async () => {})
+  expect(view.queryByText("Hi-t-1")).toBeNull()
+  fireEvent.press(view.getByText("Add Espresso Machine"))
+  await act(async () => {})
+  await view.findByText("Hi-t-1")
+  expect(view.queryByLabelText("PCM03SMAX")).toBeNull()
+  fireEvent.press(view.getByText("Connect and register"))
+  await waitFor(() => expect(bridge.session.selectDevice).toHaveBeenCalledWith("machine"))
+  expect(view.queryByText("Your brew station")).toBeNull()
+  bridge.emit({
+    devices: [
+      {
+        id: "machine",
+        name: "Hi-t-1",
+        model: "PCM03SMAX",
+        category: "machine",
+        registered: true,
+        state: "ready",
+        temperature: 60,
+        battery: 50,
+      },
+    ],
+  })
+  expect(view.getByText("Your brew station")).toBeTruthy()
+  expect(view.getByText("60 °C")).toBeTruthy()
+})
+
+test("a mismatched model stays on registration without a global error card", async () => {
+  const bridge = nativeSession()
+  const view = show(bridge.session)
+  await waitFor(() => expect(bridge.session.getState).toHaveBeenCalled())
+  bridge.emit({
+    error: "modelMismatch",
+    devices: [
+      {
+        id: "wrong",
+        name: "Scale",
+        model: "DOT",
+        category: "scale",
+        registered: false,
+        state: "failed",
+      },
+    ],
+  })
+  expect(view.getByText("Connect your equipment")).toBeTruthy()
+  expect(view.queryByText(/model could not be verified/)).toBeNull()
+})
+
+test("machine and scale readings remain visible together and disconnection clears live measurements", async () => {
+  const machine = {
+    id: "machine",
+    name: "Machine",
+    model: "PCM03" as const,
+    category: "machine" as const,
+    registered: true,
+    state: "ready" as const,
+    temperature: 60,
+  }
+  const scale = {
+    id: "scale",
+    name: "Scale",
+    model: "BASIC3" as const,
+    category: "scale" as const,
+    registered: true,
+    state: "ready" as const,
+    weightGrams: 36,
+  }
+  const bridge = nativeSession({ devices: [scale, machine] })
+  const view = show(bridge.session)
+  await view.findByText("36.0 g")
+  expect(view.getByText("60 °C")).toBeTruthy()
+  expect(
+    view.getAllByText(/^(Espresso machine|Scale) · /).map((node) => node.props.children),
+  ).toEqual(["Espresso machine · PCM03", "Scale · BASIC3"])
+  bridge.emit({ devices: [machine, { ...scale, state: "disconnected", weightGrams: null }] })
+  expect(view.queryByText("36.0 g")).toBeNull()
+  expect(view.getByText("60 °C")).toBeTruthy()
+})
+
+test("web or a missing development module provides guidance instead of fake Bluetooth", () => {
+  const view = show(null)
+  expect(view.getByText(/development build to use Bluetooth/)).toBeTruthy()
+})
+
+test("the home controls start an operation and save a device-bounded temperature", async () => {
+  const bridge = nativeSession({
+    devices: [
+      {
+        id: "machine",
+        name: "Machine",
+        model: "PCM03SMAX",
+        category: "machine",
+        registered: true,
+        state: "ready",
+        operation: "idle",
+        temperatureSettings: {
+          kind: "temperatureSettings",
+          minWire: 100,
+          maxWire: 200,
+          presetWire: 140,
+          raw: new Uint8Array(),
+        },
+      },
+    ],
+  })
+  const view = show(bridge.session)
+  await view.findByText("Your brew station")
+  for (const label of ["Start heated extraction", "Start hot water", "Start extraction"]) {
+    expect(view.getByRole("button", { name: label })).toBeTruthy()
+    expect(view.queryByText(label)).toBeNull()
+  }
+  for (const label of ["Heat+brew", "Heat", "Brew"]) expect(view.getByText(label)).toBeTruthy()
+  fireEvent.press(view.getByRole("button", { name: "Start extraction" }))
+  await waitFor(() =>
+    expect(bridge.session.startOperation).toHaveBeenCalledWith("machine", "onlyExtraction"),
+  )
+  fireEvent.press(view.getByLabelText("Device menu: Espresso machine"))
+  fireEvent.press(view.getByLabelText("Machine settings"))
+  fireEvent.press(view.getByLabelText("Target temperature 70"))
+  expect(view.queryByText("Set temperature")).toBeNull()
+  await waitFor(() =>
+    expect(bridge.session.setTemperature).toHaveBeenCalledWith("machine", 70, "celsius"),
+  )
+  expect(await view.findByText("Settings saved · Target temperature: 70 °C")).toBeTruthy()
+})
+
+test("the temperature picker rounds device bounds to a 96 C maximum", async () => {
+  const bridge = nativeSession({
+    devices: [
+      {
+        id: "machine",
+        name: "Machine",
+        model: "PCM03SMAX",
+        category: "machine",
+        registered: true,
+        state: "ready",
+        operation: "idle",
+        temperatureSettings: {
+          kind: "temperatureSettings",
+          minWire: 100,
+          maxWire: 204,
+          presetWire: 197,
+          raw: new Uint8Array(),
+        },
+      },
+    ],
+  })
+  const view = show(bridge.session)
+  await view.findByText("Your brew station")
+  fireEvent.press(view.getByRole("button", { name: "Target temperature 92 °C" }))
+  expect(view.queryByText("Synchronize clock")).toBeNull()
+  expect(view.queryByLabelText("Load preset")).toBeNull()
+  expect(view.queryByText("Save preset")).toBeNull()
+  await view.findAllByText("92 °C")
+  expect(view.getByRole("button", { name: "Target temperature 92 °C" })).toBeTruthy()
+  for (let index = 0; index < 5; index++)
+    fireEvent.press(view.getByLabelText("Increase Target temperature"))
+  expect(await view.findAllByText("96 °C")).toBeTruthy()
+  expect(view.queryByText("Set temperature")).toBeNull()
+  await waitFor(() =>
+    expect(bridge.session.setTemperature).toHaveBeenCalledWith("machine", 96, "celsius"),
+  )
+  expect(bridge.session.setTemperature).toHaveBeenLastCalledWith("machine", 96, "celsius")
+  await waitFor(() =>
+    expect(view.getByRole("button", { name: "Target temperature 96 °C" })).toBeTruthy(),
+  )
+})
+
+test("machine polling only runs when pushed status is stale and the machine is idle", () => {
+  const machine = {
+    id: "machine",
+    name: "Machine",
+    model: "PCM03SMAX" as const,
+    category: "machine" as const,
+    registered: true,
+    state: "ready" as const,
+    receivedAtMs: 1000,
+  }
+  expect(shouldRefreshMachine(machine, 5000)).toBe(false)
+  expect(shouldRefreshMachine(machine, 6000)).toBe(true)
+  expect(shouldRefreshMachine({ ...machine, receivedAtMs: null }, 6000)).toBe(true)
+  expect(shouldRefreshMachine({ ...machine, commandPending: true }, 6000)).toBe(false)
+  expect(shouldRefreshMachine({ ...machine, operation: "running" }, 6000)).toBe(false)
+})
+
+test("extraction settings use sliders and time presets live in a separate sheet", async () => {
+  const appointment = {
+    mode: 0,
+    hour: 7,
+    minute: 30,
+    tip: "silent" as const,
+    beepIndex: 0,
+    enabled: true,
+  }
+  const bridge = nativeSession({
+    devices: [
+      {
+        id: "machine",
+        name: "Machine",
+        model: "PCM03SMAX",
+        category: "machine",
+        registered: true,
+        state: "ready",
+        operation: "idle",
+        appointment,
+        workParameters: {
+          kind: "workParameters",
+          pressure: { min: 0, max: 2, value: 0 },
+          soaking: { min: 0, max: 10, value: 2 },
+          standstill: { min: 0, max: 10, value: 3 },
+          extraction: { min: 0, max: 60, value: 20 },
+          extended: true,
+          raw: new Uint8Array(),
+        },
+      },
+    ],
+  })
+  const view = show(bridge.session)
+  await view.findByText("Your brew station")
+  fireEvent.press(view.getByLabelText("Device menu: Espresso machine"))
+  fireEvent.press(view.getByLabelText("Machine settings"))
+  expect(view.queryByText("Save time preset")).toBeNull()
+  fireEvent(view.getByLabelText("Extraction pressure"), "accessibilityAction", {
+    nativeEvent: { actionName: "increment" },
+  })
+  expect(view.queryByText("Save extraction settings")).toBeNull()
+  await waitFor(() =>
+    expect(bridge.session.setWorkParameters).toHaveBeenCalledWith("machine", {
+      pressure: 1,
+      soaking: 2,
+      standstill: 3,
+      extraction: 20,
+    }),
+  )
+  fireEvent.press(view.getByLabelText("Close"))
+  fireEvent.press(view.getByLabelText("Device menu: Espresso machine"))
+  fireEvent.press(view.getByLabelText("Time preset"))
+  expect(view.getByText("Save time preset")).toBeTruthy()
+  fireEvent.press(view.getByText("Save time preset"))
+  await waitFor(() =>
+    expect(bridge.session.setAppointment).toHaveBeenCalledWith("machine", appointment),
+  )
+})
+
+test("a scale card tares and shows timer controls once the timer is active", async () => {
+  const scale = {
+    id: "scale",
+    name: "Scale",
+    model: "BASIC3" as const,
+    category: "scale" as const,
+    registered: true,
+    state: "ready" as const,
+    weightGrams: 0,
+    timerSeconds: 0,
+    timerMode: false,
+  }
+  const bridge = nativeSession({ devices: [scale] })
+  const view = show(bridge.session)
+  await view.findByText("0.0 g")
+  expect(view.queryByText("0.0 s")).toBeNull()
+  fireEvent.press(view.getByText("Tare"))
+  await waitFor(() => expect(bridge.session.scaleAction).toHaveBeenCalledWith("scale", "tare"))
+  fireEvent(view.getByLabelText("Timer mode"), "valueChange", true)
+  await waitFor(() => expect(bridge.session.setScaleTimerMode).toHaveBeenCalledWith("scale", true))
+  bridge.emit({
+    devices: [{ ...scale, timerMode: true, timerRunning: true, timerSeconds: 0.4 }],
+  })
+  await view.findByText("0.4 s")
+  fireEvent.press(view.getByText("Stop"))
+  await waitFor(() =>
+    expect(bridge.session.scaleAction).toHaveBeenCalledWith("scale", "pauseTimer"),
+  )
+  bridge.emit({
+    devices: [
+      {
+        ...scale,
+        timerMode: true,
+        timerRunning: false,
+        timerPaused: true,
+        timerSeconds: 0.4,
+      },
+    ],
+  })
+  fireEvent.press(view.getByText("Resume"))
+  await waitFor(() =>
+    expect(bridge.session.scaleAction).toHaveBeenCalledWith("scale", "startTimer"),
+  )
+  bridge.emit({
+    devices: [
+      {
+        ...scale,
+        timerMode: true,
+        timerRunning: true,
+        timerPaused: false,
+        timerSeconds: 0.6,
+      },
+    ],
+  })
+  await view.findByText("0.6 s")
+  expect(view.queryByText("Reset")).toBeNull()
+  fireEvent.press(view.getByRole("button", { name: "Stop and reset timer 0.6 s" }))
+  await waitFor(() =>
+    expect(bridge.session.scaleAction).toHaveBeenCalledWith("scale", "resetTimer"),
+  )
+  expect(jest.mocked(bridge.session.scaleAction).mock.calls.slice(-2)).toEqual([
+    ["scale", "pauseTimer"],
+    ["scale", "resetTimer"],
+  ])
+})
+
+test("temperature presets load from a header icon and ask for a name only after save is pressed", async () => {
+  const bridge = nativeSession({
+    devices: [
+      {
+        id: "machine",
+        name: "Machine",
+        model: "PCM03SMAX",
+        category: "machine",
+        registered: true,
+        state: "ready",
+        operation: "idle",
+        temperatureSettings: {
+          kind: "temperatureSettings",
+          minWire: 100,
+          maxWire: 204,
+          presetWire: 197,
+          raw: new Uint8Array(),
+        },
+        presets: [{ name: "Morning", wire: 195 }],
+      },
+    ],
+  })
+  const view = show(bridge.session)
+  await view.findByText("Your brew station")
+  fireEvent.press(view.getByLabelText("Device menu: Espresso machine"))
+  fireEvent.press(view.getByLabelText("Machine settings"))
+  expect(view.queryByLabelText("Preset name")).toBeNull()
+  expect(view.queryByText(/Morning/)).toBeNull()
+  const load = view.getByLabelText("Load preset")
+  expect(load.props.accessibilityRole).toBe("button")
+  fireEvent.press(load)
+  expect(view.getByText("Morning · 91 °C")).toBeTruthy()
+  fireEvent.press(view.getByText("Apply"))
+  expect(view.queryByText(/Morning/)).toBeNull()
+  expect(view.getAllByText("91 °C")).toBeTruthy()
+  await waitFor(() =>
+    expect(bridge.session.setTemperature).toHaveBeenCalledWith("machine", 91, "celsius"),
+  )
+  await view.findByText(/^Settings saved/)
+  fireEvent.press(view.getByText("Save preset"))
+  expect(view.UNSAFE_getAllByType(Modal).filter((modal) => modal.props.visible)).toHaveLength(2)
+  fireEvent.changeText(view.getByLabelText("Preset name"), " Evening ")
+  fireEvent.press(view.getByText("Save"))
+  await waitFor(() =>
+    expect(bridge.session.savePreset).toHaveBeenCalledWith("machine", "Evening", 91, "celsius"),
+  )
+  await waitFor(() => expect(view.queryByLabelText("Preset name")).toBeNull())
+  expect(view.UNSAFE_getAllByType(Modal).filter((modal) => modal.props.visible)).toHaveLength(1)
+  fireEvent.press(view.getByText("Save preset"))
+  fireEvent.press(view.getByText("Cancel"))
+  expect(view.queryByLabelText("Preset name")).toBeNull()
+  expect(bridge.session.savePreset).toHaveBeenCalledTimes(1)
+})
+
+test("automatic settings writes preserve edit order even after closing the sheet", async () => {
+  const bridge = nativeSession({
+    devices: [
+      {
+        id: "machine",
+        name: "Machine",
+        model: "PCM03SMAX",
+        category: "machine",
+        registered: true,
+        state: "ready",
+        operation: "idle",
+        temperatureSettings: {
+          kind: "temperatureSettings",
+          minWire: 100,
+          maxWire: 204,
+          presetWire: 197,
+          raw: new Uint8Array(),
+        },
+        workParameters: {
+          kind: "workParameters",
+          pressure: { min: 0, max: 2, value: 0 },
+          soaking: { min: 0, max: 10, value: 2 },
+          standstill: { min: 0, max: 10, value: 3 },
+          extended: false,
+          raw: new Uint8Array(),
+        },
+      },
+    ],
+  })
+  let finish!: () => void
+  jest.mocked(bridge.session.setTemperature).mockImplementationOnce(
+    () =>
+      new Promise<void>((resolve) => {
+        finish = resolve
+      }),
+  )
+  const view = show(bridge.session)
+  await view.findByText("Your brew station")
+  fireEvent.press(view.getByLabelText("Device menu: Espresso machine"))
+  fireEvent.press(view.getByLabelText("Machine settings"))
+  expect(bridge.session.setWorkParameters).not.toHaveBeenCalled()
+  fireEvent.press(view.getByLabelText("Target temperature 93"))
+  fireEvent.press(view.getByLabelText("Target temperature 94"))
+  fireEvent(view.getByLabelText("Extraction pressure"), "accessibilityAction", {
+    nativeEvent: { actionName: "increment" },
+  })
+  fireEvent(view.getByLabelText("Pre-infusion time"), "accessibilityAction", {
+    nativeEvent: { actionName: "increment" },
+  })
+  fireEvent.press(view.getByLabelText("Close"))
+  await waitFor(() =>
+    expect(bridge.session.setTemperature).toHaveBeenCalledWith("machine", 93, "celsius"),
+  )
+  expect(bridge.session.setTemperature).toHaveBeenCalledTimes(1)
+  expect(bridge.session.setWorkParameters).not.toHaveBeenCalled()
+  await act(async () => {
+    finish()
+  })
+  await waitFor(() =>
+    expect(bridge.session.setWorkParameters).toHaveBeenCalledWith("machine", {
+      pressure: 1,
+      soaking: 3,
+      standstill: 3,
+    }),
+  )
+  expect(bridge.session.setTemperature).toHaveBeenNthCalledWith(2, "machine", 94, "celsius")
+  expect(bridge.session.setWorkParameters).toHaveBeenNthCalledWith(1, "machine", {
+    pressure: 1,
+    soaking: 2,
+    standstill: 3,
+  })
+  expect(bridge.session.setWorkParameters).toHaveBeenCalledTimes(2)
+  fireEvent.press(view.getByLabelText("Device menu: Espresso machine"))
+  fireEvent.press(view.getByLabelText("Machine settings"))
+  expect(await view.findByText("Settings saved · Pre-infusion time: 3")).toBeTruthy()
+})
+
+test("machine and scale battery indicators sit beside connection state and clear on disconnect", async () => {
+  const machine = {
+    id: "machine",
+    name: "Machine",
+    model: "PCM03SMAX" as const,
+    category: "machine" as const,
+    registered: true,
+    state: "ready" as const,
+    battery: 50,
+    charging: true,
+  }
+  const scale = {
+    id: "scale",
+    name: "Scale",
+    model: "DOT" as const,
+    category: "scale" as const,
+    registered: true,
+    state: "ready" as const,
+    battery: 100,
+    full: true,
+  }
+  const bridge = nativeSession({ devices: [machine, scale] })
+  const view = show(bridge.session)
+  await view.findByText("Your brew station")
+  expect(view.getByLabelText("Battery 50%, Charging")).toBeTruthy()
+  expect(view.getByLabelText("Battery 100%, Fully charged")).toBeTruthy()
+  expect(view.getByText("50%")).toBeTruthy()
+  expect(view.getByText("100%")).toBeTruthy()
+  expect(MaterialCommunityIcons).toHaveBeenCalledWith(
+    expect.objectContaining({ name: "battery-charging-50" }),
+    undefined,
+  )
+  expect(MaterialCommunityIcons).toHaveBeenCalledWith(
+    expect.objectContaining({ name: "battery" }),
+    undefined,
+  )
+  bridge.emit({
+    devices: [
+      { ...machine, battery: 20, charging: false },
+      { ...scale, battery: 80, full: false },
+    ],
+  })
+  expect(MaterialCommunityIcons).toHaveBeenCalledWith(
+    expect.objectContaining({ name: "battery-20" }),
+    undefined,
+  )
+  expect(MaterialCommunityIcons).toHaveBeenCalledWith(
+    expect.objectContaining({ name: "battery-80" }),
+    undefined,
+  )
+  bridge.emit({
+    devices: [
+      { ...machine, state: "disconnected" },
+      { ...scale, battery: null, full: false },
+    ],
+  })
+  expect(view.getByLabelText("Battery Not available")).toBeTruthy()
+  expect(view.queryByText("50%")).toBeNull()
+  expect(view.queryByText("100%")).toBeNull()
+  bridge.emit({
+    devices: [
+      { ...machine, state: "disconnected" },
+      { ...scale, state: "disconnected" },
+    ],
+  })
+  expect(view.queryByLabelText(/Battery/)).toBeNull()
+})
+
+test("one failed automatic write discards all queued settings and allows a fresh edit", async () => {
+  const bridge = nativeSession({
+    devices: [
+      {
+        id: "machine",
+        name: "Machine",
+        model: "PCM03SMAX",
+        category: "machine",
+        registered: true,
+        state: "ready",
+        operation: "idle",
+        temperatureSettings: {
+          kind: "temperatureSettings",
+          minWire: 100,
+          maxWire: 204,
+          presetWire: 197,
+          raw: new Uint8Array(),
+        },
+        workParameters: {
+          kind: "workParameters",
+          pressure: { min: 0, max: 2, value: 0 },
+          soaking: { min: 0, max: 10, value: 2 },
+          standstill: { min: 0, max: 10, value: 3 },
+          extended: false,
+          raw: new Uint8Array(),
+        },
+      },
+    ],
+  })
+  let fail!: (error: Error) => void
+  jest.mocked(bridge.session.setTemperature).mockImplementationOnce(
+    () =>
+      new Promise<void>((_resolve, reject) => {
+        fail = reject
+      }),
+  )
+  const view = show(bridge.session)
+  await view.findByText("Your brew station")
+  fireEvent.press(view.getByLabelText("Device menu: Espresso machine"))
+  fireEvent.press(view.getByLabelText("Machine settings"))
+  fireEvent.press(view.getByLabelText("Target temperature 93"))
+  fireEvent.press(view.getByLabelText("Target temperature 94"))
+  fireEvent(view.getByLabelText("Extraction pressure"), "accessibilityAction", {
+    nativeEvent: { actionName: "increment" },
+  })
+  expect(bridge.session.setTemperature).toHaveBeenCalledTimes(1)
+  await act(async () => {
+    fail(new Error("Write rejected"))
+  })
+  await waitFor(() =>
+    expect(
+      view.getAllByText("Operation failed. Check the connection and settings.").length,
+    ).toBeGreaterThan(0),
+  )
+  expect(bridge.session.setTemperature).toHaveBeenCalledTimes(1)
+  expect(bridge.session.setWorkParameters).not.toHaveBeenCalled()
+  expect(view.getAllByText("92 °C")).toBeTruthy()
+  fireEvent.press(view.getByLabelText("Target temperature 95"))
+  await view.findByText(/^Settings saved/)
+  expect(bridge.session.setTemperature).toHaveBeenNthCalledWith(2, "machine", 95, "celsius")
+  expect(bridge.session.setWorkParameters).not.toHaveBeenCalled()
+})
+
+test("the active function becomes stop while the other functions stay disabled", async () => {
+  const machine = {
+    id: "machine",
+    name: "Machine",
+    model: "PCM03SMAX" as const,
+    category: "machine" as const,
+    registered: true,
+    state: "ready" as const,
+  }
+  const bridge = nativeSession({ devices: [machine] })
+  const view = show(bridge.session)
+  await view.findByText("Your brew station")
+  const stop = () => view.getByRole("button", { name: "Stop machine" })
+  for (const machineState of [null, 0, 2, 4, 6]) {
+    bridge.emit({ devices: [{ ...machine, machineState }] })
+    expect(view.queryByRole("button", { name: "Stop machine" })).toBeNull()
+    for (const name of ["Start heated extraction", "Start hot water", "Start extraction"]) {
+      expect(view.getByRole("button", { name }).props.accessibilityState.disabled).toBe(false)
+    }
+  }
+  expect(bridge.session.stopOperation).not.toHaveBeenCalled()
+  for (const [machineState, activeName] of [
+    [1, "Start heated extraction"],
+    [3, "Start extraction"],
+    [5, "Start hot water"],
+  ] as const) {
+    bridge.emit({ devices: [{ ...machine, machineState }] })
+    expect(stop().props.accessibilityState.disabled).toBe(false)
+    for (const name of ["Start heated extraction", "Start hot water", "Start extraction"]) {
+      if (name === activeName) {
+        expect(view.queryByRole("button", { name })).toBeNull()
+        continue
+      }
+      const button = view.getByRole("button", { name })
+      expect(button.props.accessibilityState.disabled).toBe(true)
+      fireEvent.press(button)
+    }
+    expect(bridge.session.startOperation).not.toHaveBeenCalled()
+  }
+  await act(async () => {
+    fireEvent.press(stop())
+  })
+  expect(bridge.session.stopOperation).toHaveBeenCalledWith("machine")
+})
+
+test.each([
+  [false, false],
+  [true, false],
+  [false, true],
+  [true, true],
+])(
+  "add buttons only show for missing categories (machine=%s, scale=%s)",
+  async (hasMachine, hasScale) => {
+    const machine = {
+      id: "machine",
+      name: "Machine",
+      model: "PCM03" as const,
+      category: "machine" as const,
+      registered: true,
+      state: "ready" as const,
+    }
+    const scale = {
+      id: "scale",
+      name: "Scale",
+      model: "DOT" as const,
+      category: "scale" as const,
+      registered: true,
+      state: "ready" as const,
+    }
+    const bridge = nativeSession({
+      devices: [...(hasMachine ? [machine] : []), ...(hasScale ? [scale] : [])],
+    })
+    const view = show(bridge.session)
+    await waitFor(() => expect(bridge.session.getState).toHaveBeenCalled())
+    expect(!!view.queryByText("Add Espresso Machine")).toBe(!hasMachine)
+    expect(!!view.queryByText("Add Scale")).toBe(!hasScale)
+  },
+)
+
+test("Add Scale opens registration only for the missing scale category", async () => {
+  const bridge = nativeSession({
+    devices: [
+      {
+        id: "machine",
+        name: "Machine",
+        model: "PCM03",
+        category: "machine",
+        registered: true,
+        state: "ready",
+      },
+    ],
+    candidates: [
+      { id: "other-machine", name: "Hi-t-2", rssi: -40, models: ["PCM03"] },
+      { id: "scale", name: "Nearby scale", rssi: -40, models: ["DOT"] },
+    ],
+  })
+  const view = show(bridge.session)
+  await view.findByText("Your brew station")
+  fireEvent.press(view.getByText("Add Scale"))
+  await act(async () => {})
+  expect(view.getByText("Nearby scale")).toBeTruthy()
+  expect(view.queryByText("Hi-t-2")).toBeNull()
+  expect(view.queryByText("Add Espresso Machine")).toBeNull()
+})
+
+test("connected machine and scale batteries are refreshed every ten seconds", async () => {
+  jest.useFakeTimers()
+  const machine = {
+    id: "machine",
+    name: "Machine",
+    model: "PCM03SMAX" as const,
+    category: "machine" as const,
+    registered: true,
+    state: "ready" as const,
+    battery: 85,
+  }
+  const scale = {
+    id: "scale",
+    name: "Scale",
+    model: "DOT" as const,
+    category: "scale" as const,
+    registered: true,
+    state: "ready" as const,
+    battery: 75,
+  }
+  const bridge = nativeSession({ devices: [machine, scale] })
+  jest.mocked(bridge.session.refreshBattery).mockImplementation(async (id) => {
+    const current = await bridge.session.getState()
+    bridge.emit({
+      devices: current.devices.map((device) =>
+        device.id === id ? { ...device, battery: 100 } : device,
+      ),
+    })
+  })
+  const view = show(bridge.session)
+  try {
+    await act(async () => {})
+    await act(async () => {
+      jest.advanceTimersByTime(9999)
+    })
+    expect(bridge.session.refreshBattery).not.toHaveBeenCalled()
+    await act(async () => {
+      jest.advanceTimersByTime(1)
+    })
+    expect(bridge.session.refreshBattery).toHaveBeenCalledTimes(2)
+    expect(bridge.session.refreshBattery).toHaveBeenCalledWith("machine")
+    expect(bridge.session.refreshBattery).toHaveBeenCalledWith("scale")
+    expect(view.getAllByText("100%")).toHaveLength(2)
+    expect(view.queryByText("85%")).toBeNull()
+    expect(view.queryByText("75%")).toBeNull()
+    await act(async () => {
+      jest.advanceTimersByTime(10000)
+    })
+    expect(bridge.session.refreshBattery).toHaveBeenCalledTimes(4)
+    bridge.emit({
+      devices: [
+        { ...machine, commandPending: true },
+        { ...scale, state: "disconnected" },
+      ],
+    })
+    await act(async () => {
+      jest.advanceTimersByTime(10000)
+    })
+    expect(bridge.session.refreshBattery).toHaveBeenCalledTimes(4)
+    bridge.emit({ devices: [machine, { ...scale, state: "disconnected" }] })
+    await act(async () => {
+      jest.advanceTimersByTime(10000)
+    })
+    expect(bridge.session.refreshBattery).toHaveBeenCalledTimes(5)
+    expect(bridge.session.reconnectSaved).not.toHaveBeenCalled()
+  } finally {
+    view.unmount()
+    jest.useRealTimers()
+  }
+})
+
+test("background transition does not reconnect and foreground return resumes equipment", async () => {
+  let change: ((state: AppStateStatus) => void) | undefined
+  const remove = jest.fn()
+  const events = jest.spyOn(AppState, "addEventListener").mockImplementation((_type, callback) => {
+    change = callback
+    return { remove }
+  })
+  const bridge = nativeSession()
+  const view = show(bridge.session)
+  try {
+    await act(async () => {})
+    expect(bridge.session.resume).toHaveBeenCalledTimes(1)
+    await act(async () => {
+      change!("background")
+    })
+    expect(bridge.session.refreshBatteries).not.toHaveBeenCalled()
+    expect(bridge.session.reconnectSaved).not.toHaveBeenCalled()
+    await act(async () => {
+      change!("active")
+    })
+    expect(bridge.session.resume).toHaveBeenCalledTimes(2)
+  } finally {
+    view.unmount()
+    events.mockRestore()
+  }
+  expect(remove).toHaveBeenCalled()
+})
+
+test("pulling the equipment cards reconnects saved devices and keeps the spinner until done", async () => {
+  const bridge = nativeSession({
+    devices: [
+      {
+        id: "machine",
+        name: "Machine",
+        model: "PCM03SMAX",
+        category: "machine",
+        registered: true,
+        state: "ready",
+      },
+    ],
+  })
+  let finish!: () => void
+  jest.mocked(bridge.session.reconnectSaved).mockImplementation(
+    () =>
+      new Promise<void>((resolve) => {
+        finish = resolve
+      }),
+  )
+  const view = show(bridge.session)
+  try {
+    await act(async () => {})
+    fireEvent(view.UNSAFE_getByType(RefreshControl), "refresh")
+    expect(bridge.session.reconnectSaved).toHaveBeenCalledTimes(1)
+    expect(view.UNSAFE_getByType(RefreshControl).props.refreshing).toBe(true)
+    expect(view.UNSAFE_getByType(RefreshControl).props.enabled).toBe(true)
+    const state = await bridge.session.getState()
+    bridge.emit({ devices: state.devices.map((device) => ({ ...device, state: "connecting" })) })
+    expect(view.UNSAFE_getByType(RefreshControl).props.refreshing).toBe(true)
+    expect(view.UNSAFE_getByType(RefreshControl).props.enabled).toBe(true)
+    await act(async () => finish())
+    expect(view.UNSAFE_getByType(RefreshControl).props.refreshing).toBe(false)
+  } finally {
+    view.unmount()
+  }
+})
+
+test.each(["connecting", "pairing", "verifying"] as const)(
+  "a %s card hides old telemetry and controls",
+  async (state) => {
+    const bridge = nativeSession({
+      devices: [
+        {
+          id: "machine",
+          name: "Machine",
+          model: "PCM03SMAX",
+          category: "machine",
+          registered: true,
+          state,
+          battery: 85,
+          temperature: 60,
+          machineState: 1,
+          operation: "running",
+        },
+      ],
+    })
+    const view = show(bridge.session)
+    await act(async () => {})
+    expect(view.getByText("Connecting…")).toBeTruthy()
+    expect(view.queryByText("85%")).toBeNull()
+    expect(view.queryByText("60 °C")).toBeNull()
+    expect(view.queryByRole("button", { name: "Connect" })).toBeNull()
+    fireEvent.press(view.getByLabelText("Device menu: Espresso machine"))
+    expect(view.getByRole("button", { name: "Unregister" }).props.accessibilityState.disabled).toBe(
+      true,
+    )
+    expect(view.queryByRole("button", { name: "Stop machine" })).toBeNull()
+    expect(view.queryByRole("button", { name: "Start heated extraction" })).toBeNull()
+    view.unmount()
+  },
+)
+
+test("the ten-second query timer runs only between connection and communication failure", async () => {
+  jest.useFakeTimers()
+  const scale = {
+    id: "scale",
+    name: "Scale",
+    model: "DOT" as const,
+    category: "scale" as const,
+    registered: true,
+    state: "disconnected" as const,
+  }
+  const bridge = nativeSession({ devices: [scale] })
+  const view = show(bridge.session)
+  try {
+    await act(async () => {})
+    await act(async () => {
+      jest.advanceTimersByTime(30000)
+    })
+    expect(bridge.session.refreshBatteries).not.toHaveBeenCalled()
+    bridge.emit({ devices: [{ ...scale, state: "ready" }] })
+    await act(async () => {
+      jest.advanceTimersByTime(9999)
+    })
+    expect(bridge.session.refreshBatteries).not.toHaveBeenCalled()
+    await act(async () => {
+      jest.advanceTimersByTime(1)
+    })
+    expect(bridge.session.refreshBatteries).toHaveBeenCalledTimes(1)
+    bridge.emit({ devices: [scale] })
+    await act(async () => {
+      jest.advanceTimersByTime(30000)
+    })
+    expect(bridge.session.refreshBatteries).toHaveBeenCalledTimes(1)
+    bridge.emit({ devices: [{ ...scale, state: "ready" }] })
+    await act(async () => {
+      jest.advanceTimersByTime(10000)
+    })
+    expect(bridge.session.refreshBatteries).toHaveBeenCalledTimes(2)
+  } finally {
+    view.unmount()
+    jest.useRealTimers()
+  }
+})
+
+test("registration lives in a dismissible modal and closing stops discovery", async () => {
+  const bridge = nativeSession({
+    candidates: [{ id: "scale", name: "Nearby scale", rssi: -40, models: ["DOT"] }],
+  })
+  const view = show(bridge.session)
+  await act(async () => {})
+  expect(view.queryByText("Nearby scale")).toBeNull()
+  fireEvent.press(view.getByText("Add Scale"))
+  await act(async () => {})
+  expect(view.getByText("Nearby scale")).toBeTruthy()
+  const visibleModal = view.UNSAFE_getAllByType(Modal).find((modal) => modal.props.visible)
+  expect(visibleModal?.props.animationType).toBe("slide")
+  expect(view.queryByText("Back to home")).toBeNull()
+  fireEvent.press(view.getByRole("button", { name: "Close" }))
+  expect(bridge.session.stopScan).toHaveBeenCalledTimes(1)
+  expect(view.queryByText("Nearby scale")).toBeNull()
+  expect(view.getByText("Add Scale")).toBeTruthy()
+  expect(view.queryByText("Find nearby devices")).toBeNull()
+})
+
+test.each(["ready", "disconnected", "failed", "connecting"] as const)(
+  "unregister remains visible on a %s card",
+  async (state) => {
+    const bridge = nativeSession({
+      devices: [
+        { id: "scale", name: "Scale", model: "DOT", category: "scale", registered: true, state },
+      ],
+    })
+    const view = show(bridge.session)
+    await act(async () => {})
+    fireEvent.press(view.getByLabelText("Device menu: Scale"))
+    const remove = view.getByRole("button", { name: "Unregister" })
+    expect(remove).toBeTruthy()
+    expect(remove.props.accessibilityState.disabled).toBe(state === "connecting")
+    view.unmount()
+  },
+)
+
+test("registration can close while connecting so other screen actions remain available", async () => {
+  const bridge = nativeSession({
+    candidates: [{ id: "scale", name: "Nearby scale", rssi: -40, models: ["DOT"] }],
+  })
+  let finish!: () => void
+  jest.mocked(bridge.session.selectDevice).mockImplementation(
+    () =>
+      new Promise<void>((resolve) => {
+        finish = resolve
+      }),
+  )
+  const view = show(bridge.session)
+  try {
+    await act(async () => {})
+    fireEvent.press(view.getByText("Add Scale"))
+    await act(async () => {})
+    await act(async () => {})
+    fireEvent.press(view.getByText("Connect and register"))
+    const close = view.getByRole("button", { name: "Close" })
+    expect(close.props.accessibilityState.disabled).not.toBe(true)
+    fireEvent.press(close)
+    expect(view.queryByText("Nearby scale")).toBeNull()
+    fireEvent.press(view.getByRole("button", { name: "Language" }))
+    expect(view.getByRole("radio", { name: "English" })).toBeTruthy()
+  } finally {
+    if (finish) await act(async () => finish())
+    view.unmount()
+  }
+})
+
+test("registration searches automatically and offers retry only after no devices are found", async () => {
+  const bridge = nativeSession()
+  jest.mocked(bridge.session.scan).mockImplementation(async () => {
+    bridge.emit({ scanning: true })
+  })
+  const view = show(bridge.session)
+  try {
+    await act(async () => {})
+    fireEvent.press(view.getByText("Add Scale"))
+    await act(async () => {})
+    await act(async () => {})
+    expect(bridge.session.scan).toHaveBeenCalledTimes(1)
+    expect(view.getByText("Searching…")).toBeTruthy()
+    expect(view.queryByRole("button", { name: "Find nearby devices" })).toBeNull()
+    bridge.emit({ scanning: false })
+    fireEvent.press(view.getByRole("button", { name: "Find nearby devices" }))
+    await act(async () => {})
+    expect(bridge.session.scan).toHaveBeenCalledTimes(2)
+    expect(view.queryByRole("button", { name: "Find nearby devices" })).toBeNull()
+  } finally {
+    view.unmount()
+  }
+})
+
+test("card actions live in one menu and disconnect affects only the chosen device", async () => {
+  const bridge = nativeSession({
+    devices: [
+      {
+        id: "machine",
+        name: "Machine",
+        model: "PCM03SMAX",
+        category: "machine",
+        registered: true,
+        state: "ready",
+      },
+      {
+        id: "scale",
+        name: "Scale",
+        model: "DOT",
+        category: "scale",
+        registered: true,
+        state: "ready",
+      },
+    ],
+  })
+  const view = show(bridge.session)
+  try {
+    await act(async () => {})
+    expect(view.queryByRole("button", { name: "Machine settings" })).toBeNull()
+    expect(view.queryByRole("button", { name: "Unregister" })).toBeNull()
+    fireEvent.press(view.getByLabelText("Device menu: Scale"))
+    expect(view.queryByRole("button", { name: "Machine settings" })).toBeNull()
+    fireEvent.press(view.getByRole("button", { name: "Disconnect" }))
+    expect(bridge.session.disconnectDevice).toHaveBeenCalledWith("scale")
+    expect(bridge.session.disconnectDevice).toHaveBeenCalledTimes(1)
+    expect(view.queryByRole("button", { name: "Disconnect" })).toBeNull()
+  } finally {
+    view.unmount()
+  }
+})
+
+test("timer numbers reset only after starting and paused timers do not send another stop", async () => {
+  const scale = {
+    id: "scale",
+    name: "Scale",
+    model: "DOT" as const,
+    category: "scale" as const,
+    registered: true,
+    state: "ready" as const,
+    timerMode: true,
+    timerSeconds: 0,
+    timerRunning: false,
+    timerPaused: false,
+  }
+  const bridge = nativeSession({ devices: [scale] })
+  const view = show(bridge.session)
+  try {
+    await act(async () => {})
+    expect(view.queryByRole("button", { name: /Stop and reset timer/ })).toBeNull()
+    fireEvent.press(view.getByText("0.0 s"))
+    expect(bridge.session.scaleAction).not.toHaveBeenCalled()
+    bridge.emit({ devices: [{ ...scale, timerPaused: true, timerSeconds: 1.2 }] })
+    fireEvent.press(view.getByRole("button", { name: "Stop and reset timer 1.2 s" }))
+    await waitFor(() =>
+      expect(bridge.session.scaleAction).toHaveBeenCalledWith("scale", "resetTimer"),
+    )
+    expect(bridge.session.scaleAction).toHaveBeenCalledTimes(1)
+    bridge.emit({ devices: [scale] })
+    expect(view.queryByRole("button", { name: /Stop and reset timer/ })).toBeNull()
+  } finally {
+    view.unmount()
+  }
+})
+
+test("tapping timer numbers displays zero while stop and reset acknowledgements are still pending", async () => {
+  const scale = {
+    id: "scale",
+    name: "Scale",
+    model: "DOT" as const,
+    category: "scale" as const,
+    registered: true,
+    state: "ready" as const,
+    timerMode: true,
+    timerSeconds: 12.3,
+    timerRunning: true,
+    timerPaused: false,
+  }
+  const bridge = nativeSession({ devices: [scale] })
+  let releaseStop!: () => void
+  let releaseReset!: () => void
+  const stop = new Promise<void>((resolve) => {
+    releaseStop = resolve
+  })
+  const reset = new Promise<void>((resolve) => {
+    releaseReset = resolve
+  })
+  jest.mocked(bridge.session.scaleAction).mockImplementation(async (_id, action) => {
+    if (action === "pauseTimer") await stop
+    if (action === "resetTimer") await reset
+  })
+  const view = show(bridge.session)
+  try {
+    await act(async () => {})
+    fireEvent.press(view.getByRole("button", { name: "Stop and reset timer 12.3 s" }))
+    expect(view.getByText("0.0 s")).toBeTruthy()
+    expect(view.queryByText("12.3 s")).toBeNull()
+    expect(bridge.session.scaleAction).toHaveBeenCalledTimes(1)
+    await act(async () => {
+      releaseStop()
+    })
+    expect(bridge.session.scaleAction).toHaveBeenLastCalledWith("scale", "resetTimer")
+    expect(view.getByText("0.0 s")).toBeTruthy()
+    bridge.emit({ devices: [{ ...scale, timerSeconds: 0, timerRunning: false }] })
+    await act(async () => {
+      releaseReset()
+    })
+    expect(view.getByText("0.0 s")).toBeTruthy()
+  } finally {
+    await act(async () => {
+      releaseStop()
+      releaseReset()
+    })
+    view.unmount()
+  }
+})
+
+test("a failed timer reset restores the latest reported time and does not send reset after a failed stop", async () => {
+  const scale = {
+    id: "scale",
+    name: "Scale",
+    model: "DOT" as const,
+    category: "scale" as const,
+    registered: true,
+    state: "ready" as const,
+    timerMode: true,
+    timerSeconds: 12.3,
+    timerRunning: true,
+    timerPaused: false,
+  }
+  const bridge = nativeSession({ devices: [scale] })
+  let fail!: (error: Error) => void
+  jest.mocked(bridge.session.scaleAction).mockImplementation(
+    () =>
+      new Promise<void>((_resolve, reject) => {
+        fail = reject
+      }),
+  )
+  const view = show(bridge.session)
+  try {
+    await act(async () => {})
+    fireEvent.press(view.getByRole("button", { name: "Stop and reset timer 12.3 s" }))
+    expect(view.getByText("0.0 s")).toBeTruthy()
+    bridge.emit({ devices: [{ ...scale, timerSeconds: 12.5 }] })
+    expect(view.getByText("0.0 s")).toBeTruthy()
+    await act(async () => {
+      fail(new Error("No response"))
+    })
+    expect(view.getByText("12.5 s")).toBeTruthy()
+    expect(bridge.session.scaleAction).toHaveBeenCalledTimes(1)
+  } finally {
+    view.unmount()
+  }
+})
+
+test("an identified machine shows cached values while initial reads finish without enabling stale controls", async () => {
+  const bridge = nativeSession({
+    devices: [
+      {
+        id: "machine",
+        name: "Machine",
+        model: "PCM03SMAX",
+        category: "machine",
+        registered: true,
+        state: "ready",
+        initializing: true,
+        temperature: 60,
+        battery: 85,
+      },
+    ],
+  })
+  const view = show(bridge.session)
+  try {
+    await act(async () => {})
+    expect(view.getByText("Connected")).toBeTruthy()
+    expect(view.getByText("60 °C")).toBeTruthy()
+    expect(view.getByText("85%")).toBeTruthy()
+    expect(
+      view.getByRole("button", { name: "Start extraction" }).props.accessibilityState.disabled,
+    ).toBe(true)
+    bridge.emit({
+      devices: [
+        {
+          id: "machine",
+          name: "Machine",
+          model: "PCM03SMAX",
+          category: "machine",
+          registered: true,
+          state: "ready",
+          initializing: false,
+          temperature: 61,
+          battery: 90,
+        },
+      ],
+    })
+    expect(view.getByText("61 °C")).toBeTruthy()
+    expect(view.getByText("90%")).toBeTruthy()
+    expect(
+      view.getByRole("button", { name: "Start extraction" }).props.accessibilityState.disabled,
+    ).toBe(false)
+  } finally {
+    view.unmount()
+  }
+})
+
+const connectedExtractionDevices: SessionSnapshot["devices"] = [
+  {
+    id: "machine",
+    name: "Machine",
+    model: "PCM03SMAX",
+    category: "machine",
+    registered: true,
+    selected: true,
+    state: "ready",
+    operation: "idle",
+  },
+  {
+    id: "scale",
+    name: "Scale",
+    model: "BASIC3",
+    category: "scale",
+    registered: true,
+    selected: true,
+    state: "ready",
+    weightGrams: 0,
+  },
+]
+
+test.each([
+  "both missing",
+  "machine missing",
+  "scale missing",
+  "machine disconnected",
+  "scale connecting",
+])("automatic extraction shows the connection placeholder when %s", async (condition) => {
+  const devices =
+    condition === "both missing"
+      ? []
+      : connectedExtractionDevices
+          .filter((d) => condition !== `${d.category} missing`)
+          .map((d) => ({
+            ...d,
+            state:
+              condition === `${d.category} disconnected`
+                ? ("disconnected" as const)
+                : condition === `${d.category} connecting`
+                  ? ("connecting" as const)
+                  : d.state,
+          }))
+  const bridge = nativeSession({ devices })
+  const view = show(bridge.session)
+  await act(async () => {})
+  fireEvent.press(view.getByRole("tab", { name: "Automatic extraction" }))
+  expect(view.getByText("Device connections required")).toBeTruthy()
+  expect(view.queryByText("Dose (g)")).toBeNull()
+  expect(view.queryByText("Start extraction")).toBeNull()
+  fireEvent.press(view.getByRole("button", { name: "Connect devices" }))
+  expect(view.getByRole("tab", { name: "Equipment" }).props.accessibilityState.selected).toBe(true)
+  expect(bridge.session.startAutomaticExtraction).not.toHaveBeenCalled()
+})
+
+test("automatic extraction responds to connection changes without losing the entered dose", async () => {
+  const bridge = nativeSession({ devices: [] })
+  const view = show(bridge.session)
+  await act(async () => {})
+  fireEvent.press(view.getByRole("tab", { name: "Automatic extraction" }))
+  expect(view.getByTestId("automatic-connection-placeholder")).toBeTruthy()
+  bridge.emit({ devices: connectedExtractionDevices })
+  expect(view.queryByTestId("automatic-connection-placeholder")).toBeNull()
+  fireEvent.changeText(view.getByDisplayValue("18"), "20")
+  bridge.emit({ devices: connectedExtractionDevices.map((d) => ({ ...d, state: "disconnected" })) })
+  expect(view.getByTestId("automatic-connection-placeholder")).toBeTruthy()
+  expect(view.queryByText("Dose (g)")).toBeNull()
+  bridge.emit({ devices: connectedExtractionDevices })
+  expect(view.getByDisplayValue("20")).toBeTruthy()
+  expect(view.getByDisplayValue("40")).toBeTruthy()
+  fireEvent.changeText(view.getByDisplayValue("20"), "18")
+})
+
+test("the automatic extraction tab starts with selected equipment and preserves the equipment tab", async () => {
+  const bridge = nativeSession({
+    devices: [
+      {
+        id: "machine",
+        name: "Machine",
+        model: "PCM03SMAX",
+        category: "machine",
+        registered: true,
+        selected: true,
+        state: "ready",
+        operation: "idle",
+      },
+      {
+        id: "scale",
+        name: "Scale",
+        model: "BASIC3",
+        category: "scale",
+        registered: true,
+        selected: true,
+        state: "ready",
+        weightGrams: 0,
+      },
+    ],
+  })
+  const view = show(bridge.session)
+  await act(async () => {})
+  fireEvent.press(view.getByRole("tab", { name: "Automatic extraction" }))
+  await view.findByText("Target yield (g)")
+  fireEvent.changeText(view.getByDisplayValue("18"), "20")
+  expect(view.getByDisplayValue("40")).toBeTruthy()
+  fireEvent.changeText(view.getByDisplayValue("40"), "42")
+  fireEvent.press(view.getByText("Start extraction"))
+  await waitFor(() =>
+    expect(bridge.session.startAutomaticExtraction).toHaveBeenCalledWith(
+      expect.objectContaining({
+        machineId: "machine",
+        scaleId: "scale",
+        doseGrams: 20,
+        targetGrams: 42,
+        mode: "onlyExtraction",
+      }),
+    ),
+  )
+  fireEvent.press(view.getByRole("tab", { name: "Equipment" }))
+  expect(view.getByText("Your brew station")).toBeTruthy()
+  expect(bridge.session.stopAutomaticExtraction).not.toHaveBeenCalled()
+})
+
+test("leaving the foreground requests a stop through the session controller", async () => {
+  const bridge = nativeSession()
+  const view = show(bridge.session)
+  await act(async () => {})
+  const callback = jest.mocked(AppState.addEventListener).mock.calls.at(-1)![1]
+  await act(async () => callback("background"))
+  expect(bridge.session.suspendAutomaticExtraction).toHaveBeenCalledTimes(1)
+  view.unmount()
+})
+
+test("automatic extraction renders live yield, flow and curves without waiting for a stored checkpoint", async () => {
+  const shot: ExtractionSummary = {
+    id: "live",
+    machineId: "machine",
+    scaleId: "scale",
+    machineModel: "PCM03SMAX",
+    scaleModel: "BASIC3",
+    doseGrams: 18,
+    targetGrams: 36,
+    mode: "onlyExtraction",
+    startedAt: new Date().toISOString(),
+    phase: "extracting",
+    durationMs: 1000,
+    weightGrams: 3.2,
+    controlFlow: 2.8,
+    predictedFinalGrams: 7.6,
+    stopConfirmed: false,
+    model: exampleExtraction().summary.model,
+    modelKey: "test",
+    learningApplied: false,
+    sampleCount: 2,
+  }
+  const samples = [
+    {
+      elapsedMs: 1000,
+      weightGrams: 3.2,
+      reportedFlow: 2.8,
+      controlFlow: 2.8,
+      predictedFinalGrams: 7.6,
+    },
+  ]
+  const bridge = nativeSession({
+    devices: connectedExtractionDevices,
+    automaticExtraction: shot,
+    automaticExtractionSamples: samples,
+  })
+  const view = show(bridge.session)
+  await act(async () => {})
+  fireEvent.press(view.getByRole("tab", { name: "Automatic extraction" }))
+  await act(async () => {})
+  bridge.emit({ automaticExtraction: { ...shot, phase: "measuring" } })
+  expect(view.getByText("Measuring communication response…")).toBeTruthy()
+  expect(view.queryByText("Start extraction")).toBeNull()
+  bridge.emit({ automaticExtraction: { ...shot, phase: "fault", reason: "preflightFailed" } })
+  expect(view.getByText("Communication check failed. Extraction was not started.")).toBeTruthy()
+  bridge.emit({ automaticExtraction: shot })
+  expect(view.getByText("3.2 g")).toBeTruthy()
+  expect(view.getByText("2.8 g/s")).toBeTruthy()
+  expect(view.getByLabelText("yield curve")).toBeTruthy()
+  expect(view.getByLabelText("flow curve")).toBeTruthy()
+  bridge.emit({
+    automaticExtraction: { ...shot, weightGrams: 4.1, controlFlow: 3.1 },
+    automaticExtractionSamples: [
+      ...samples,
+      { ...samples[0], elapsedMs: 1300, weightGrams: 4.1, controlFlow: 3.1 },
+    ],
+  })
+  expect(view.getByText("4.1 g")).toBeTruthy()
+  expect(view.getByText("3.1 g/s")).toBeTruthy()
+  fireEvent.press(view.getByText("Stop extraction"))
+  await waitFor(() => expect(bridge.session.stopAutomaticExtraction).toHaveBeenCalledTimes(1))
+})
+
+test("completed extraction keeps its live graph until Back to setup is pressed", async () => {
+  const shot: ExtractionSummary = {
+    id: "completion-result-view",
+    machineId: "machine",
+    scaleId: "scale",
+    machineModel: "PCM03SMAX",
+    scaleModel: "BASIC3",
+    doseGrams: 18,
+    targetGrams: 36,
+    mode: "onlyExtraction",
+    startedAt: new Date().toISOString(),
+    phase: "extracting",
+    durationMs: 1000,
+    weightGrams: 3.2,
+    controlFlow: 2.8,
+    predictedFinalGrams: 7.6,
+    stopConfirmed: false,
+    model: exampleExtraction().summary.model,
+    modelKey: "test",
+    learningApplied: false,
+    sampleCount: 1,
+  }
+  const samples = [
+    {
+      elapsedMs: 1000,
+      weightGrams: 3.2,
+      reportedFlow: 2.8,
+      controlFlow: 2.8,
+      predictedFinalGrams: 7.6,
+    },
+  ]
+  const bridge = nativeSession({
+    devices: connectedExtractionDevices,
+    automaticExtraction: shot,
+    automaticExtractionSamples: samples,
+  })
+  const view = show(bridge.session)
+  await act(async () => {})
+  fireEvent.press(view.getByRole("tab", { name: "Automatic extraction" }))
+  await act(async () => {})
+  const graph = view.getByLabelText("Yield and Flow graph")
+  bridge.emit({
+    automaticExtraction: {
+      ...shot,
+      phase: "completed",
+      weightGrams: 36,
+      finalGrams: 36,
+      controlFlow: 0,
+      predictedFinalGrams: 36,
+      errorGrams: 0,
+      stopConfirmed: true,
+      learningApplied: true,
+    },
+    automaticExtractionSamples: [
+      ...samples,
+      { ...samples[0], elapsedMs: 20000, weightGrams: 36, reportedFlow: 0, controlFlow: 0 },
+    ],
+  })
+  await act(async () => {})
+  expect(view.getByLabelText("Yield and Flow graph")).toBe(graph)
+  expect(view.getByText("36.0 g")).toBeTruthy()
+  expect(view.getByText("0.0 g/s")).toBeTruthy()
+  expect(view.getByText("Complete")).toBeTruthy()
+  expect(view.queryByText("Dose (g)")).toBeNull()
+  expect(view.queryByText("Start extraction")).toBeNull()
+  fireEvent.press(view.getByText("Back to setup"))
+  expect(view.getByText("Dose (g)")).toBeTruthy()
+  expect(view.getByText("Target yield (g)")).toBeTruthy()
+  expect(view.getByText("Start extraction")).toBeTruthy()
+  expect(view.queryByLabelText("Yield and Flow graph")).toBeNull()
+  expect(bridge.session.stopAutomaticExtraction).not.toHaveBeenCalled()
+  fireEvent.press(view.getByRole("tab", { name: "Equipment" }))
+  fireEvent.press(view.getByRole("tab", { name: "Automatic extraction" }))
+  await act(async () => {})
+  expect(view.getByText("Dose (g)")).toBeTruthy()
+  expect(view.queryByText("Complete")).toBeNull()
+  bridge.emit({
+    automaticExtraction: { ...shot, id: "next-extraction-result-view" },
+    automaticExtractionSamples: samples,
+  })
+  await act(async () => {})
+  expect(view.getByLabelText("Yield and Flow graph")).toBeTruthy()
+  expect(view.queryByText("Dose (g)")).toBeNull()
+})
+
+test("extraction history opens from the header into a modal with a synthetic example and detail graph", async () => {
+  const bridge = nativeSession()
+  const view = show(bridge.session)
+  await act(async () => {})
+  fireEvent.press(view.getByRole("tab", { name: "Automatic extraction" }))
+  await act(async () => {})
+  expect(view.queryByText("Extraction history")).toBeNull()
+  fireEvent.press(view.getByRole("button", { name: "Extraction history" }))
+  await view.findByRole("button", { name: "Example extraction" })
+  expect(view.getByText("Extraction history")).toBeTruthy()
+  fireEvent.press(view.getByRole("button", { name: "Example extraction" }))
+  await view.findByText("Synthetic data, not a real extraction. Excluded from learning.")
+  expect(view.getByLabelText("Yield and Flow graph")).toBeTruthy()
+  expect(view.getByText("Final yield 36.0 g")).toBeTruthy()
+  expect(view.getByText("Excluded from learning")).toBeTruthy()
+  fireEvent.press(view.getByRole("button", { name: "Back to history" }))
+  await view.findByRole("button", { name: "Example extraction" })
+  fireEvent.press(view.getByRole("button", { name: "Close" }))
+  expect(view.queryByText("Extraction history")).toBeNull()
+  expect(view.getByText("Device connections required")).toBeTruthy()
+  expect(bridge.session.startAutomaticExtraction).not.toHaveBeenCalled()
+  expect(bridge.session.stopAutomaticExtraction).not.toHaveBeenCalled()
+})

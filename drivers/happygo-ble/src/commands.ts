@@ -7,6 +7,12 @@ export const PCM_MODES: Readonly<Record<PcmMode, number>> = Object.freeze({
   hotWater: 1,
   onlyExtraction: 2,
 });
+/** Immediate work uses WorkMode, not the PcmMode indices used by appointments. */
+export const PCM_WORK_MODES: Readonly<Record<PcmMode, number>> = Object.freeze({
+  hotExtraction: 1,
+  hotWater: 0,
+  onlyExtraction: 2,
+});
 export interface Appointment {
   mode: number;
   hour: number;
@@ -51,7 +57,7 @@ export const commands = {
     if (!mode || !Object.prototype.hasOwnProperty.call(PCM_MODES, mode)) {
       throw new TypeError('PCM mode is required');
     }
-    return command('setWork', 0x02, [PCM_MODES[mode], enabled ? 1 : 0]);
+    return command('setWork', 0x02, [PCM_WORK_MODES[mode], enabled ? 1 : 0]);
   },
   setAppointment: (_family: Family, value: Appointment) => {
     integer(value.mode, 0, 2, 'appointment mode');
@@ -137,4 +143,17 @@ export function temperatureRange(
     min: Math.round((minWire - 32) / 1.8),
     max: Math.round((maxWire - 32) / 1.8),
   };
+}
+
+/** Compare readback in the requested display unit, allowing whole-Celsius firmware normalization. */
+export function temperatureMatchesWire(
+  actualWire: number,
+  requested: number,
+  unit: TemperatureUnit,
+): boolean {
+  const expected = temperatureToWire(requested, unit);
+  return (
+    actualWire === expected ||
+    (unit === 'celsius' && Math.round((actualWire - 32) / 1.8) === requested)
+  );
 }

@@ -76,12 +76,14 @@ export function AppointmentSettings({
             text={t.saveAppointment}
             disabled={unavailable || locked}
             onPress={() => {
-              void save(() =>
-                session.setAppointment(device.id, {
-                  ...appointment,
-                  hour: numeric(hour),
-                  minute: numeric(minute),
-                }),
+              void save(
+                () =>
+                  session.setAppointment(device.id, {
+                    ...appointment,
+                    hour: numeric(hour),
+                    minute: numeric(minute),
+                  }),
+                `${t.appointment}: ${String(Number(hour)).padStart(2, "0")}:${String(Number(minute)).padStart(2, "0")} · ${t.modes[appointment.mode]} · ${appointment.enabled ? t.enabled : t.disabled} · ${appointment.tip === "silent" ? t.silent : `${t.alarm} (${t.sounds[appointment.beepIndex]})`}`,
               )
             }}
           />

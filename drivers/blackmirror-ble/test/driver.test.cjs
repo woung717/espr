@@ -458,3 +458,34 @@ test('automatic model detection preserves a partial next frame when changing CRC
     await driver.disconnect();
   }
 });
+
+test('identity milestone allows connection display before unit and telemetry initialization', async () => {
+  const t = new Fake();
+  const d = new BlackMirrorDriver(t, 'DOT', { minWriteGapMs: 0 });
+  const gate = deferred();
+  const identified = deferred();
+  await d.connect();
+  const loading = d.initialize({
+    detectModel: true,
+    onIdentified: () => {
+      assert.equal(d.model.id, 'BASIC3');
+      identified.resolve();
+      return gate.promise;
+    },
+  });
+  try {
+    await identified.promise;
+    assert.deepEqual(
+      t.writes.map((write) => decodeFrame(write).command),
+      [19],
+    );
+    assert.equal(d.isReady, false);
+    gate.resolve();
+    await loading;
+    assert.equal(d.isReady, true);
+  } finally {
+    gate.resolve();
+    await loading;
+    await d.disconnect();
+  }
+});

@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react"
 import { Modal, Pressable, ScrollView, StyleSheet, Switch, View } from "react-native"
-import type { PcmMode } from "@espr/happygo-ble"
 import { Feather, MaterialCommunityIcons } from "@expo/vector-icons"
 
 import { Button } from "@/components/Button"
@@ -12,7 +11,8 @@ import { AppointmentSettings } from "./equipment/AppointmentSettings"
 import { en, ko, Choices, shouldRefreshMachine, styles } from "./equipment/controls"
 import { ExtractionSettings } from "./equipment/ExtractionSettings"
 import { TemperatureSettings } from "./equipment/TemperatureSettings"
-import type { DeviceRecord, DeviceSession } from "../../modules/device-session/types"
+import { useSettingsAutoSave } from "./equipment/useSettingsAutoSave"
+import type { DeviceRecord, DeviceSession } from "../../../modules/device-session/types"
 
 function Sheet({
   title,
@@ -21,6 +21,7 @@ function Sheet({
   error,
   toast,
   children,
+  headerActions,
 }: {
   title: string
   closeLabel: string
@@ -28,6 +29,7 @@ function Sheet({
   error?: string
   toast?: string
   children: ReactNode
+  headerActions?: ReactNode
 }) {
   const { colors } = useAppTheme().theme
   return (
@@ -41,15 +43,18 @@ function Sheet({
         <View style={[modalStyles.panel, { backgroundColor: colors.background }]}>
           <View style={modalStyles.header}>
             <Text text={title} preset="subheading" />
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={closeLabel}
-              hitSlop={8}
-              onPress={onClose}
-              style={[modalStyles.close, { borderColor: colors.border }]}
-            >
-              <Feather name="x" size={22} color={colors.text} />
-            </Pressable>
+            <View style={styles.row}>
+              {headerActions}
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={closeLabel}
+                hitSlop={8}
+                onPress={onClose}
+                style={[modalStyles.close, { borderColor: colors.border }]}
+              >
+                <Feather name="x" size={22} color={colors.text} />
+              </Pressable>
+            </View>
           </View>
           <ScrollView
             contentContainerStyle={modalStyles.content}
@@ -77,6 +82,7 @@ export function EquipmentControls({
   korean,
   locked,
   settingsOpen,
+  temperatureOnly = false,
   appointmentOpen,
   onCloseSettings,
   onCloseAppointment,
@@ -86,6 +92,7 @@ export function EquipmentControls({
   korean: boolean
   locked: boolean
   settingsOpen: boolean
+  temperatureOnly?: boolean
   appointmentOpen: boolean
   onCloseSettings: () => void
   onCloseAppointment: () => void
@@ -93,6 +100,8 @@ export function EquipmentControls({
   const t = korean ? ko : en
   const { colors } = useAppTheme().theme
   const [pending, setPending] = useState(false)
+  const [resettingTimer, setResettingTimer] = useState(false)
+  const [presetsOpen, setPresetsOpen] = useState(false)
   const [error, setError] = useState<string>()
   const [toast, setToast] = useState<string>()
   const toastTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
@@ -103,10 +112,12 @@ export function EquipmentControls({
     [],
   )
   useEffect(() => {
+    if (!settingsOpen) setPresetsOpen(false)
     if (settingsOpen || appointmentOpen) setError(undefined)
     else setToast(undefined)
   }, [settingsOpen, appointmentOpen])
-  const unavailable = pending || device.commandPending || device.state !== "ready"
+  const unavailable =
+    pending || device.initializing || device.commandPending || device.state !== "ready"
   async function act(action: () => Promise<void>) {
     setError(undefined)
     setPending(true)
@@ -123,32 +134,56 @@ export function EquipmentControls({
       setPending(false)
     }
   }
-  async function save(action: () => Promise<void>) {
-    if (!(await act(action))) return
-    setToast(t.saved)
+  async function save(action: () => Promise<void>, detail?: string) {
+    if (!(await act(action))) return false
+    setToast(detail ? `${t.saved} · ${detail}` : t.saved)
     if (toastTimer.current) clearTimeout(toastTimer.current)
     toastTimer.current = setTimeout(() => setToast(undefined), 2200)
+    return true
   }
+  const { autoSave, isSaving } = useSettingsAutoSave(save)
   const machine = device.category === "machine"
   const operationActive = device.operation != null && device.operation !== "idle"
+  const runningMode =
+    device.machineState === 1
+      ? "hotExtraction"
+      : device.machineState === 3
+        ? "onlyExtraction"
+        : device.machineState === 5
+          ? "hotWater"
+          : null
+  const machineRunning = runningMode != null
   const timerActive =
     !machine &&
+    !resettingTimer &&
     (device.timerRunning === true || device.timerPaused === true || (device.timerSeconds ?? 0) > 0)
   const weightText = device.weightGrams != null ? `${device.weightGrams.toFixed(1)} g` : "—"
   const timerLabel = device.timerSource === "app" ? t.appTimer : t.timer
-  const timerText = `${(device.timerSeconds ?? 0).toFixed(1)} s`
+  const timerText = `${(resettingTimer ? 0 : (device.timerSeconds ?? 0)).toFixed(1)} s`
   const latest = useRef(device)
   latest.current = device
   useEffect(() => {
     if (!machine || device.state !== "ready") return
     const timer = setInterval(() => {
       const current = latest.current
-      if (!shouldRefreshMachine(current, performance.now())) return
-      void session.refreshMachine(current.id).catch(() => {})
+      if (shouldRefreshMachine(current, performance.now()))
+        void session.refreshMachine(current.id).catch(() => {})
     }, 3000)
     return () => clearInterval(timer)
   }, [machine, device.id, device.state, session])
-  const formProps = { device, session, t, pending, unavailable, locked, act, save }
+  const formProps = {
+    device,
+    session,
+    t,
+    error,
+    pending,
+    unavailable: isSaving ? device.state !== "ready" : unavailable,
+    locked,
+    act,
+    save,
+    autoSave,
+    autoSaving: isSaving,
+  }
   return (
     <View style={styles.column}>
       {error && <Text text={error} accessibilityRole="alert" style={{ color: colors.error }} />}
@@ -157,53 +192,111 @@ export function EquipmentControls({
       )}
       {machine && device.state === "ready" && (
         <>
-          <View style={styles.row}>
+          <View style={machineStyles.actions}>
             {(
               [
-                ["hotExtraction", t.start],
-                ["hotWater", t.water],
-                ["onlyExtraction", t.extract],
-              ] as [PcmMode, string][]
-            ).map(([mode, label]) => (
-              <Button
-                key={mode}
-                text={label}
-                disabled={unavailable || operationActive || locked}
-                onPress={() => {
-                  void act(() => session.startOperation(device.id, mode))
-                }}
-              />
-            ))}
+                ["hotExtraction", t.start, "coffee-maker"],
+                ["hotWater", t.water, "thermometer"],
+                ["onlyExtraction", t.extract, "coffee-maker"],
+              ] as const
+            ).map(([mode, label, icon]) => {
+              const active = runningMode === mode
+              const disabled =
+                !!unavailable || (!active && (machineRunning || operationActive || locked))
+              return (
+                <Pressable
+                  key={mode}
+                  accessibilityRole="button"
+                  accessibilityLabel={active ? t.stop : label}
+                  accessibilityState={{ disabled }}
+                  disabled={disabled}
+                  onPress={() => {
+                    void act(() =>
+                      active
+                        ? session.stopOperation(device.id)
+                        : session.startOperation(device.id, mode),
+                    )
+                  }}
+                  style={[
+                    machineStyles.action,
+                    { borderColor: colors.border },
+                    disabled && machineStyles.disabled,
+                  ]}
+                >
+                  <View style={machineStyles.icon}>
+                    <MaterialCommunityIcons
+                      name={active ? "stop-circle-outline" : icon}
+                      size={!active && mode === "hotWater" ? 28 : 25}
+                      color={active ? colors.error : colors.text}
+                    />
+                    {mode === "hotExtraction" && !active && (
+                      <MaterialCommunityIcons
+                        name="thermometer"
+                        size={16}
+                        color={colors.text}
+                        style={machineStyles.heat}
+                      />
+                    )}
+                  </View>
+                  <Text
+                    text={t.actionLabels[mode]}
+                    size="xs"
+                    style={[
+                      { color: colors.textDim },
+                      !korean && mode === "hotExtraction" && machineStyles.compactLabel,
+                    ]}
+                  />
+                </Pressable>
+              )
+            })}
           </View>
-          <Button
-            text={t.stop}
-            disabled={unavailable}
-            onPress={() => {
-              void act(() => session.stopOperation(device.id))
-            }}
-          />
           {settingsOpen && (
             <Sheet
-              title={t.machineSettings}
+              title={temperatureOnly ? t.temperature : t.machineSettings}
+              headerActions={
+                !temperatureOnly && (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={t.loadPreset}
+                    accessibilityState={{ expanded: presetsOpen, disabled: pending }}
+                    disabled={pending}
+                    hitSlop={8}
+                    onPress={() => setPresetsOpen((open) => !open)}
+                    style={[modalStyles.close, { borderColor: colors.border }]}
+                  >
+                    <Feather name="folder" size={22} color={colors.text} />
+                  </Pressable>
+                )
+              }
               closeLabel={t.close}
               onClose={onCloseSettings}
               error={error}
               toast={toast}
             >
-              <TemperatureSettings {...formProps} />
-              <ExtractionSettings {...formProps} />
-              <Button
-                text={t.sync}
-                disabled={unavailable}
-                onPress={() => {
-                  void act(() => session.syncClock(device.id))
-                }}
-              />
-              {device.clockSyncedAt && (
-                <Text
-                  text={`${t.synced} · ${new Date(device.clockSyncedAt).toLocaleString(korean ? "ko-KR" : "en-US")}`}
-                />
-              )}
+              <TemperatureSettings
+                {...formProps}
+                presetsEnabled={!temperatureOnly}
+                presetsOpen={presetsOpen}
+                onClosePresets={() => setPresetsOpen(false)}
+              >
+                {!temperatureOnly && (
+                  <>
+                    <ExtractionSettings {...formProps} />
+                    <Button
+                      text={t.sync}
+                      disabled={unavailable}
+                      onPress={() => {
+                        void act(() => session.syncClock(device.id))
+                      }}
+                    />
+                    {device.clockSyncedAt && (
+                      <Text
+                        text={`${t.synced} · ${new Date(device.clockSyncedAt).toLocaleString(korean ? "ko-KR" : "en-US")}`}
+                      />
+                    )}
+                  </>
+                )}
+              </TemperatureSettings>
             </Sheet>
           )}
           {appointmentOpen && (
@@ -231,6 +324,7 @@ export function EquipmentControls({
               <Text text={weightText} preset="heading" style={scaleStyles.readingValue} />
             </View>
             <Button
+              style={scaleStyles.button}
               text={t.tare}
               disabled={unavailable}
               onPress={() => {
@@ -240,18 +334,40 @@ export function EquipmentControls({
           </View>
           {device.timerMode === true && (
             <View style={scaleStyles.readingRow}>
-              <View
-                accessible
-                accessibilityLabel={`${timerLabel} ${timerText}`}
-                style={scaleStyles.reading}
-              >
+              <View style={scaleStyles.reading}>
                 <MaterialCommunityIcons name="timer-outline" size={22} color={colors.textDim} />
-                <Text text={timerText} preset="heading" style={scaleStyles.readingValue} />
+                <Pressable
+                  accessibilityRole={timerActive ? "button" : undefined}
+                  accessibilityLabel={`${timerActive ? t.timerResetStop : timerLabel} ${timerText}`}
+                  accessibilityState={{ disabled: !timerActive || !!unavailable }}
+                  disabled={!timerActive || !!unavailable}
+                  hitSlop={8}
+                  style={scaleStyles.readingValue}
+                  onPress={() => {
+                    setResettingTimer(true)
+                    void act(async () => {
+                      if (!device.timerPaused && device.timerRunning !== false)
+                        await session.scaleAction(device.id, "pauseTimer")
+                      await session.scaleAction(device.id, "resetTimer")
+                    }).finally(() => setResettingTimer(false))
+                  }}
+                >
+                  <Text
+                    text={timerText}
+                    preset="heading"
+                    style={
+                      timerActive
+                        ? [scaleStyles.editableTimer, { borderBottomColor: colors.textDim }]
+                        : undefined
+                    }
+                  />
+                </Pressable>
               </View>
               <View style={styles.row}>
                 {timerActive ? (
                   <>
                     <Button
+                      style={scaleStyles.button}
                       text={device.timerPaused ? t.timerResume : t.timerStop}
                       disabled={unavailable}
                       onPress={() => {
@@ -263,16 +379,10 @@ export function EquipmentControls({
                         )
                       }}
                     />
-                    <Button
-                      text={t.timerReset}
-                      disabled={unavailable}
-                      onPress={() => {
-                        void act(() => session.scaleAction(device.id, "resetTimer"))
-                      }}
-                    />
                   </>
                 ) : (
                   <Button
+                    style={scaleStyles.button}
                     text={t.timerStart}
                     disabled={unavailable}
                     onPress={() => {
@@ -306,13 +416,13 @@ export function EquipmentControls({
             </View>
             <Switch
               accessibilityLabel={t.timerMode}
-              disabled={pending}
-              ios_backgroundColor={colors.border}
+              disabled={pending || device.initializing}
+              ios_backgroundColor={colors.palette.neutral400}
               onValueChange={(enabled) => {
                 void act(() => session.setScaleTimerMode(device.id, enabled))
               }}
-              thumbColor={colors.background}
-              trackColor={{ false: colors.border, true: colors.tint }}
+              thumbColor="#FFFFFF"
+              trackColor={{ false: colors.palette.neutral400, true: colors.tint }}
               value={device.timerMode === true}
             />
           </View>
@@ -322,7 +432,26 @@ export function EquipmentControls({
   )
 }
 
+const machineStyles = StyleSheet.create({
+  action: {
+    alignItems: "center",
+    borderRadius: 12,
+    borderWidth: 1,
+    gap: 4,
+    height: 68,
+    justifyContent: "center",
+    width: 68,
+  },
+  actions: { flexDirection: "row", gap: 8, justifyContent: "space-evenly" },
+  compactLabel: { fontSize: 11 },
+  disabled: { opacity: 0.4 },
+  heat: { bottom: 0, position: "absolute", right: 0 },
+  icon: { alignItems: "center", height: 30, justifyContent: "center", width: 36 },
+})
+
 const scaleStyles = StyleSheet.create({
+  button: { minHeight: 44, paddingVertical: 6 },
+  editableTimer: { borderBottomWidth: 1, borderStyle: "dotted", paddingBottom: 2 },
   reading: { alignItems: "center", flexDirection: "row", flexShrink: 1, gap: 8 },
   readingRow: {
     alignItems: "center",

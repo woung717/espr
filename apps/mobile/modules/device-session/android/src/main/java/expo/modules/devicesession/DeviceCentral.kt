@@ -25,7 +25,7 @@ import android.os.HandlerThread
 import android.os.SystemClock
 import java.util.UUID
 
-/** Native GATT and OS bond readiness only; the driver packages own all device protocols. */
+/** One native GATT owner. Rust owns the automatic extraction critical path. */
 @SuppressLint("MissingPermission")
 @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
 class DeviceCentral(private val context: Context, private val changed: (Map<String, Any?>) -> Unit) {
@@ -39,6 +39,29 @@ class DeviceCentral(private val context: Context, private val changed: (Map<Stri
     private var scanGeneration = 0
     private var stopped = false
     private val cccd = uuid("2902")
+    private val extraction =
+        NativeExtraction(context, handler, { id, token, bytes, completion ->
+            rawWrite(id, token, bytes, completion)
+        }, ::emit)
+    fun startExtraction(config: String, completion: (String?) -> Unit) {
+        val value = org.json.JSONObject(config)
+        for (role in listOf("machine", "scale")) {
+            val link = links[value.optString("${role}Id")]
+            if (link == null || link.token != value.optString("${role}Token") || link.opening != null ||
+                link.writing != null ||
+                link.reading != null
+            ) {
+                completion("deviceUnavailable")
+                return
+            }
+        }
+        extraction.start(config, completion)
+    }
+    fun stopExtraction(reason: String, completion: (String?) -> Unit) = extraction.stop(reason, completion)
+    fun extractionSnapshot() = extraction.snapshot()
+    fun extractionHistory(completion: (String?, String?) -> Unit) = extraction.history(completion)
+    fun extractionRecord(id: String, completion: (String?, String?) -> Unit) = extraction.record(id, completion)
+    fun backgroundExtraction() = extraction.stop("background")
     private class Link(
         val token: String,
         val requiresBond: Boolean,
@@ -190,6 +213,13 @@ class DeviceCentral(private val context: Context, private val changed: (Map<Stri
         }
     }
     fun write(id: String, token: String, bytes: ByteArray, completion: (String?) -> Unit) {
+        if (extraction.owns(id, token)) {
+            completion("operationActive")
+            return
+        }
+        rawWrite(id, token, bytes, completion)
+    }
+    private fun rawWrite(id: String, token: String, bytes: ByteArray, completion: (String?) -> Unit) {
         val link = links[id]
         val gatt = gatts[id]
         val tx = link?.tx
@@ -238,6 +268,10 @@ class DeviceCentral(private val context: Context, private val changed: (Map<Stri
         characteristicID: String,
         completion: (String?, ByteArray?) -> Unit
     ) {
+        if (extraction.owns(id, token)) {
+            completion("operationActive", null)
+            return
+        }
         val link = links[id]
         val gatt = gatts[id]
         if (link == null || link.token != token || link.opening != null ||
@@ -269,6 +303,10 @@ class DeviceCentral(private val context: Context, private val changed: (Map<Stri
         }
     }
     fun close(id: String, token: String, completion: (String?) -> Unit) {
+        if (extraction.owns(id, token)) {
+            completion("operationActive")
+            return
+        }
         if (links[id]?.token == token) finish(id, "disconnected")
         completion(null)
     }
@@ -279,6 +317,7 @@ class DeviceCentral(private val context: Context, private val changed: (Map<Stri
     }
     private fun finish(id: String, code: String) {
         val link = links.remove(id) ?: return
+        extraction.disconnected(id, link.token)
         link.mtuFallback?.let { handler.removeCallbacks(it) }
         link.opening?.invoke(code)
         link.writing?.invoke(code)
@@ -523,10 +562,12 @@ class DeviceCentral(private val context: Context, private val changed: (Map<Stri
             characteristic: BluetoothGattCharacteristic,
             value: ByteArray
         ) {
+            val receivedMs = SystemClock.elapsedRealtimeNanos() / 1000000.0
             val bytes = value.copyOf()
             withGatt(gatt) {
                 if (characteristic.uuid == links[gatt.device.address]?.notify) {
                     links[gatt.device.address]?.let { link ->
+                        extraction.data(gatt.device.address, link.token, bytes, receivedMs)
                         emit(
                             mapOf(
                                 "type" to "data",
@@ -575,6 +616,7 @@ class DeviceCentral(private val context: Context, private val changed: (Map<Stri
         handler.post(tick)
     }
     fun shutdown() {
+        extraction.shutdown()
         stopScan()
         links.keys.toList().forEach { finish(it, "disconnected") }
         stopped = true

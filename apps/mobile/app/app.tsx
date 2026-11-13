@@ -4,7 +4,7 @@ import { useFonts } from "expo-font"
 import * as SplashScreen from "expo-splash-screen"
 import { initialWindowMetrics, SafeAreaProvider } from "react-native-safe-area-context"
 
-import { DevicesScreen } from "./screens/DevicesScreen"
+import { DevicesScreen } from "./screens/devices/DevicesScreen"
 import { ThemeProvider } from "./theme/context"
 import { customFontsToLoad } from "./theme/typography"
 

@@ -66,3 +66,45 @@ The original HappyGo PCM source calls `startListenNormalNotify()` before `reques
 A separate fast-relaunch failure remains at the native link layer: when the app is force-stopped and relaunched immediately, the native connect can fail with `status=133` or the previous process's BLE link can leave the notification path dead for the first session. Waiting 6 s after force-stop before launching gave 5 of 5 first-attempt successes. This is not an MTU-value issue.
 
 To keep that failure from surfacing as a failed first attempt, an initial connection now retries once after 2 s while the device remains `connecting`. The retry re-runs `connect()` and initialization only; operation, temperature, appointment and extraction commands are never replayed. Link-loss reconnects keep their existing per-device retry budget. Physical fast-relaunch trials showed the first link closing after its query timeout, the retry connecting, and the machine reaching ready without a failed state.
+
+### Registration modal — 2026-11-13
+
+Missing-category add buttons now open a category-specific registration sheet above the home screen. Discovery, filtered candidates, automatic model identification, connection progress, and retry actions remain inside the modal instead of extending the home list. The sheet uses the app theme, rounded device rows, a Bluetooth heading, scrolling results, and safe-area spacing. Closing it stops discovery; a successful registration dismisses it automatically. The modal remains dismissible while a registration request is in progress; closing it leaves that connection attempt running and restores access to the home screen. Pending devices appear as connecting cards on the home screen. The home content is hidden from accessibility navigation while the modal is open.
+
+Registered cards always provide an unregister entry through the card menu, including disconnected, failed, and connecting states. The action remains disabled while equipment changes or an uncertain/running machine operation prevents safe removal. Reconnection continues to hide stale readings and other controls.
+
+All 32 screen tests passed, including modal discovery, category filtering, automatic success dismissal, close/stop-discovery behavior, and unregister visibility across connection states. Mobile TypeScript compilation also passed.
+
+
+### Responsive connections and automatic discovery — 2026-11-13
+
+A held scale-pairing test reproduced `categoryBusy` when issuing a command to the already ready machine. A screen test also reproduced a disabled close button during registration. The cause was application-level blocking: one global equipment-change lock prevented unrelated machine commands, and one screen-wide busy flag disabled controls and modal dismissal throughout connection setup.
+
+Equipment-change locks are now scoped to machine or scale. The category being connected, replaced, or removed remains protected; commands, telemetry, and selection for an independent category can proceed. Manual pull checks acquire and release a category lock around each device rather than holding both categories across the full operation. Existing machine-operation safety restrictions remain in place. Native Android BLE operations already run on the dedicated BLE handler thread; no native UI-thread changes were required for this reproduced interaction failure.
+
+The registration sheet starts discovery automatically when opened. It displays search progress without a search/stop button while searching. After discovery completes without matching candidates, it shows the search action for another attempt. Both native implementations already bound discovery to 15 seconds. Closing the sheet cancels discovery, including a search still waiting for permission, while a connection already initiated by the user continues. Closing or leaving the sheet does not replay device commands.
+
+Regression tests hold a scale connection while the ready machine accepts a clock command, hold a machine connection while scale controls and scale selection remain available, verify modal dismissal and language selection during a pending connection, and cover automatic discovery and the empty-result retry action.
+
+All 103 mobile tests passed across six suites after these changes. Mobile TypeScript compilation, ESLint, affected-file formatting, and `git diff --check` passed. The reproduced failures were application-level locks in the protocol-backed and screen tests; a physical-device native ANR was not reproduced or claimed as resolved.
+
+
+### Card action menu and manual disconnect — 2026-11-13
+
+Each card has one vertical-ellipsis button. Its anchored dropdown contains the available time-preset and machine-settings actions, disconnect when ready, and unregister in every connection state. Unavailable actions remain disabled, and tapping outside the dropdown or using Android back dismisses it. Menu selection dismisses the dropdown before performing the chosen action.
+
+Disconnect keeps the saved registration and presets, closes the native link, clears transient readings and timers, and cancels reconnect work for that device. A session-local manual-disconnect marker excludes it from automatic disconnect-event retries and foreground/Bluetooth restoration. Explicit connect, registration, or pull-to-refresh can reconnect it and clears that marker. The marker is not persisted: the existing launch-time auto-connect behavior remains after a fresh app process starts. Machine-operation and same-category command/connection guards also protect manual disconnect.
+
+The private intentional-close path unsubscribes and removes connection ownership before closing the driver, preventing close callbacks or late responses from scheduling recovery or repopulating cleared telemetry. Regressions verify registration retention, no control command on disconnect, no reopen after 20 seconds plus foreground restoration, explicit reconnect recovery, per-card action routing, hidden dropdown actions before opening, and unregister availability in disconnected states.
+
+All 105 mobile tests passed across six suites for the card-menu/disconnect change. The manual-disconnect regression was also rerun after retaining the device's selected flag, so a later pull checks that device rather than falling back to an older saved peer. Mobile TypeScript compilation, ESLint, formatting, and diff checks passed.
+
+### Identity-first connection display and cached values — 2026-11-13
+
+HappyGo and Black Mirror initialization expose an optional `onIdentified` milestone after a verified device-info/model response (TES08 uses verified standard device information). The app durably saves the verified registration and publishes `ready` at that milestone, before the remaining initial queries finish. These queries continue in driver order and update individual fields as responses arrive. An `initializing` flag prevents using stale cached settings for control commands while those reads finish. Other categories remain independent. A later initialization failure keeps the verified registration and changes the link to disconnected; unknown/mismatched models and failed registration persistence never publish ready.
+
+Each saved record now contains a separate `lastKnown` display cache for temperatures, settings, battery/charge flags, machine status, units and device information. Reconnection restores those values for display until fresh replies replace them. The cache never restores weight, elapsed time, timer-running flags, connection state, or freshness timestamps. Scale weight, flow and elapsed time start at zero on every connection. A first connection without cached values uses unknown placeholders for machine temperature and battery, rather than inventing measurements.
+
+Cache changes are coalesced over one second and flushed at initialization completion, link loss, intentional disconnect, and session disposal. High-rate scale weight/time samples do not enter the cache. Display-cache persistence is best effort; registration persistence remains required. Serialized cached settings restore their display structure without retaining protocol payload bytes.
+
+Verification holds the first post-identity query for a machine and a scale, checks early ready plus cached values, releases it, and confirms fresh battery/settings replacements. The scale regression first receives nonzero weight/time, serializes and reloads its saved record, then confirms both fields start at zero. Additional regressions cover post-identity failure retaining registration, unknown models, failed persistence, cached displays with controls gated, and driver milestone ordering. HappyGo's 46 and Black Mirror's 43 driver tests passed. The mobile service suite (63 tests) and the remaining non-screen suites passed; the screen suite was rerun after updating its unknown-battery placeholder expectation.

@@ -9,6 +9,7 @@ import {
   identifyAdvertisement,
   temperatureRange,
   temperatureToWire,
+  temperatureMatchesWire,
   type TemperatureUnit,
   type PcmMode,
   type WorkParameters,
@@ -16,6 +17,7 @@ import {
   commands,
 } from "@espr/happygo-ble"
 
+import { restoreLastKnown, updateLastKnown } from "./lastKnownValues"
 import { NativeTransport } from "./NativeTransport"
 import {
   SessionFailure,
@@ -32,6 +34,10 @@ import type {
   SessionSnapshot,
 } from "../../../modules/device-session/types"
 import { MACHINE_MODELS, SCALE_MODELS } from "../../../modules/device-session/types"
+import { machineExtractionContext } from "../extraction/machineContext"
+import { NativeExtractionController } from "../extraction/NativeExtractionController"
+import { modelKey } from "../extraction/types"
+import type { ExtractionConfig, ExtractionStore } from "../extraction/types"
 
 export type SavedDevice = Pick<
   DeviceRecord,
@@ -46,6 +52,7 @@ export type SavedDevice = Pick<
   | "operation"
   | "operationMode"
   | "timerMode"
+  | "lastKnown"
 >
 export interface RegistrationStore {
   load(): SavedDevice[]
@@ -72,12 +79,14 @@ const runningStates: Record<PcmMode, number> = { hotExtraction: 1, hotWater: 5, 
 const stoppedStates = new Set([0, 2, 4, 6])
 let sequence = 0
 const emptyTelemetry = Object.freeze({
+  initializing: false,
   appointment: null,
   clockSyncedAt: null,
   workParameters: null,
   temperatureSettings: null,
   temperature: null,
   battery: null,
+  batteryCheckedAtMs: null,
   charging: null,
   full: null,
   weightGrams: null,
@@ -93,8 +102,10 @@ const emptyTelemetry = Object.freeze({
   unit: null,
 })
 
-/** Public application session: registration completes only after native readiness, driver verification, and storage. */
+/** Identity verification publishes a registered connection; remaining queries hydrate its display. */
 export class EquipmentSession implements DeviceSession {
+  private foreground = true
+  private readonly automatic: NativeExtractionController
   private state: SessionSnapshot = {
     scanning: false,
     bluetoothState: "unknown",
@@ -107,11 +118,22 @@ export class EquipmentSession implements DeviceSession {
   >()
   private readonly scaleTimerEdges = new Map<string, { weight: number | null; starting: boolean }>()
   private readonly pendingCommands = new Set<string>()
-  private changingEquipment = false
+  private readonly backgroundReads = new Map<string, Promise<void>>()
+  private readonly changingCategories = new Set<DeviceRecord["category"]>()
+  private get changingEquipment() {
+    return this.changingCategories.size > 0
+  }
+  private categoryHasCommand(category: DeviceRecord["category"]) {
+    return [...this.pendingCommands].some((id) => this.device(id)?.category === category)
+  }
   private restoring?: Promise<void>
+  private reconnectingSaved?: Promise<void>
+  private readonly manuallyDisconnected = new Set<string>()
   private readonly reconnecting = new Set<string>()
   private readonly reconnectTimers = new Map<string, ReturnType<typeof setTimeout>>()
   private readonly reconnectAttempts = new Map<string, number>()
+  private cacheDirty = false
+  private cacheTimer?: ReturnType<typeof setTimeout>
   private disposed = false
   private readonly listeners = new Set<(state: SessionSnapshot) => void>()
   private readonly connections = new Map<string, Connection>()
@@ -119,6 +141,7 @@ export class EquipmentSession implements DeviceSession {
   constructor(
     private readonly native: NativeBle,
     private readonly store: RegistrationStore,
+    private readonly extractionStore?: ExtractionStore,
   ) {
     try {
       this.state.devices = store
@@ -143,7 +166,104 @@ export class EquipmentSession implements DeviceSession {
     } catch {
       this.state.error = "storageFailed"
     }
+    this.automatic = new NativeExtractionController(native, (summary, samples) => {
+      this.state.automaticExtraction = summary
+      this.state.automaticExtractionSamples = samples
+      this.emit()
+    })
     this.nativeSubscription = native.addListener("onEvent", (event) => this.onNative(event))
+  }
+  async getExtractionHistory() {
+    const saved = this.extractionStore?.listShots() ?? []
+    const native = this.native.getExtractionHistory
+      ? (JSON.parse(await this.native.getExtractionHistory()) as typeof saved)
+      : []
+    return [...new Map([...saved, ...native].map((shot) => [shot.id, shot])).values()].sort(
+      (a, b) => b.startedAt.localeCompare(a.startedAt),
+    )
+  }
+  async getExtractionRecord(id: string) {
+    const native = await this.native.getExtractionRecord?.(id)
+    return native ? JSON.parse(native) : this.extractionStore?.loadShot(id)
+  }
+  async startAutomaticExtraction(config: ExtractionConfig) {
+    if (this.disposed || !this.foreground) throw new SessionFailure("deviceUnavailable")
+    if (this.automatic?.active || this.activeOperation())
+      throw new SessionFailure("operationActive")
+    if (
+      !Number.isFinite(config.doseGrams) ||
+      config.doseGrams < 1 ||
+      config.doseGrams > 40 ||
+      !Number.isFinite(config.targetGrams) ||
+      config.targetGrams < 1 ||
+      config.targetGrams > 200 ||
+      !["hotExtraction", "onlyExtraction"].includes(config.mode)
+    )
+      throw new SessionFailure("invalidSetting")
+    const machine = this.selectedDevice("machine")
+    const scale = this.selectedDevice("scale")
+    if (
+      !machine ||
+      !scale ||
+      machine.id !== config.machineId ||
+      scale.id !== config.scaleId ||
+      [machine, scale].some(
+        (d) =>
+          d.state !== "ready" ||
+          d.initializing ||
+          d.commandPending ||
+          this.changingCategories.has(d.category),
+      ) ||
+      this.pendingCommands.size ||
+      this.backgroundReads.size ||
+      this.state.scanning
+    )
+      throw new SessionFailure("deviceUnavailable")
+    // Bind actual connected identities, never caller-provided model metadata.
+    const actual = {
+      ...config,
+      machineModel: machine.model,
+      scaleModel: scale.model,
+      machineFirmware: machine.firmware,
+      scaleFirmware: scale.firmware,
+      sensor: scale.sensor,
+      machineContext: machineExtractionContext(machine, performance.now()),
+      preinfusion: machine.workParameters
+        ? {
+            enabled: machine.workParameters.soaking.value > 0,
+            timeSeconds: machine.workParameters.soaking.value,
+            waitSeconds: machine.workParameters.standstill.value,
+          }
+        : undefined,
+    }
+    const machineToken = this.connections.get(machine.id)?.token
+    const scaleToken = this.connections.get(scale.id)?.token
+    if (!machineToken || !scaleToken || (!scale.unit && scale.model !== "OLD_DOUBLE"))
+      throw new SessionFailure("deviceUnavailable")
+    const key = modelKey(actual)
+    await this.automatic.start({
+      ...actual,
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`,
+      startedAt: new Date().toISOString(),
+      machineToken,
+      scaleToken,
+      unit: scale.unit ?? "g",
+      modelKey: key,
+      model: this.extractionStore?.loadModel(key),
+    })
+  }
+
+  async stopAutomaticExtraction() {
+    await this.automatic?.stop("manual")
+  }
+  async suspendAutomaticExtraction() {
+    this.foreground = false
+    await this.automatic?.stop("background")
+  }
+  private checkAutomaticLink(id: string) {
+    const shot = this.state.automaticExtraction
+    if (this.automatic?.active && (shot?.machineId === id || shot?.scaleId === id))
+      void this.automatic.stop("connectionLost")
   }
   private snapshot(): SessionSnapshot {
     return { ...this.state }
@@ -165,10 +285,30 @@ export class EquipmentSession implements DeviceSession {
     if (device) {
       // Replace the record instead of mutating it: untouched devices keep their
       // identity, and every emit stays a cheap shallow copy.
+      const lastKnown = updateLastKnown(device.lastKnown, patch)
       this.state.devices = this.state.devices.map((item) =>
-        item === device ? { ...device, ...patch } : item,
+        item === device ? { ...device, ...patch, lastKnown } : item,
       )
+      if (device.registered && lastKnown !== device.lastKnown) {
+        this.cacheDirty = true
+        this.cacheTimer ??= setTimeout(() => this.persistDisplayCache(), 1000)
+      }
       this.emit()
+    }
+  }
+  private persistDisplayCache() {
+    if (this.cacheTimer) clearTimeout(this.cacheTimer)
+    this.cacheTimer = undefined
+    if (this.disposed || !this.cacheDirty) return
+    try {
+      this.store.save(
+        this.state.devices
+          .filter((device) => device.registered)
+          .map((device) => this.saved(device)),
+      )
+      this.cacheDirty = false
+    } catch {
+      // Display caching is best effort and must not interrupt a live connection.
     }
   }
   addListener(_event: "onState", listener: (state: SessionSnapshot) => void) {
@@ -184,13 +324,75 @@ export class EquipmentSession implements DeviceSession {
     return this.snapshot()
   }
   resume(): Promise<void> {
+    this.foreground = true
+    void this.automatic.resume().catch(() => {})
     if (this.disposed) return Promise.resolve()
     this.restoring ??= this.restoreSaved().finally(() => {
       this.restoring = undefined
     })
     return this.restoring
   }
+  async refreshBatteries() {
+    if (this.disposed || this.state.scanning || this.automatic?.active) return
+    for (const category of ["machine", "scale"] as const) {
+      const selected = this.selectedDevice(category)
+      if (selected?.state === "ready") await this.refreshBattery(selected.id).catch(() => {})
+    }
+  }
+  reconnectSaved(): Promise<void> {
+    if (this.automatic?.active) return Promise.reject(new SessionFailure("operationActive"))
+    if (this.disposed) return Promise.resolve()
+    this.reconnectingSaved ??= this.reopenSaved().finally(() => {
+      this.reconnectingSaved = undefined
+    })
+    return this.reconnectingSaved
+  }
+  private async reopenSaved() {
+    await this.restoring
+    if (this.disposed) return
+    await this.native.stopScan()
+    for (const category of ["machine", "scale"] as const) {
+      if (this.disposed) return
+      if (this.changingCategories.has(category) || this.categoryHasCommand(category)) continue
+      this.changingCategories.add(category)
+      try {
+        const selected = this.selectedDevice(category)
+        if (!selected) continue
+        const connection = this.connections.get(selected.id)
+        if (selected.state === "ready" && connection) {
+          try {
+            const pending = this.backgroundReads.get(selected.id)
+            if (pending) await pending
+            else if (connection.driver instanceof HappyGoDriver)
+              await connection.driver.getDeviceState()
+            else if (selected.model === "OLD_DOUBLE") await connection.driver.getDeviceInfo()
+            else await connection.driver.getBattery()
+            if (
+              this.connections.get(selected.id) === connection &&
+              this.device(selected.id)?.state === "ready"
+            )
+              continue
+          } catch {
+            // Reopen only the device whose read failed; healthy peers keep their link.
+          }
+        }
+        if (this.disposed) return
+        const timer = this.reconnectTimers.get(selected.id)
+        if (timer) clearTimeout(timer)
+        this.reconnectTimers.delete(selected.id)
+        this.reconnectAttempts.delete(selected.id)
+        this.backgroundReads.delete(selected.id)
+        if (selected.operation && selected.operation !== "idle")
+          this.rememberOperation(selected.id, "checkDevice")
+        this.patch(selected.id, { ...emptyTelemetry, state: "disconnected", error: undefined })
+        await this.register(selected.id)
+      } finally {
+        this.changingCategories.delete(category)
+      }
+    }
+  }
   private async restoreSaved() {
+    if (this.automatic?.active) return
     const adapter = await this.native.getState()
     Object.assign(this.state, adapter)
     if (
@@ -204,9 +406,11 @@ export class EquipmentSession implements DeviceSession {
     for (const category of ["machine", "scale"] as const) {
       if (this.disposed) return
       const selected = this.selectedDevice(category)
-      if (!selected || !["failed", "disconnected"].includes(selected.state)) continue
+      if (!selected || this.manuallyDisconnected.has(selected.id)) continue
       try {
-        await this.selectDevice(selected.id)
+        if (selected.state === "ready") await this.refreshBattery(selected.id)
+        else if (["failed", "disconnected"].includes(selected.state))
+          await this.selectDevice(selected.id)
       } catch (error) {
         this.state.error = sessionErrorCode(error)
         this.emit()
@@ -223,6 +427,7 @@ export class EquipmentSession implements DeviceSession {
     const record = this.device(id)
     return (
       record?.registered &&
+      !this.manuallyDisconnected.has(id) &&
       this.selectedDevice(record.category)?.id === id &&
       ["failed", "disconnected"].includes(record.state)
     )
@@ -243,7 +448,7 @@ export class EquipmentSession implements DeviceSession {
     )
   }
   private async reconnect(id: string) {
-    if (this.disposed || !this.reconnectable(id)) return
+    if (this.disposed || this.automatic?.active || !this.reconnectable(id)) return
     const adapter = await this.native.getState()
     if (adapter.bluetoothState !== "poweredOn" || this.disposed) return
     if (this.changingEquipment || this.pendingCommands.size || this.restoring || adapter.scanning) {
@@ -262,6 +467,7 @@ export class EquipmentSession implements DeviceSession {
     }
   }
   async scan() {
+    if (this.automatic?.active) throw new SessionFailure("operationActive")
     this.state.error = undefined
     this.state.candidates = []
     const adapter = await this.native.getState()
@@ -277,10 +483,15 @@ export class EquipmentSession implements DeviceSession {
     await this.native.stopScan()
   }
   private onNative(event: BleEvent) {
+    if (event.type === "extraction") {
+      this.automatic.receive(event.snapshot)
+      return
+    }
     if (event.type === "adapter") {
       const wasPoweredOn = this.state.bluetoothState === "poweredOn"
       this.state.scanning = event.scanning
       this.state.bluetoothState = event.bluetoothState
+      if (event.bluetoothState !== "poweredOn") void this.automatic?.stop("connectionLost")
       this.emit()
       if (!wasPoweredOn && event.bluetoothState === "poweredOn") void this.resume().catch(() => {})
     } else if (event.type === "scanError") {
@@ -324,13 +535,13 @@ export class EquipmentSession implements DeviceSession {
       this.patch(event.id, { state: event.phase })
   }
   async register(id: string, requestedModel?: DeviceModel) {
+    if (this.automatic?.active) throw new SessionFailure("operationActive")
     const existing = this.device(id)
     const candidate = this.state.candidates.find((item) => item.id === id)
     const expectedModel = requestedModel ?? (existing?.registered ? existing.model : undefined)
     const model = expectedModel ?? candidate?.models[0]
 
     this.state.error = undefined
-    if (this.pendingCommands.size) throw new SessionFailure("categoryBusy")
     const locked = this.activeOperation()
     if (locked && locked.id !== id && !this.device(id)?.selected)
       throw new SessionFailure("operationActive")
@@ -342,6 +553,7 @@ export class EquipmentSession implements DeviceSession {
     const category = MACHINE_MODELS.includes(model as (typeof MACHINE_MODELS)[number])
       ? "machine"
       : "scale"
+    if (this.categoryHasCommand(category)) throw new SessionFailure("categoryBusy")
     if (
       this.state.devices.some(
         (device) =>
@@ -362,9 +574,12 @@ export class EquipmentSession implements DeviceSession {
       this.emit()
       return
     }
+    this.manuallyDisconnected.delete(id)
     const record: DeviceRecord = {
       ...existing,
+      ...restoreLastKnown(existing?.lastKnown),
       id,
+      ...(category === "scale" ? { weightGrams: 0, timerSeconds: 0, flowGramsPerSecond: 0 } : {}),
       name: candidate?.name ?? existing?.name ?? model,
       model,
       category,
@@ -404,13 +619,15 @@ export class EquipmentSession implements DeviceSession {
     let unsubscribe: () => void
     const current = () => this.connections.get(id)?.token === token && this.device(id) != null
     const disconnected = () => {
+      this.checkAutomaticLink(id)
       if (!current()) return
+      this.persistDisplayCache()
       this.clearLegacyTimer(id)
       this.scaleTimerEdges.delete(id)
       if (this.device(id)?.operation && this.device(id)?.operation !== "idle")
         this.rememberOperation(id, "checkDevice")
       this.patch(id, { ...emptyTelemetry, state: "disconnected" })
-      this.scheduleReconnect(id)
+      if (!this.backgroundReads.has(id)) this.scheduleReconnect(id)
     }
     if (category === "machine") {
       const machine = new HappyGoDriver(transport, model as (typeof MACHINE_MODELS)[number], {
@@ -446,7 +663,7 @@ export class EquipmentSession implements DeviceSession {
           else this.rememberOperation(id, "checkDevice")
           this.patch(id, {
             temperature: status.temperature.value,
-            battery: status.batteryValue,
+            battery: status.batteryPercent,
             charging: status.charging,
             full: status.full,
             machineState: status.stateCode,
@@ -469,8 +686,10 @@ export class EquipmentSession implements DeviceSession {
             !!event.response.model && (!expectedModel || event.response.model === expectedModel)
           if (verified) this.patch(id, { model: event.response.model })
         }
+        if (event.type === "response" && event.response.kind === "unit")
+          this.patch(id, { unit: event.response.unit })
         if (event.type === "response" && event.response.kind === "battery")
-          this.patch(id, { battery: event.response.percent })
+          this.patch(id, { battery: Math.min(100, Math.max(0, event.response.percent)) })
         if (event.type === "response" && event.response.kind === "firmware")
           this.patch(id, { firmware: event.response.value })
         if (event.type === "measurement") {
@@ -491,36 +710,11 @@ export class EquipmentSession implements DeviceSession {
     }
     this.connections.set(id, { token, driver, unsubscribe })
     this.emit()
-    const connect = async () => {
-      await driver.connect()
-      if (!current()) return
-      this.patch(id, { state: "verifying" })
-      if (driver instanceof HappyGoDriver) {
-        await driver.initialize({ detectModel: !expectedModel, syncClock: true })
-        this.patch(id, { clockSyncedAt: new Date().toISOString() })
-      } else await driver.initialize({ detectModel: !expectedModel })
-      if (!current()) return
-    }
-    try {
-      try {
-        await connect()
-      } catch (error) {
-        const reason = sessionErrorCode(error)
-        if (this.disposed || this.reconnecting.has(id) || !RETRYABLE_CONNECT.has(reason))
-          throw error
-        await driver.disconnect().catch(() => {})
-        const scheduled = this.reconnectTimers.get(id)
-        if (scheduled) clearTimeout(scheduled)
-        this.reconnectTimers.delete(id)
-        this.reconnectAttempts.delete(id)
-        if (!current()) return
-        this.patch(id, { ...emptyTelemetry, state: "connecting", error: undefined })
-        await new Promise((resolve) => setTimeout(resolve, 2000))
-        if (!current()) return
-        await connect()
-      }
+    let identified = false
+    const onIdentified = () => {
+      if (!current()) throw new SessionFailure("deviceUnavailable")
+      if (driver instanceof BlackMirrorDriver && model === "OLD_DOUBLE") verified = true
       if (!verified) throw new SessionFailure("modelMismatch")
-      if (driver instanceof HappyGoDriver && !driver.status) throw new SessionFailure("invalidData")
       const saved = this.state.devices
         .filter((device) => device.registered && device.id !== id)
         .map((device) =>
@@ -537,17 +731,75 @@ export class EquipmentSession implements DeviceSession {
       this.state.devices = this.state.devices.map((device) =>
         device.category === category && device.id !== id ? { ...device, selected: false } : device,
       )
-      this.patch(id, { registered: true, selected: true, state: "ready" })
+      this.patch(id, {
+        registered: true,
+        selected: true,
+        state: "ready",
+        initializing: true,
+        error: undefined,
+      })
       this.reconnectAttempts.delete(id)
       const reconnectTimer = this.reconnectTimers.get(id)
       if (reconnectTimer) clearTimeout(reconnectTimer)
       this.reconnectTimers.delete(id)
+      identified = true
+    }
+    const connect = async () => {
+      await driver.connect()
+      if (!current()) return
+      this.patch(id, { state: "verifying" })
+      const loading =
+        driver instanceof HappyGoDriver
+          ? driver.initialize({ detectModel: !expectedModel, syncClock: true, onIdentified })
+          : driver.initialize({ detectModel: !expectedModel, onIdentified })
+      this.backgroundReads.set(id, loading)
+      try {
+        await loading
+        if (current()) {
+          if (driver instanceof HappyGoDriver)
+            this.patch(id, { clockSyncedAt: new Date().toISOString() })
+          this.patch(id, { initializing: false, batteryCheckedAtMs: performance.now() })
+          this.persistDisplayCache()
+        }
+      } finally {
+        if (this.backgroundReads.get(id) === loading) this.backgroundReads.delete(id)
+      }
+    }
+    try {
+      try {
+        await connect()
+      } catch (error) {
+        const reason = sessionErrorCode(error)
+        if (
+          identified ||
+          this.disposed ||
+          this.reconnecting.has(id) ||
+          !RETRYABLE_CONNECT.has(reason)
+        )
+          throw error
+        await driver.disconnect().catch(() => {})
+        const scheduled = this.reconnectTimers.get(id)
+        if (scheduled) clearTimeout(scheduled)
+        this.reconnectTimers.delete(id)
+        this.reconnectAttempts.delete(id)
+        if (!current()) return
+        this.patch(id, { ...emptyTelemetry, state: "connecting", error: undefined })
+        await new Promise((resolve) => setTimeout(resolve, 2000))
+        if (!current()) return
+        await connect()
+      }
+      if (!verified) throw new SessionFailure("modelMismatch")
     } catch (error) {
       const reason = sessionErrorCode(error)
       unsubscribe()
       await driver.disconnect().catch(() => {})
       if (!current()) return
-      this.patch(id, { ...emptyTelemetry, state: "failed", error: reason })
+      this.patch(id, {
+        ...emptyTelemetry,
+        state: identified ? "disconnected" : "failed",
+        error: reason,
+      })
+      this.persistDisplayCache()
       this.state.error = reason
       this.emit()
     }
@@ -579,12 +831,14 @@ export class EquipmentSession implements DeviceSession {
     } else this.patch(id, patch)
   }
   private async machineCommand(id: string, action: (driver: HappyGoDriver) => Promise<void>) {
-    if (this.pendingCommands.has(id) || this.changingEquipment)
+    if (this.pendingCommands.has(id) || this.changingCategories.has("machine"))
       throw new SessionFailure("categoryBusy")
     const driver = this.machine(id)
     this.pendingCommands.add(id)
     this.patch(id, { commandPending: true })
     try {
+      await this.backgroundReads.get(id)
+      if (this.machine(id) !== driver) throw new SessionFailure("deviceUnavailable")
       await action(driver)
     } finally {
       this.pendingCommands.delete(id)
@@ -592,6 +846,7 @@ export class EquipmentSession implements DeviceSession {
     }
   }
   async syncClock(id: string, date = new Date()) {
+    if (this.automatic?.active) throw new SessionFailure("operationActive")
     const value = new Date(date.getTime())
     await this.machineCommand(id, async (driver) => {
       await driver.syncTime(value)
@@ -599,11 +854,15 @@ export class EquipmentSession implements DeviceSession {
     })
   }
   async setAppointment(id: string, appointment: Appointment) {
+    if (this.automatic?.active) throw new SessionFailure("operationActive")
     const value = { ...appointment }
     commands.setAppointment("pcm", value)
     if (value.beepIndex > 3) throw new SessionFailure("invalidSetting")
-    if (this.activeOperation()) throw new SessionFailure("operationActive")
+    if (this.activeOperation() || this.automatic?.active)
+      throw new SessionFailure("operationActive")
     await this.machineCommand(id, async (driver) => {
+      if (this.activeOperation() || this.automatic?.active)
+        throw new SessionFailure("operationActive")
       const date = new Date()
       await driver.syncTime(date)
       this.patch(id, { clockSyncedAt: date.toISOString() })
@@ -620,15 +879,20 @@ export class EquipmentSession implements DeviceSession {
     })
   }
   async refreshSettings(id: string) {
+    if (this.automatic?.active) throw new SessionFailure("operationActive")
     await this.machineCommand(id, async (driver) => {
       await driver.getTemperatureSettings()
       await driver.getWorkParameters()
     })
   }
   async setWorkParameters(id: string, parameters: WorkParameters) {
-    if (this.activeOperation()) throw new SessionFailure("operationActive")
+    if (this.automatic?.active) throw new SessionFailure("operationActive")
+    if (this.activeOperation() || this.automatic?.active)
+      throw new SessionFailure("operationActive")
     const value = { ...parameters }
     await this.machineCommand(id, async (driver) => {
+      if (this.activeOperation() || this.automatic?.active)
+        throw new SessionFailure("operationActive")
       const extraction = this.device(id)?.workParameters?.extraction
       if (
         extraction &&
@@ -647,11 +911,66 @@ export class EquipmentSession implements DeviceSession {
     })
   }
   async refreshMachine(id: string) {
-    await this.machineCommand(id, async (driver) => {
-      await driver.getDeviceState()
-    })
+    this.machine(id)
+    await this.refreshBattery(id)
+  }
+  async refreshBattery(id: string) {
+    await this.readTelemetry(id)
+  }
+  private async readTelemetry(id: string) {
+    const record = this.device(id)
+    const connection = this.connections.get(id)
+    if (
+      this.disposed ||
+      this.automatic?.active ||
+      (record && this.changingCategories.has(record.category)) ||
+      this.pendingCommands.has(id) ||
+      record?.state !== "ready" ||
+      !connection
+    )
+      return
+    const pending = this.backgroundReads.get(id)
+    if (pending) return pending
+    const read = (async () => {
+      if (connection.driver instanceof HappyGoDriver) await connection.driver.getDeviceState()
+      else if (record.model === "OLD_DOUBLE") await connection.driver.getDeviceInfo()
+      else await connection.driver.getBattery()
+      if (
+        !this.disposed &&
+        this.connections.get(id) === connection &&
+        this.device(id)?.state === "ready" &&
+        record.model !== "OLD_DOUBLE"
+      )
+        this.patch(id, { batteryCheckedAtMs: performance.now() })
+    })()
+      .catch(async (error) => {
+        if (!this.disposed && this.connections.get(id) === connection) {
+          connection.unsubscribe()
+          this.connections.delete(id)
+          const timer = this.reconnectTimers.get(id)
+          if (timer) clearTimeout(timer)
+          this.reconnectTimers.delete(id)
+          this.clearLegacyTimer(id)
+          this.scaleTimerEdges.delete(id)
+          const current = this.device(id)
+          if (current?.operation && current.operation !== "idle")
+            this.rememberOperation(id, "checkDevice")
+          this.patch(id, { ...emptyTelemetry, state: "disconnected", error: undefined })
+          await connection.driver.disconnect().catch(() => {})
+        }
+        throw error
+      })
+      .finally(() => {
+        if (this.backgroundReads.get(id) === read) this.backgroundReads.delete(id)
+      })
+    this.backgroundReads.set(id, read)
+    return read
   }
   async startOperation(id: string, mode: PcmMode) {
+    if (this.automatic?.active) throw new SessionFailure("operationActive")
+    await this.startMachineOperation(id, mode)
+  }
+  private async startMachineOperation(id: string, mode: PcmMode) {
     if (!["hotExtraction", "hotWater", "onlyExtraction"].includes(mode))
       throw new SessionFailure("invalidSetting")
     if (this.activeOperation()) throw new SessionFailure("operationActive")
@@ -662,9 +981,7 @@ export class EquipmentSession implements DeviceSession {
       this.savePatch(id, { operation: "starting", operationMode: mode })
       try {
         await driver.setWork(true, mode)
-        await driver.getDeviceState()
-        const expected = runningStates[mode]
-        if (driver.status?.stateCode !== expected) throw new SessionFailure("operationUnconfirmed")
+        await this.confirmOperation(driver, mode, true)
       } catch (error) {
         this.rememberOperation(id, "checkDevice")
         throw error
@@ -672,19 +989,43 @@ export class EquipmentSession implements DeviceSession {
     })
   }
   async stopOperation(id: string) {
+    if (this.automatic?.active && this.state.automaticExtraction?.machineId === id)
+      return this.automatic.stop("manual")
+    await this.stopMachineOperation(id)
+  }
+  private async stopMachineOperation(id: string) {
     await this.machineCommand(id, async (driver) => {
       const mode = this.device(id)?.operationMode ?? "hotExtraction"
       this.rememberOperation(id, "stopping")
       try {
         await driver.setWork(false, mode)
-        await driver.getDeviceState()
-        if (!driver.status || !stoppedStates.has(driver.status.stateCode))
-          throw new SessionFailure("stopUnconfirmed")
+        await this.confirmOperation(driver, mode, false)
       } catch {
         this.rememberOperation(id, "checkDevice")
         throw new SessionFailure("stopUnconfirmed")
       }
     })
+  }
+  private async confirmOperation(driver: HappyGoDriver, mode: PcmMode, enabled: boolean) {
+    const expected = runningStates[mode]
+    const deadline = performance.now() + 3000
+    do {
+      if (this.disposed) throw new SessionFailure("deviceUnavailable")
+      await driver.getDeviceState()
+      const status = driver.status
+      if (status && status.errorCode === 0) {
+        const confirmed = enabled
+          ? status.stateCode === expected || status.stateCode === expected + 1
+          : stoppedStates.has(status.stateCode)
+        if (confirmed) return
+      }
+      if (status?.errorCode) break
+      if (performance.now() >= deadline) break
+      // Firmware can acknowledge work before publishing the new state. Only read
+      // again; never replay a start/stop command while waiting for confirmation.
+      await new Promise((resolve) => setTimeout(resolve, 300))
+    } while (performance.now() < deadline)
+    throw new SessionFailure(enabled ? "operationUnconfirmed" : "stopUnconfirmed")
   }
   private saved({
     id,
@@ -698,6 +1039,7 @@ export class EquipmentSession implements DeviceSession {
     operation,
     operationMode,
     timerMode,
+    lastKnown,
   }: DeviceRecord): SavedDevice {
     return {
       id,
@@ -711,6 +1053,7 @@ export class EquipmentSession implements DeviceSession {
       operation,
       operationMode,
       timerMode,
+      lastKnown,
     }
   }
   private savePatch(id: string, patch: Partial<DeviceRecord>) {
@@ -734,11 +1077,15 @@ export class EquipmentSession implements DeviceSession {
     return driver
   }
   async setTemperature(id: string, value: number, unit: TemperatureUnit) {
-    if (this.activeOperation()) throw new SessionFailure("operationActive")
+    if (this.activeOperation() || this.automatic?.active)
+      throw new SessionFailure("operationActive")
     await this.machineCommand(id, async (driver) => {
-      await driver.setTemperature(value, unit)
-      await driver.getTemperatureSettings()
-      if (this.device(id)?.temperatureSettings?.presetWire !== temperatureToWire(value, unit))
+      if (this.activeOperation() || this.automatic?.active)
+        throw new SessionFailure("operationActive")
+      const receipt = await driver.setTemperature(value, unit)
+      if (receipt.response.kind !== "temperatureSettings") await driver.getTemperatureSettings()
+      const actual = this.device(id)?.temperatureSettings?.presetWire
+      if (actual == null || !temperatureMatchesWire(actual, value, unit))
         throw new SessionFailure("invalidData")
     })
   }
@@ -774,21 +1121,43 @@ export class EquipmentSession implements DeviceSession {
       presets: (this.device(id)?.presets ?? []).filter((preset) => preset.name !== name),
     })
   }
-  private async disconnect(id: string) {
+  private async disconnect(id: string, selected = false) {
+    this.checkAutomaticLink(id)
+    this.persistDisplayCache()
     const connection = this.connections.get(id)
-    if (connection) {
-      await connection.driver.disconnect()
-      connection.unsubscribe()
-      if (this.connections.get(id) === connection) this.connections.delete(id)
+    connection?.unsubscribe()
+    this.connections.delete(id)
+    this.backgroundReads.delete(id)
+    this.clearLegacyTimer(id)
+    this.scaleTimerEdges.delete(id)
+    this.patch(id, { ...emptyTelemetry, selected, state: "disconnected", error: undefined })
+    await connection?.driver.disconnect()
+  }
+  async disconnectDevice(id: string) {
+    if (this.automatic?.active) throw new SessionFailure("operationActive")
+    const device = this.device(id)
+    if (!device?.registered) throw new SessionFailure("deviceUnavailable")
+    if (this.activeOperation() || this.automatic?.active)
+      throw new SessionFailure("operationActive")
+    if (this.changingCategories.has(device.category) || this.categoryHasCommand(device.category))
+      throw new SessionFailure("categoryBusy")
+    this.changingCategories.add(device.category)
+    this.manuallyDisconnected.add(id)
+    const timer = this.reconnectTimers.get(id)
+    if (timer) clearTimeout(timer)
+    this.reconnectTimers.delete(id)
+    this.reconnectAttempts.delete(id)
+    try {
+      await this.disconnect(id, !!device.selected)
+    } finally {
+      this.changingCategories.delete(device.category)
     }
-    this.patch(id, { ...emptyTelemetry, selected: false, state: "disconnected" })
   }
   async selectDevice(id: string, model?: DeviceModel) {
+    if (this.automatic?.active) throw new SessionFailure("operationActive")
     const locked = this.activeOperation()
     if (locked && locked.id !== id && !this.device(id)?.selected)
       throw new SessionFailure("operationActive")
-    if (this.changingEquipment) throw new SessionFailure("categoryBusy")
-    if (this.pendingCommands.size) throw new SessionFailure("categoryBusy")
     const selected =
       model ??
       this.device(id)?.model ??
@@ -797,7 +1166,9 @@ export class EquipmentSession implements DeviceSession {
     const category = MACHINE_MODELS.includes(selected as (typeof MACHINE_MODELS)[number])
       ? "machine"
       : "scale"
-    this.changingEquipment = true
+    if (this.changingCategories.has(category) || this.categoryHasCommand(category))
+      throw new SessionFailure("categoryBusy")
+    this.changingCategories.add(category)
     try {
       for (const device of this.state.devices) {
         if (device.category === category && device.id !== id && this.connections.has(device.id))
@@ -805,14 +1176,18 @@ export class EquipmentSession implements DeviceSession {
       }
       if (this.device(id)?.state !== "ready") await this.register(id, model)
     } finally {
-      this.changingEquipment = false
+      this.changingCategories.delete(category)
     }
   }
   async unregister(id: string) {
-    if (this.activeOperation()) throw new SessionFailure("operationActive")
-    if (this.pendingCommands.size) throw new SessionFailure("categoryBusy")
-    if (this.changingEquipment) throw new SessionFailure("categoryBusy")
-    this.changingEquipment = true
+    if (this.automatic?.active) throw new SessionFailure("operationActive")
+    if (this.activeOperation() || this.automatic?.active)
+      throw new SessionFailure("operationActive")
+    const category = this.device(id)?.category
+    if (!category) throw new SessionFailure("deviceUnavailable")
+    if (this.changingCategories.has(category) || this.categoryHasCommand(category))
+      throw new SessionFailure("categoryBusy")
+    this.changingCategories.add(category)
     try {
       await this.disconnect(id)
       const remaining = this.state.devices.filter((device) => device.id !== id)
@@ -823,13 +1198,15 @@ export class EquipmentSession implements DeviceSession {
       } catch {
         throw new SessionFailure("storageFailed")
       }
+      this.manuallyDisconnected.delete(id)
       this.state.devices = remaining
       this.emit()
     } finally {
-      this.changingEquipment = false
+      this.changingCategories.delete(category)
     }
   }
   async selectSensor(id: string, sensor: "total" | "down" | "up") {
+    if (this.automatic?.active) throw new SessionFailure("operationActive")
     const driver = this.connections.get(id)?.driver
     if (!(driver instanceof BlackMirrorDriver) || this.device(id)?.state !== "ready")
       throw new SessionFailure("deviceUnavailable")
@@ -839,6 +1216,7 @@ export class EquipmentSession implements DeviceSession {
     driver.selectLegacySensor(sensor)
   }
   async setScaleTimerMode(id: string, enabled: boolean) {
+    if (this.automatic?.active) throw new SessionFailure("operationActive")
     const device = this.device(id)
     if (!device?.registered || device.category !== "scale")
       throw new SessionFailure("invalidSetting")
@@ -851,6 +1229,7 @@ export class EquipmentSession implements DeviceSession {
     this.scaleTimerEdges.set(id, edge)
   }
   async scaleAction(id: string, action: "tare" | "startTimer" | "pauseTimer" | "resetTimer") {
+    if (this.automatic?.active) throw new SessionFailure("operationActive")
     const driver = this.connections.get(id)?.driver
     if (!(driver instanceof BlackMirrorDriver) || this.device(id)?.state !== "ready")
       throw new SessionFailure("deviceUnavailable")
@@ -899,6 +1278,7 @@ export class EquipmentSession implements DeviceSession {
     this.legacyTimers.delete(id)
   }
   private autoStartScaleTimer(id: string, weight: number | null) {
+    if (this.automatic?.active) return
     const edge = this.scaleTimerEdges.get(id) ?? { weight: null, starting: false }
     const previous = edge.weight
     edge.weight = weight
@@ -926,6 +1306,8 @@ export class EquipmentSession implements DeviceSession {
       })
   }
   async dispose() {
+    await this.automatic?.stop("background")
+    this.persistDisplayCache()
     this.disposed = true
     for (const timer of this.reconnectTimers.values()) clearTimeout(timer)
     this.reconnectTimers.clear()

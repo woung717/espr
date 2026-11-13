@@ -19,6 +19,8 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+      - name: Install pinned Rust toolchain
+        run: rustup show
       - run: npm run bootstrap
       - run: npm run typecheck
       - run: npm --prefix drivers/happygo-ble run lint
