@@ -6,6 +6,19 @@ Generated from Ignite 11.5.0 and adapted for T01–T05 and T07–T12: equipment 
 
 From the repository root, run `npm run bootstrap`. Then run `npm run ios` or `npm run android` here with the corresponding native SDK installed. These commands generate the native app and link the local Expo module. Use physical equipment for BLE validation; simulator or mock tests cannot establish equipment compatibility.
 
+### Side-by-side development build
+
+The generated Android project does not include a second package by default. After `expo prebuild`, run `npm run android:variant` and build with Gradle property overrides:
+
+```sh
+npm run android:variant
+cd android
+./gradlew :app:assembleRelease
+./gradlew :app:assembleDebug -PappIdSuffix=_dev -PappName=Espr_dev
+```
+
+The first build updates `com.espr.mobile`; the second installs `com.espr.mobile_dev` as `Espr_dev` without replacing production data. Re-run `npm run android:variant` after regenerating the native project.
+
 An empty registration list opens registration. Search nearby equipment and connect. The driver detects the model from the device response; there is no model picker. The app saves a device only after native readiness, actual driver model/initialization checks, and successful local persistence. The home screen displays registered equipment and current readings. One machine and one scale can remain connected independently.
 
 Language defaults to the device language, with Korean/English/system choices. Appearance defaults to system, with light/dark/system choices. Preferences and registrations use local MMKV storage.

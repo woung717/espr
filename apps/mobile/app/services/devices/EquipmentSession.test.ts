@@ -1570,6 +1570,8 @@ test("automatic extraction delegates bound identities to native and excludes JS 
       weightGrams: 36,
       finalGrams: 36,
       stopConfirmed: true,
+      reason: "target",
+      durationMs: 10000,
       learningApplied: true,
       sampleCount: 1,
     }

@@ -12,6 +12,7 @@ enum Kind {
     BeforeStart,
     Start,
     StartStatus,
+    HeatStatus,
     Stop,
     StopStatus,
 }
@@ -30,6 +31,7 @@ pub struct Control {
     model: Model,
     trained: Option<Model>,
     samples: Vec<Sample>,
+    brew_sample_start: usize,
     raw: Vec<Value>,
     events: Vec<Value>,
     machine_samples: Vec<Value>,
@@ -54,6 +56,7 @@ pub struct Control {
     machine_probes: Vec<f64>,
     scale_probes: Vec<f64>,
     start_deadline: f64,
+    heat_poll_at: f64,
     unit: String,
     sensor: String,
     legacy: bool,
@@ -77,6 +80,13 @@ impl Control {
             Some("onlyExtraction") => 2,
             _ => return Err("invalidSetting".into()),
         };
+        if mode == 1
+            && !config["machineContext"]["targetTemperatureC"]
+                .as_f64()
+                .is_some_and(|v| v.is_finite() && (1.0..=100.0).contains(&v))
+        {
+            return Err("invalidSetting".into());
+        }
         if !["PCM03", "PCM03S", "PCM03SPRO", "PCM03SMAX", "PCM03SMAXP"]
             .contains(&config["machineModel"].as_str().unwrap_or(""))
             || !["OLD_DOUBLE", "DOT", "BASIC3", "ESPRO"]
@@ -110,6 +120,12 @@ impl Control {
         let mut summary = config.clone();
         summary["phase"] = json!("measuring");
         summary["durationMs"] = json!(0);
+        summary["extractionDurationMs"] = json!(0);
+        summary["timingSource"] = json!(if mode == 1 {
+            "temperatureTarget"
+        } else {
+            "brewCommand"
+        });
         summary["weightGrams"] = json!(0);
         summary["controlFlow"] = Value::Null;
         summary["predictedFinalGrams"] = Value::Null;
@@ -129,6 +145,7 @@ impl Control {
             model,
             trained: None,
             samples: vec![],
+            brew_sample_start: 0,
             raw: vec![],
             events: vec![],
             machine_samples: vec![],
@@ -153,6 +170,7 @@ impl Control {
             machine_probes: vec![],
             scale_probes: vec![],
             start_deadline: 0.0,
+            heat_poll_at: 0.0,
             unit,
             legacy,
             mode,
@@ -234,6 +252,27 @@ impl Control {
     }
     fn query(&mut self, kind: Kind) {
         self.enqueue("machine", kind, protocol::machine(0, &[]));
+    }
+    fn mark_extraction_start(&mut self, received: f64) {
+        if self.stop_latched || self.summary["extractionStartedAtMs"].is_number() {
+            return;
+        }
+        self.summary["extractionStartedAtMs"] = json!(received - self.origin);
+        self.summary["extractionDurationMs"] = json!((self.now - received).max(0.0));
+        self.summary["flowStartedAtMs"] = Value::Null;
+        self.brew_sample_start = self.samples.len();
+    }
+    fn observe_heating(&mut self, data: &[u8], received: f64) {
+        if self.phase() != "heating" || self.stop_latched || data.len() < 6 || data[5] != 0 {
+            return;
+        }
+        if data[4] == 1
+            && data[3] as f64 >= math::num(&self.config["machineContext"], "targetTemperatureC")
+        {
+            self.mark_extraction_start(received);
+            self.event("temperatureTargetReached:extractionAssumed");
+            self.set_phase("extracting");
+        }
     }
     pub fn stop(&mut self, reason: &str) {
         if !self.active() {
@@ -359,11 +398,24 @@ impl Control {
                 }
             }
             Kind::StartStatus => {
-                if data.len() >= 6 && data[5] == 0 && data[4] == if self.mode == 1 { 1 } else { 3 }
+                if data.len() >= 6
+                    && data[5] == 0
+                    && (if self.mode == 1 {
+                        data[4] == 1
+                    } else {
+                        data[4] == 3
+                    })
                 {
                     if !self.stop_latched {
-                        self.set_phase("extracting");
-                        self.event("startConfirmed")
+                        if self.mode == 1 {
+                            self.set_phase("heating");
+                            self.event("heatingConfirmed");
+                            self.heat_poll_at = self.now + 1000.0;
+                            self.observe_heating(&data, reply_time);
+                        } else {
+                            self.set_phase("extracting");
+                            self.event("startConfirmed")
+                        }
                     }
                 } else if !self.stop_latched {
                     if self.now < self.start_deadline && data.len() >= 6 && data[5] == 0 {
@@ -372,6 +424,10 @@ impl Control {
                         self.stop("startFailed");
                     }
                 }
+            }
+            Kind::HeatStatus => {
+                self.observe_heating(&data, reply_time);
+                self.heat_poll_at = self.now + 1000.0;
             }
             Kind::Stop => {
                 self.latency["machineStopRttMs"] = json!(rtt);
@@ -460,6 +516,7 @@ impl Control {
                     self.stop("invalidSample");
                 }
             }
+            self.observe_heating(&frame.payload, received);
         }
         if role == "scale" && frame.code == 6 && frame.op != 3 {
             match frame.payload.first() {
@@ -559,7 +616,13 @@ impl Control {
         self.last_received = received;
         self.last_weight = w;
         let t = received - self.origin;
-        let flow = math::flow(&self.samples, t, w);
+        if self.summary["extractionStartedAtMs"]
+            .as_f64()
+            .is_some_and(|start| t < start)
+        {
+            return;
+        }
+        let flow = math::flow(&self.samples[self.brew_sample_start..], t, w);
         if flow.is_some_and(|v| v < -0.5) {
             self.stop("invalidSample");
             return;
@@ -571,9 +634,10 @@ impl Control {
         self.latency["scaleJitterMs"] = json!(self.jitter);
         self.latency["observedAgeMs"] = json!((self.now - received).max(0.0));
         self.context["temperatureAgeMs"] = json!((self.now - self.context_time).max(0.0));
-        if self.summary["flowStartedAtMs"].is_null() {
-            let mut pts: Vec<_> = self
-                .samples
+        if self.summary["extractionStartedAtMs"].is_number()
+            && self.summary["flowStartedAtMs"].is_null()
+        {
+            let mut pts: Vec<_> = self.samples[self.brew_sample_start..]
                 .iter()
                 .map(|p| (p.elapsed_ms, p.weight_grams))
                 .collect();
@@ -586,7 +650,7 @@ impl Control {
         let features = if let Some(f) = flow.filter(|_| self.summary["flowStartedAtMs"].is_number())
         {
             Some(math::features(
-                &self.samples,
+                &self.samples[self.brew_sample_start..],
                 t,
                 w,
                 f.max(0.0),
@@ -608,6 +672,12 @@ impl Control {
             machine_context: self.context.clone(),
         });
         self.summary["durationMs"] = json!(t);
+        self.summary["extractionDurationMs"] = json!(
+            self.summary["extractionStartedAtMs"]
+                .as_f64()
+                .map(|start| (t - start).max(0.0))
+                .unwrap_or(0.0)
+        );
         self.summary["weightGrams"] = json!(w);
         self.summary["controlFlow"] = json!(flow);
         self.summary["predictedFinalGrams"] = json!(predicted);
@@ -615,6 +685,7 @@ impl Control {
         self.summary["sampleCount"] = json!(self.samples.len());
         let target = math::num(&self.config, "targetGrams");
         if !self.stop_latched
+            && self.summary["extractionStartedAtMs"].is_number()
             && (w >= target
                 || (w >= 0.3
                     && flow.unwrap_or(0.0) >= 0.1
@@ -715,6 +786,13 @@ impl Control {
         if self.stop_latched && self.phase() == "stopping" && self.now > self.stop_deadline {
             self.fault("stopUnconfirmed")
         }
+        if self.phase() == "heating"
+            && self.pending.is_none()
+            && self.queue.is_empty()
+            && self.now >= self.heat_poll_at
+        {
+            self.query(Kind::HeatStatus);
+        }
         if self.pending.is_none()
             && self.now >= self.not_before
             && self.active()
@@ -723,6 +801,10 @@ impl Control {
             p.sent = Some(self.now);
             if p.kind == Kind::Start {
                 self.start_deadline = self.now + 5000.0;
+                if self.mode == 2 {
+                    self.mark_extraction_start(self.now);
+                    self.event("brewCommandTransmitted");
+                }
             }
             self.events.push(json!({"elapsedMs":self.now-self.origin,"type":"commandTransmitted","command":format!("{:?}",p.kind),"deviceId":self.config[if p.role=="machine"{"machineId"}else{"scaleId"}]}));
             self.actions
@@ -782,7 +864,8 @@ impl Control {
         }
         if save {
             self.last_save = self.now;
-            out["record"] = self.record()
+            out["record"] = self.record();
+            out["retainHistory"] = json!(crate::history::retain_history(&self.summary));
         }
         self.dirty = false;
         out
@@ -851,6 +934,178 @@ mod tests {
         send_next(c);
         complete(c, 30.0, 0, &[0, 90, 0, 90, 3, 0]);
         assert_eq!(c.phase(), "extracting");
+    }
+    fn heating() -> Control {
+        let mut value = config();
+        value["mode"] = json!("hotExtraction");
+        value["machineContext"] = json!({"targetTemperatureC":92});
+        let mut c = Control::new(value, 0.0).unwrap();
+        preflight(&mut c);
+        send_next(&mut c);
+        complete(&mut c, 30.0, 13, &[1]);
+        c.now += 20.0;
+        c.weight(0.0, Some(0.0), false, c.now);
+        send_next(&mut c);
+        complete(&mut c, 30.0, 0, &[0, 90, 0, 85, 0, 0]);
+        send_next(&mut c);
+        assert_eq!(
+            c.pending.as_ref().unwrap().bytes,
+            protocol::machine(2, &[1, 1])
+        );
+        complete(&mut c, 30.0, 2, &[1]);
+        send_next(&mut c);
+        complete(&mut c, 30.0, 0, &[0, 90, 0, 85, 1, 0]);
+        assert_eq!(c.phase(), "heating");
+        c
+    }
+    #[test]
+    fn combined_heat_brew_infers_start_at_target_without_a_second_work_command() {
+        let mut c = heating();
+        for temperature in [85, 89, 91] {
+            c.now += 100.0;
+            c.weight(0.0, Some(0.0), false, c.now);
+            let now = c.now + 10.0;
+            reply(&mut c, "machine", 0, &[0, 90, 0, temperature, 1, 0], now);
+            assert_eq!(c.phase(), "heating");
+            assert_eq!(c.summary["extractionDurationMs"], 0.0);
+            assert!(c.summary["extractionStartedAtMs"].is_null());
+        }
+        let reached = c.now + 10.0;
+        reply(&mut c, "machine", 0, &[0, 90, 0, 92, 1, 0], reached);
+        let started = reached - c.origin;
+        assert_eq!(c.phase(), "extracting");
+        assert_eq!(c.summary["extractionStartedAtMs"], started);
+        assert_eq!(c.summary["timingSource"], "temperatureTarget");
+        assert!(c.pending.is_none());
+        assert!(c.queue.is_empty());
+        assert_eq!(
+            c.events
+                .iter()
+                .filter(|e| e["type"] == "commandTransmitted" && e["command"] == "Start")
+                .count(),
+            1
+        );
+        c.now += 100.0;
+        c.weight(0.0, Some(0.0), false, c.now);
+        assert_eq!(c.summary["extractionDurationMs"], 100.0);
+        let now = c.now + 10.0;
+        reply(&mut c, "machine", 0, &[0, 90, 0, 91, 1, 0], now);
+        assert_eq!(c.summary["extractionStartedAtMs"], started);
+        assert!(c.summary["flowStartedAtMs"].is_null());
+        c.stop("manual");
+        send_next(&mut c);
+        assert_eq!(
+            c.pending.as_ref().unwrap().bytes,
+            protocol::machine(2, &[1, 0])
+        );
+        confirm_stop(&mut c);
+        for _ in 0..33 {
+            c.now += 100.0;
+            c.weight(0.0, Some(0.0), false, c.now);
+        }
+        assert_eq!(c.phase(), "completed");
+        assert_eq!(
+            c.record()["summary"]["extractionDurationMs"],
+            c.now - c.origin - started
+        );
+    }
+    #[test]
+    fn already_hot_machine_starts_clock_only_after_combined_operation_is_confirmed() {
+        let mut value = config();
+        value["mode"] = json!("hotExtraction");
+        value["machineContext"] = json!({"targetTemperatureC":90});
+        let mut c = Control::new(value, 0.0).unwrap();
+        preflight(&mut c);
+        assert!(c.summary["extractionStartedAtMs"].is_null());
+        send_next(&mut c);
+        complete(&mut c, 30.0, 13, &[1]);
+        c.now += 20.0;
+        c.weight(0.0, Some(0.0), false, c.now);
+        send_next(&mut c);
+        complete(&mut c, 30.0, 0, &[0, 90, 0, 93, 0, 0]);
+        send_next(&mut c);
+        complete(&mut c, 30.0, 2, &[1]);
+        assert!(c.summary["extractionStartedAtMs"].is_null());
+        send_next(&mut c);
+        complete(&mut c, 30.0, 0, &[0, 90, 0, 93, 1, 0]);
+        assert_eq!(c.phase(), "extracting");
+        assert_eq!(c.summary["extractionStartedAtMs"], c.now - c.origin);
+        assert!(c.queue.is_empty());
+    }
+    #[test]
+    fn cancelled_combined_heating_ignores_late_target_responses() {
+        for reason in ["manual", "background", "connectionLost"] {
+            let mut c = heating();
+            let now = c.heat_poll_at;
+            c.last_received = now;
+            at(&mut c, now);
+            assert_eq!(c.pending.as_ref().unwrap().kind, Kind::HeatStatus);
+            c.stop(reason);
+            complete(&mut c, 20.0, 0, &[0, 90, 0, 92, 1, 0]);
+            send_next(&mut c);
+            assert_eq!(
+                c.pending.as_ref().unwrap().bytes,
+                protocol::machine(2, &[1, 0])
+            );
+            confirm_stop(&mut c);
+            assert!(c.summary["extractionStartedAtMs"].is_null());
+        }
+    }
+    #[test]
+    fn combined_heating_polls_below_target_without_starting_the_clock() {
+        let mut c = heating();
+        for temperature in [86, 90, 91] {
+            let now = c.heat_poll_at;
+            c.last_received = now;
+            at(&mut c, now);
+            assert_eq!(c.pending.as_ref().unwrap().kind, Kind::HeatStatus);
+            complete(&mut c, 30.0, 0, &[0, 90, 0, temperature, 1, 0]);
+            assert_eq!(c.phase(), "heating");
+            assert!(c.queue.is_empty());
+            assert!(c.summary["extractionStartedAtMs"].is_null());
+        }
+    }
+    #[test]
+    fn brew_only_clock_starts_on_transmission_before_flow_or_status_confirmation() {
+        let mut c = new();
+        startup(&mut c);
+        let started = c.summary["extractionStartedAtMs"].as_f64().unwrap();
+        c.now += 100.0;
+        c.weight(0.0, Some(0.0), false, c.now);
+        assert_eq!(
+            c.summary["extractionDurationMs"],
+            c.now - c.origin - started
+        );
+        assert!(c.summary["flowStartedAtMs"].is_null());
+    }
+    #[test]
+    fn history_requires_five_seconds_of_actual_extraction_not_settling() {
+        for duration in [4999.0, 5000.0] {
+            let mut c = new();
+            startup(&mut c);
+            let start = c.summary["extractionStartedAtMs"].as_f64().unwrap() + c.origin;
+            while c.now < start + duration {
+                c.now = (c.now + 100.0).min(start + duration);
+                c.weight(0.0, Some(0.0), false, c.now);
+                c.tick();
+            }
+            let now = c.now;
+            assert_eq!(at(&mut c, now)["retainHistory"], false);
+            c.stop("manual");
+            confirm_stop(&mut c);
+            for _ in 0..33 {
+                c.now += 100.0;
+                c.weight(0.0, Some(0.0), false, c.now);
+            }
+            let now = c.now;
+            let batch = at(&mut c, now);
+            assert_eq!(c.phase(), "completed");
+            assert_eq!(batch["retainHistory"], duration >= 5000.0);
+            assert_eq!(c.summary["learningApplied"], false);
+        }
+        let mut c = new();
+        c.fault("invalidSample");
+        assert_eq!(at(&mut c, 0.0)["retainHistory"], false);
     }
     #[test]
     fn five_queries_per_device_use_medians_before_any_tare_or_start() {
@@ -1057,7 +1312,14 @@ mod tests {
         send_next(&mut c);
         complete(&mut c, 20.0, 0, &[0, 90, 0, 90, 0, 0]);
         assert_eq!(c.phase(), "settling");
-        for _ in 1..=33 {
+        let stop_weight = math::num(&c.summary, "stopWeightGrams");
+        let mut weight = stop_weight;
+        while weight < 20.0 {
+            weight = (weight + 0.2).min(20.0);
+            c.now += 100.0;
+            c.weight(weight, Some(0.0), false, c.now);
+        }
+        for _ in 0..33 {
             c.now += 100.0;
             c.weight(20.0, Some(0.0), false, c.now);
         }

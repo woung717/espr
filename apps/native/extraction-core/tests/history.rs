@@ -38,7 +38,53 @@ fn shot(id: &str, key: &str, date: &str, stop: f64) -> Value {
     let mut x = vec![0.0; 32];
     x[0] = 1.0;
     x[1] = 2.0 / 3.0;
-    json!({"summary":{"id":id,"modelKey":key,"startedAt":date,"phase":"completed","reason":"target","stopConfirmed":true,"stopFlow":2,"stopWeightGrams":stop,"finalGrams":20,"targetGrams":20,"stopFeatures":x,"model":Model::default()},"samples":[],"events":[{"type":"zeroFlowHeld3000ms"}]})
+    json!({"summary":{"id":id,"modelKey":key,"startedAt":date,"phase":"completed","reason":"target","stopConfirmed":true,"durationMs":20000,"stopFlow":2,"stopWeightGrams":stop,"finalGrams":20,"targetGrams":20,"stopFeatures":x,"model":Model::default()},"samples":[],"events":[{"type":"zeroFlowHeld3000ms"}]})
+}
+#[test]
+fn history_filters_failures_short_shots_and_active_checkpoints_but_preserves_imports() {
+    let store = Store::new();
+    let good = shot("good", "pair", "2026-01-01", 17.0);
+    store.write("good.json", &good);
+    for (id, key, value) in [
+        ("fault", "phase", json!("fault")),
+        ("active", "phase", json!("extracting")),
+        ("failed", "reason", json!("startFailed")),
+        ("short", "durationMs", json!(4999)),
+    ] {
+        let mut invalid = good.clone();
+        invalid["summary"]["id"] = json!(id);
+        invalid["summary"][key] = value;
+        store.write(&format!("{id}.json"), &invalid);
+    }
+    let mut edge = good.clone();
+    edge["summary"]["id"] = json!("edge");
+    edge["summary"]["extractionStartedAtMs"] = json!(10000);
+    edge["summary"]["stopElapsedMs"] = json!(15000);
+    store.write("edge.json", &edge);
+    let mut short_with_tail = edge.clone();
+    short_with_tail["summary"]["id"] = json!("short-with-tail");
+    short_with_tail["summary"]["stopElapsedMs"] = json!(14999);
+    short_with_tail["summary"]["extractionDurationMs"] = json!(9000);
+    store.write("short-with-tail.json", &short_with_tail);
+    let mut imported = good.clone();
+    imported["summary"]["id"] = json!("imported");
+    imported["summary"]["source"] = json!({"app":"Blackmirror"});
+    imported["summary"]["stopConfirmed"] = json!(false);
+    imported["summary"]["reason"] = Value::Null;
+    store.write("imported.json", &imported);
+    let result = store.request("historyList", json!({}));
+    let mut ids: Vec<_> = result["records"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["id"].as_str().unwrap())
+        .collect();
+    ids.sort();
+    assert_eq!(ids, ["edge", "good", "imported"]);
+    assert_eq!(
+        store.request("historyRetrain", json!({"records":[]}))["trainedShots"],
+        2
+    );
 }
 #[test]
 fn rebuild_is_chronological_deduplicated_partitioned_and_repeatable() {
@@ -103,7 +149,7 @@ fn rebuild_excludes_examples_failures_unverified_and_incompatible_features() {
     old["summary"]["id"] = json!("old");
     old["summary"]["model"]["version"] = json!(5);
     records.push(old);
-    for reason in ["weightJump", "excessFlow"] {
+    for reason in ["weightJump", "excessFlow", "estimatedCorrection"] {
         let mut excluded = good.clone();
         excluded["summary"]["id"] = json!(reason);
         excluded["summary"]["learningExclusionReason"] = json!(reason);
@@ -111,7 +157,7 @@ fn rebuild_excludes_examples_failures_unverified_and_incompatible_features() {
     }
     assert_eq!(
         store.request("historyRetrain", json!({"records":records})),
-        json!({"trainedShots":1,"modelCount":1,"excludedShots":10})
+        json!({"trainedShots":1,"modelCount":1,"excludedShots":11})
     );
 }
 #[test]

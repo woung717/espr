@@ -1,6 +1,19 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 pub const N: usize = 32;
+/// Observation-noise regularization in the RLS gain. Lower than the migration value: ten shots
+/// cannot support the previous conservative gain.
+const REGULARIZATION: f64 = 1.0;
+const FORGETTING: f64 = 0.99;
+/// A first-shot residual can legitimately exceed the old ±5 g bound. Keep a safety bound, but do
+/// not truncate the learning signal at the observed residual scale.
+const INNOVATION_LIMIT_GRAMS: f64 = 8.0;
+const RESIDUAL_LIMIT_GRAMS: f64 = 15.0;
+/// Prior flow coefficient after `q / 3` normalization: 2.5 s of residual flow. The migration
+/// prior of 4.8 represented 1.6 s and consistently underpredicted the observed post-stop tail.
+const PRIOR_FLOW_COEFFICIENT: f64 = 7.5;
+const PRIOR_FLOW_VARIANCE: f64 = 2.0;
+const PRIOR_DEFAULT_VARIANCE: f64 = 0.2;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Model {
@@ -13,13 +26,19 @@ impl Default for Model {
     fn default() -> Self {
         Self {
             version: 6,
-            coefficients: (0..N).map(|i| if i == 1 { 4.8 } else { 0.0 }).collect(),
+            coefficients: (0..N)
+                .map(|i| if i == 1 { PRIOR_FLOW_COEFFICIENT } else { 0.0 })
+                .collect(),
             covariance: (0..N)
                 .map(|i| {
                     (0..N)
                         .map(|j| {
                             if i == j {
-                                if i == 1 { 1.0 } else { 0.2 }
+                                if i == 1 {
+                                    PRIOR_FLOW_VARIANCE
+                                } else {
+                                    PRIOR_DEFAULT_VARIANCE
+                                }
                             } else {
                                 0.0
                             }
@@ -65,19 +84,19 @@ impl Model {
             .zip(x)
             .map(|(a, b)| a * b)
             .sum::<f64>()
-            .clamp(0.0, 15.0)
+            .clamp(0.0, RESIDUAL_LIMIT_GRAMS)
     }
     pub fn learn(&self, x: &[f64], y: f64) -> Self {
         let x = ndarray::ArrayView1::from(x);
         let p = ndarray::Array2::from_shape_fn((N, N), |(i, j)| self.covariance[i][j]);
         let beta = ndarray::ArrayView1::from(&self.coefficients);
         let px = p.dot(&x);
-        let gain = &px / (4.0 + x.dot(&px));
-        let error = (y - beta.dot(&x)).clamp(-5.0, 5.0);
+        let gain = &px / (REGULARIZATION + x.dot(&px));
+        let error = (y - beta.dot(&x)).clamp(-INNOVATION_LIMIT_GRAMS, INNOVATION_LIMIT_GRAMS);
         let covariance = (&p
             - &gain.view().insert_axis(ndarray::Axis(1))
                 * &px.view().insert_axis(ndarray::Axis(0)))
-            / 0.99;
+            / FORGETTING;
         let scale = covariance
             .diag()
             .iter()

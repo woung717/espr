@@ -54,11 +54,7 @@ test("imported Blackmirror history preserves the curve and displays unknown sett
   expect(view.getByLabelText("Dose — g")).toBeTruthy()
   expect(view.getByLabelText("Target — g")).toBeTruthy()
   expect(view.getByLabelText("Recorded temperature 93 °C")).toBeTruthy()
-  expect(
-    view.getByText(
-      "Imported recording. Excluded from learning because the stop-command time is unknown.",
-    ),
-  ).toBeTruthy()
+  expect(view.getByLabelText("Excluded from learning")).toBeTruthy()
   expect(session.getExtractionRecord).toHaveBeenCalledWith("imported-blackmirror-284832")
   expect(record.samples).toHaveLength(353)
   expect(record.samples.at(-1)).toMatchObject({ elapsedMs: 35300, weightGrams: 50.4 })
@@ -130,7 +126,7 @@ test("deleting the synthetic example hides it without calling native deletion", 
   const { view, session } = setup()
   const alert = jest.spyOn(Alert, "alert")
   fireEvent.press(await view.findByRole("button", { name: "Example extraction" }))
-  await view.findByText("Synthetic data, not a real extraction. Excluded from learning.")
+  await view.findByLabelText("Excluded from learning")
   await waitFor(() =>
     expect(
       view.getByRole("button", { name: "Delete record" }).props.accessibilityState.disabled,

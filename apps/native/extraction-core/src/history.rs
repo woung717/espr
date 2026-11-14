@@ -75,8 +75,36 @@ fn snapshot(records: &[Value], seeds: &Value) -> Value {
 }
 /// Reuse exactly the live controller's eligibility/label rule; never reconstruct decision features
 /// from later samples or seed a rebuild from already-trained coefficients.
+pub fn retain_history(summary: &Value) -> bool {
+    if summary["phase"] != "completed" {
+        return false;
+    }
+    if !summary["source"].is_object()
+        && (summary["stopConfirmed"] != true
+            || !matches!(summary["reason"].as_str(), Some("target" | "manual")))
+    {
+        return false;
+    }
+    let duration = if let (Some(start), Some(stop)) = (
+        summary["extractionStartedAtMs"].as_f64(),
+        summary["stopElapsedMs"].as_f64(),
+    ) {
+        Some(stop - start)
+    } else if summary["timingSource"].is_string() {
+        None
+    } else if summary["mode"] == "hotExtraction" {
+        summary["flowStartedAtMs"]
+            .as_f64()
+            .map(|start| summary["durationMs"].as_f64().unwrap_or(0.0) - start)
+    } else {
+        summary["extractionDurationMs"]
+            .as_f64()
+            .or_else(|| summary["durationMs"].as_f64())
+    };
+    duration.is_some_and(|ms| ms.is_finite() && ms >= 5000.0)
+}
 pub fn training_example(summary: &Value) -> Option<(Vec<f64>, f64)> {
-    if summary["phase"] != "completed"
+    if !retain_history(summary)
         || summary["reason"] != "target"
         || summary["stopConfirmed"] != true
         || summary["isExample"] == true
@@ -154,6 +182,9 @@ fn execute(input: &Value) -> Result<Value, String> {
         return Err("invalidSetting".into());
     }
     match input["op"].as_str().unwrap_or("") {
+        "historyList" => Ok(
+            json!({"records":native_records(directory)?.into_iter().rev().filter(|r| retain_history(&r["summary"])).map(|r| r["summary"].clone()).collect::<Vec<_>>()}),
+        ),
         "historyModel" => {
             let key = input["modelKey"].as_str().ok_or("invalidSetting")?;
             if let Some(state) = catalog(directory)? {

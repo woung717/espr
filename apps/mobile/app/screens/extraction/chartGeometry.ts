@@ -16,6 +16,17 @@ export function chartTime(ms: number) {
   const seconds = Math.floor(ms / 1000)
   return `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`
 }
+/** Shift display coordinates without modifying recorded samples or their control features. */
+export function chartTimeline(samples: ExtractionSample[], originMs: number | null) {
+  if (originMs == null) return []
+  if (originMs === 0) return samples
+  return samples
+    .filter((point) => point.elapsedMs >= originMs)
+    .map((point) => ({
+      ...point,
+      elapsedMs: point.elapsedMs - originMs,
+    }))
+}
 export type CurveKind = "yield" | "flow"
 export interface ChartFocus {
   kind: CurveKind

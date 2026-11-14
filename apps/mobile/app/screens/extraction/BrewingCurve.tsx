@@ -6,7 +6,14 @@ import { SafeAreaView } from "react-native-safe-area-context"
 import { Text } from "@/components/Text"
 import type { ExtractionSample } from "@/services/extraction/types"
 
-import { chartAxes, chartHitTest, chartSamples, chartTime, type ChartFocus } from "./chartGeometry"
+import {
+  chartAxes,
+  chartHitTest,
+  chartSamples,
+  chartTime,
+  chartTimeline,
+  type ChartFocus,
+} from "./chartGeometry"
 
 const ink = {
   background: "#111113",
@@ -22,14 +29,23 @@ const HEIGHT = 160
 interface Props {
   samples: ExtractionSample[]
   stopElapsedMs?: number
+  timeOriginMs?: number | null
 }
 
 /** Dual-axis brewing plot with touch inspection and a responsive fullscreen layout. */
 export const BrewingCurve = memo(function BrewingCurve(props: Props) {
   const [expanded, setExpanded] = useState(false)
+  const origin = props.timeOriginMs === undefined ? 0 : props.timeOriginMs
+  const plotProps = {
+    samples: chartTimeline(props.samples, origin),
+    stopElapsedMs:
+      origin == null || props.stopElapsedMs == null
+        ? undefined
+        : Math.max(0, props.stopElapsedMs - origin),
+  }
   return (
     <>
-      <Plot {...props} onExpand={() => setExpanded(true)} />
+      <Plot {...plotProps} onExpand={() => setExpanded(true)} />
       <Modal
         visible={expanded}
         animationType="fade"
@@ -54,7 +70,7 @@ export const BrewingCurve = memo(function BrewingCurve(props: Props) {
               <Feather name="x" color={ink.text} size={24} />
             </Pressable>
           </View>
-          <Plot {...props} tall />
+          <Plot {...plotProps} tall />
         </SafeAreaView>
       </Modal>
     </>

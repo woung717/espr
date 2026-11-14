@@ -77,8 +77,10 @@ by JS; actual start/stop RTTs are measured separately when those operations occu
 preflight queries abort before tare/start. Raw five-sample sets and their medians are retained in
 `summary.preflightRtt`. OLD_DOUBLE has no query command: its scale RTT remains unavailable while
 machine preflight and legacy automatic tare still run. The learned model is committed in the
-same atomic record as its training label. Unfinished records from a previous process are displayed
-as interrupted and never trained.
+same atomic record as its training label. Only completed, stop-confirmed shots with at least
+five seconds between extraction start and stop are archived. Live snapshots remain in memory;
+failed, interrupted and shorter shots are not persisted or trained. Native history listing uses
+the shared Rust retention policy, including for older files.
 
 Background entry currently requests a native stop. This removes reliance on JS for that request,
 but does not provide an Android foreground service, iOS background execution entitlement, or a

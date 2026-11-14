@@ -34,6 +34,7 @@ import type {
   SessionSnapshot,
 } from "../../../modules/device-session/types"
 import { MACHINE_MODELS, SCALE_MODELS } from "../../../modules/device-session/types"
+import { shouldRetainExtraction } from "../extraction/extractionTimeline"
 import { machineExtractionContext } from "../extraction/machineContext"
 import { NativeExtractionController } from "../extraction/NativeExtractionController"
 import { modelKey } from "../extraction/types"
@@ -183,9 +184,9 @@ export class EquipmentSession implements DeviceSession {
     const native = this.native.getExtractionHistory
       ? (JSON.parse(await this.native.getExtractionHistory()) as typeof saved)
       : []
-    return [...new Map([...saved, ...native].map((shot) => [shot.id, shot])).values()].sort(
-      (a, b) => b.startedAt.localeCompare(a.startedAt),
-    )
+    return [...new Map([...saved, ...native].map((shot) => [shot.id, shot])).values()]
+      .filter(shouldRetainExtraction)
+      .sort((a, b) => b.startedAt.localeCompare(a.startedAt))
   }
   async getExtractionRecord(id: string) {
     const native = await this.native.getExtractionRecord?.(id)

@@ -187,6 +187,14 @@ final class NativeExtraction {
         {
             record["savedAtUnixMs"] = Date().timeIntervalSince1970 * 1000
             lastRecord = record
+            if batch["retainHistory"] as? Bool != true {
+                if !active {
+                    io.async { [self] in
+                        try? FileManager.default.removeItem(at: file(id))
+                    }
+                }
+                return
+            }
             let encoded = Data(encode(record).utf8)
             io.async { [self] in
                 do { try FileManager.default.createDirectory(
@@ -221,27 +229,11 @@ final class NativeExtraction {
     }
 
     func history(_ completion: @escaping (String?, String?) -> Void) {
-        let currentID = (lastRecord?["summary"] as? [String: Any])?["id"] as? String
         io.async { [self] in
-            let records = ((try? FileManager.default.contentsOfDirectory(
-                at: directory,
-                includingPropertiesForKeys: nil
-            )) ?? []).filter { $0.pathExtension == "json" }.compactMap { url -> [String: Any]? in
-                guard let data = try? Data(contentsOf: url),
-                      let record = (try? JSONSerialization.jsonObject(
-                          with: data
-                      )) as? [String: Any],
-                      var summary = record["summary"] as? [String: Any] else { return nil }
-                if summary["id"] as? String != currentID,
-                   !["completed", "fault"]
-                       .contains(summary["phase"] as? String ?? "")
-                {
-                    summary["phase"] = "fault"; summary["reason"] =
-                        "interrupted"; summary["learningApplied"] = false
-                }
-                return summary
-            }.sorted { ($0["startedAt"] as? String ?? "") > ($1["startedAt"] as? String ?? "") }
-            let encoded = encode(records); queue.async { completion(nil, encoded) }
+            let result = call(["op": "historyList", "directory": directory.path])
+            let error = result["error"] as? String
+            let encoded = encode(result["records"] as? [[String: Any]] ?? [])
+            queue.async { completion(error, error == nil ? encoded : nil) }
         }
     }
 

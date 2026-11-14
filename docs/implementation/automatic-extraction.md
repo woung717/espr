@@ -75,11 +75,15 @@ The schema-6 model has 32 features, bounded to ±3 after normalization:
   flags. Pressure is a protocol setting code, not measured pressure in bar.
 
 Prediction is `referenceWeight + clamp(coefficients · features, 0, 15 g)`. The initial coefficient
-on recent flow is 4.8 after flow/3 normalization, equivalent to 1.6 seconds' residual flow. Other
-coefficients start at zero. ndarray performs the 32×32 regularized RLS update with regularization 4,
-forgetting factor 0.99 and innovation bounded to ±5 g. Starting coefficients/covariance stay frozen
-for a shot; learning changes the next shot only. Incompatible schemas reset the model and preserve
-old records.
+on recent flow is 7.5 after flow/3 normalization, equivalent to 2.5 seconds' residual flow. Other
+coefficients start at zero. The flow prior variance is 2.0 and other diagonal entries are 0.2.
+ndarray performs the 32×32 regularized RLS update with regularization 1, forgetting factor 0.99 and
+innovation bounded to ±8 g. Starting coefficients/covariance stay frozen
+for a shot; learning changes the next shot only. The prior applies when a model key has no
+compatible catalog entry; existing stored models keep their coefficients and covariance.
+Incompatible schemas reset the model and preserve old records. The deferred plan for comparing the
+current 32-feature RLS with reduced feature sets, robust Bayesian regression and a physics-based
+tail model is in [extraction-model-evaluation.md](extraction-model-evaluation.md).
 
 The predictor estimates all weight from the decision reference to the final stable yield. A separate
 `flow * communicationLatency` correction would double count that increment and is not added.
@@ -139,9 +143,10 @@ train. A learned model is usable only after its record is atomically persisted.
 Native files live in the app-private `extraction-rust-v1` directory with SHA-256 shot-ID filenames.
 They hold summary, accepted samples, raw native packets, receive/process timestamps, reported and
 control flow, predictions, frozen decision features/model, machine observations, events and the next
-learned model. An ordered I/O queue atomically writes checkpoints every second and at phase changes.
-A crash can lose the latest checkpoint interval; app-data clearing/uninstalling removes records.
-Unfinished records are read as interrupted after restart. The committed model catalog takes precedence after history maintenance. Before a catalog exists,
+learned model. Live snapshots remain in memory; an ordered I/O queue atomically writes only
+retained completed records. Faulted/interrupted shots and extraction lasting under five seconds
+are not archived or trained. App-data clearing/uninstalling removes saved records. The committed
+model catalog takes precedence after history maintenance. Before a catalog exists,
 the newest committed trained model for the same device/model/firmware/sensor/mode key seeds the next shot.
 
 Existing MMKV `espr.extraction.*.v1` history remains readable and merges with native history by ID.
@@ -168,6 +173,37 @@ Fullscreen uses the available safe-area height in either orientation and has a c
 its redundant expand/shrink icon is omitted. Expo configuration and Android/iPhone orientation
 declarations permit landscape; iPad already permitted it. Orientation changes require an app
 update, while chart rendering changes are served through Metro during development.
+
+### Combined heated extraction and extraction clock
+
+Heated automatic extraction uses the machine's combined command (`CMD 02 [01,01]`). It
+never sends a heater-only start, an intermediate heater stop, or a second brew-on command.
+The split-command approach was removed after the second work command appeared to be ignored
+on the device. Both heating and extraction remain under combined work mode 1; manual/target
+stops use `[01,00]` throughout.
+
+After combined operation is confirmed, the app shows heating and polls status approximately
+once per second when the queue is free. Fresh unsolicited status updates also count. The
+first running status (state 1, no machine error) at or above the configured target Celsius
+temperature latches `extractionStartedAtMs` and `timingSource: "temperatureTarget"`. At that
+point the controller changes only its internal phase/clock; it sends no extra work command.
+This explicitly assumes temperature reaching target marks extraction start, rather than
+claiming to observe pump activation. Repeated running states below target do not start the
+clock; later temperature drops do not reset it. Cancellation or disconnection prevents late
+status frames from starting the clock or advancing control.
+
+Brew-only shots continue using the native transmission time of `[02,01]`, marked by
+`timingSource: "brewCommand"`. Both modes keep the clock at zero until their respective
+start observation, then persist `extractionDurationMs`. Live/history graphs shift points,
+stop markers and inspection timestamps by that same origin. Post-stop drip observation
+remains part of the displayed duration.
+
+Raw `durationMs`, samples and events retain their session origin. Preparation/heating samples
+remain in the record but are excluded from the prediction trajectory using a slice boundary
+at the chosen start. The RLS feature schema/coefficients are unchanged; sustained-outflow
+features remain distinct from the temperature-based clock assumption. Existing records with
+no explicit start clock retain the previous display fallback (outflow origin for heated
+records, original timeline for brew-only/imported records).
 
 ## Validation and limits
 
@@ -212,9 +248,9 @@ local, has no automatic eviction, and is removed with app data. Legacy MMKV hist
    features and predicted residual once sustained outflow is established. Estimated final yield is
    current yield plus the bounded residual prediction. Reaching predicted target or measured target
    latches stop and freezes the training features at that decision.
-3. The native host checkpoints curves, raw packets/timestamps, features, events and the frozen model
-   every second and at phase changes. A crash can lose the latest checkpoint interval. UI history
-   merges native files and legacy MMKV by shot ID; the synthetic example is never persisted or trained.
+3. The native host keeps live curves, raw packets/timestamps, features and events in memory,
+   then atomically saves only qualifying completed records. UI history merges retained native files
+   and legacy MMKV by shot ID; the synthetic example is never persisted or trained.
 4. After verified stop and three seconds of zero reported flow with stable weight, eligible target-driven
    shots perform one RLS update. The label is final stable yield minus decision-time yield. Manual,
    faulted, interrupted or example shots do not train. Other eligibility bounds remain documented above.
@@ -333,3 +369,40 @@ and machine context are captured after draining so the start uses the refreshed 
 A failed preparation releases the reservation without calling native start. Tests cover normal
 draining, duplicate-start rejection, suppressed new polling, a running-machine response,
 background entry while waiting and preparation failure. No BLE mutation is retried automatically.
+
+
+## Offline estimated motion correction
+
+A history record can carry `correction` metadata identifying its original shot, method,
+raw-session interval and number of corrected samples. Such records are separate copies,
+labeled Estimated correction, and use `learningExclusionReason: "estimatedCorrection"`.
+Both live training eligibility and explicit rebuilding exclude that marker; a correction
+never imports a `trainedModel` checkpoint or trains the same physical shot twice.
+
+For the observed motion transient at displayed 33.75 s, four interior samples between
+33.631 and 34.170 s were reconstructed with a local monotone cubic Hermite curve anchored
+at 42.2 and 42.4 g, with the measured boundary flows as slopes. Reported flow in that interval
+uses the derivative of that estimated curve, and affected 800 ms control-flow windows were
+recomputed. These are estimates, not recovered measurements. The stable final yield (43.8 g),
+original raw packets, original record and pre-transient stop decision/features were preserved.
+The event occurred after the stop decision and does not change the existing learned label.
+Original/corrected JSON backups remain in ignored local analysis exports; no private device
+trace is bundled into the repository for this correction.
+
+
+## History retention policy
+
+Rust `retain_history` is the authoritative persistence/learning policy. Only completed,
+stop-confirmed target/user-stop shots with at least 5000 ms of extraction are archived.
+When start/stop timestamps are available, the duration is `stopElapsedMs - extractionStartedAtMs`;
+heating, preflight, tare and the post-stop stabilization tail cannot make a short shot eligible.
+Exactly five seconds is accepted. Old records fall back to their existing extraction timeline.
+Imported external recordings with unknown stop metadata remain readable when their recorded
+duration is at least five seconds. Estimated corrections may remain visible but never train.
+
+Rust batches include `retainHistory`; Android and iOS keep live/fault/short snapshots in memory
+for the current result card, and write history files only when that flag is true. A later storage
+fault removes the same record's file. No new unfinished checkpoint is left behind after process
+termination. Both native history readers call Rust `historyList`, and the legacy JS merge uses
+an equivalent display guard. Existing rejected files are excluded from history without silently
+resetting an already committed model. Explicit model rebuilding also rejects these records.

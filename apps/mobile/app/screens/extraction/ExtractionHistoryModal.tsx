@@ -16,6 +16,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context"
 import { Button } from "@/components/Button"
 import { Text } from "@/components/Text"
 import { exampleExtraction } from "@/services/extraction/exampleExtraction"
+import { extractionTimeline } from "@/services/extraction/extractionTimeline"
 import type { ExtractionRecord, ExtractionSummary } from "@/services/extraction/types"
 import { useAppTheme } from "@/theme/context"
 import { storage } from "@/utils/storage"
@@ -68,7 +69,6 @@ export function ExtractionHistoryModal({
         close: "닫기",
         back: "기록 목록으로",
         example: "예시 기록",
-        note: "실제 추출이 아닌 가짜 데이터이며 학습에 사용되지 않습니다.",
         loadFailed: "기록을 불러오지 못했습니다.",
         retry: "다시 시도",
         dose: "투입량",
@@ -81,6 +81,7 @@ export function ExtractionHistoryModal({
         complete: "완료",
         interrupted: "중단됨",
         progress: "진행 중",
+        corrected: "추정 보정본",
       }
     : {
         title: "Extraction history",
@@ -97,7 +98,6 @@ export function ExtractionHistoryModal({
         close: "Close",
         back: "Back to history",
         example: "Example extraction",
-        note: "Synthetic data, not a real extraction. Excluded from learning.",
         loadFailed: "Unable to load the record.",
         retry: "Retry",
         dose: "Dose",
@@ -110,6 +110,7 @@ export function ExtractionHistoryModal({
         complete: "Complete",
         interrupted: "Interrupted",
         progress: "In progress",
+        corrected: "Estimated correction",
       }
   useEffect(() => {
     let mounted = true
@@ -187,8 +188,19 @@ export function ExtractionHistoryModal({
     if (!busy) onClose()
   }
   const machine = record?.summary.decisionMachineContext ?? record?.summary.machineContext
+  const timeline = record ? extractionTimeline(record.summary) : undefined
+  const learned =
+    !!record?.summary.learningApplied &&
+    !record.summary.isExample &&
+    !record.summary.learningExclusionReason
   const phase = (shot: ExtractionSummary) =>
     shot.phase === "completed" ? t.complete : shot.phase === "fault" ? t.interrupted : t.progress
+  const shotTitle = (shot: ExtractionSummary) =>
+    shot.isExample
+      ? t.example
+      : shot.source
+        ? `${shot.source.app} · #${shot.source.recordId}`
+        : `${new Date(shot.startedAt).toLocaleString()}${shot.correction ? ` · ${t.corrected}` : ""}`
   return (
     <Modal
       visible
@@ -329,11 +341,24 @@ export function ExtractionHistoryModal({
               <ScrollView contentContainerStyle={styles.content}>
                 <View style={[styles.detailGroup, { borderColor: colors.border }]}>
                   <View style={styles.row}>
-                    <Text
-                      text={new Date(record.summary.startedAt).toLocaleString()}
-                      size="xs"
-                      style={{ color: colors.textDim }}
-                    />
+                    <View style={styles.timestamp}>
+                      <Text
+                        text={new Date(record.summary.startedAt).toLocaleString()}
+                        size="xs"
+                        style={[styles.timestampText, { color: colors.textDim }]}
+                      />
+                      <View
+                        accessible
+                        accessibilityRole="image"
+                        accessibilityLabel={learned ? t.trained : t.excluded}
+                      >
+                        <Feather
+                          name={learned ? "check-circle" : "minus-circle"}
+                          size={14}
+                          color={learned ? colors.tint : colors.textDim}
+                        />
+                      </View>
+                    </View>
                     <View style={[styles.badge, { backgroundColor: colors.tintInactive }]}>
                       <Text
                         text={phase(record.summary)}
@@ -353,7 +378,7 @@ export function ExtractionHistoryModal({
                     />
                     <DetailMetric
                       label={t.time}
-                      value={chartTime(record.summary.durationMs)}
+                      value={chartTime(timeline?.durationMs ?? 0)}
                       prominent
                     />
                   </View>
@@ -377,6 +402,7 @@ export function ExtractionHistoryModal({
                 <BrewingCurve
                   samples={record.samples}
                   stopElapsedMs={record.summary.stopElapsedMs}
+                  timeOriginMs={timeline?.originMs}
                 />
                 <View style={[styles.detailGroup, { borderColor: colors.border }]}>
                   <Text
@@ -431,64 +457,6 @@ export function ExtractionHistoryModal({
                     </View>
                   )}
                 </View>
-                <View style={[styles.detailGroup, { borderColor: colors.border }]}>
-                  <View style={styles.row}>
-                    <Text
-                      text={korean ? "기록 정보" : "Record information"}
-                      preset="bold"
-                      size="sm"
-                    />
-                    <Text
-                      text={
-                        record.summary.learningApplied && !record.summary.isExample
-                          ? t.trained
-                          : t.excluded
-                      }
-                      size="xs"
-                      style={{ color: colors.textDim }}
-                    />
-                  </View>
-                  <Text
-                    text={`${record.samples.length} ${korean ? "개 샘플" : "samples"}`}
-                    size="xs"
-                    style={{ color: colors.textDim }}
-                  />
-                  {record.summary.isExample && (
-                    <Text text={t.note} size="xs" style={{ color: colors.textDim }} />
-                  )}
-                  {record.summary.source && (
-                    <>
-                      <Text
-                        text={`${record.summary.source.app} · #${record.summary.source.recordId}`}
-                        size="sm"
-                      />
-                      <Text
-                        text={
-                          korean
-                            ? "가져온 실제 기록입니다. 정지 시점 정보가 없어 학습에서 제외됩니다."
-                            : "Imported recording. Excluded from learning because the stop-command time is unknown."
-                        }
-                        size="xs"
-                        style={{ color: colors.textDim }}
-                      />
-                    </>
-                  )}
-                  {record.summary.learningExclusionReason && (
-                    <Text
-                      text={
-                        record.summary.learningExclusionReason === "weightJump"
-                          ? korean
-                            ? "급격한 무게 변화가 감지되어 학습에서 제외되었습니다."
-                            : "Excluded from learning after a sudden weight change."
-                          : korean
-                            ? "과유량이 감지되어 학습에서 제외되었습니다."
-                            : "Excluded from learning after excessive flow."
-                      }
-                      size="xs"
-                      style={{ color: colors.textDim }}
-                    />
-                  )}
-                </View>
               </ScrollView>
             )
           ) : (
@@ -501,26 +469,19 @@ export function ExtractionHistoryModal({
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel={
-                    item.isExample
-                      ? t.example
-                      : item.source
-                        ? `${item.source.app} · #${item.source.recordId}`
-                        : `${new Date(item.startedAt).toLocaleString()} · ${item.targetGrams?.toFixed(1) ?? "—"} g`
+                    item.correction
+                      ? shotTitle(item)
+                      : item.isExample
+                        ? t.example
+                        : item.source
+                          ? `${item.source.app} · #${item.source.recordId}`
+                          : `${new Date(item.startedAt).toLocaleString()} · ${item.targetGrams?.toFixed(1) ?? "—"} g`
                   }
                   onPress={() => setSelected(item)}
                   style={[styles.item, { borderColor: colors.border }]}
                 >
                   <View style={styles.row}>
-                    <Text
-                      text={
-                        item.isExample
-                          ? t.example
-                          : item.source
-                            ? `${item.source.app} · #${item.source.recordId}`
-                            : new Date(item.startedAt).toLocaleString()
-                      }
-                      preset="bold"
-                    />
+                    <Text text={shotTitle(item)} preset="bold" />
                     <Feather name="chevron-right" size={18} color={colors.textDim} />
                   </View>
                   <Text
@@ -574,6 +535,8 @@ const styles = StyleSheet.create({
   panel: { borderRadius: 20, height: "90%", overflow: "hidden" },
   row: { alignItems: "center", flexDirection: "row", justifyContent: "space-between" },
   scrim: { ...StyleSheet.absoluteFillObject, opacity: 0.5 },
+  timestamp: { alignItems: "center", flex: 1, flexDirection: "row", gap: 6 },
+  timestampText: { flexShrink: 1 },
   title: { flex: 1 },
   trainingButton: { alignItems: "center", flexDirection: "row", gap: 6 },
 })

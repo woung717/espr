@@ -2,6 +2,7 @@ export type ExtractionPhase =
   | "measuring"
   | "preparing"
   | "starting"
+  | "heating"
   | "extracting"
   | "stopping"
   | "settling"
@@ -108,6 +109,9 @@ export interface ExtractionSummary extends Omit<
   reason?: ExtractionReason
   flowStartedAtMs?: number
   durationMs: number
+  extractionDurationMs?: number
+  extractionStartedAtMs?: number
+  timingSource?: "brewCommand" | "temperatureTarget"
   weightGrams: number
   controlFlow: number | null
   predictedFinalGrams: number | null
@@ -120,7 +124,14 @@ export interface ExtractionSummary extends Omit<
   model: PredictionModel
   modelKey: string
   learningApplied: boolean
-  learningExclusionReason?: "weightJump" | "excessFlow"
+  learningExclusionReason?: "weightJump" | "excessFlow" | "estimatedCorrection"
+  correction?: {
+    originalId: string
+    method: string
+    intervalStartMs: number
+    intervalEndMs: number
+    correctedSamples: number
+  }
   predictionFeatures?: number[]
   stopFeatures?: number[]
   decisionLatency?: PredictionLatency

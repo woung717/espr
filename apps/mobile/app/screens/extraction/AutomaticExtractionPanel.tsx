@@ -6,11 +6,13 @@ import { useMMKVString } from "react-native-mmkv"
 import { Button } from "@/components/Button"
 import { Text } from "@/components/Text"
 import { TextField } from "@/components/TextField"
+import { extractionTimeline } from "@/services/extraction/extractionTimeline"
 import type { ExtractionRecord } from "@/services/extraction/types"
 import { useAppTheme } from "@/theme/context"
 import { storage } from "@/utils/storage"
 
 import { BrewingCurve } from "./BrewingCurve"
+import { chartTime } from "./chartGeometry"
 import { ExtractionHistoryModal } from "./ExtractionHistoryModal"
 import { extractionLabels as labels } from "./extractionLabels"
 import type { DeviceSession, SessionSnapshot } from "../../../modules/device-session/types"
@@ -58,6 +60,7 @@ export function AutomaticExtractionPanel({
   const [record, setRecord] = useState<ExtractionRecord>()
   const [dismissedId, dismissResult] = useMMKVString("espr.extraction.dismissedResult.v1", storage)
   const shot = state.automaticExtraction
+  const timeline = shot ? extractionTimeline(shot) : undefined
   const active = !!shot && !["completed", "fault"].includes(shot.phase)
   const showingShot = !!shot && (active || dismissedId !== shot.id)
   const showingSetup = !showingShot
@@ -302,7 +305,21 @@ export function AutomaticExtractionPanel({
             {showingShot && shot && (
               <View style={[styles.result, { borderColor: colors.border }]}>
                 <View style={styles.resultHeader}>
-                  <Text text={t.phases[shot.phase]} preset="bold" style={styles.status} />
+                  <View style={styles.status}>
+                    <Text
+                      text={
+                        shot.phase === "extracting" && timeline?.originMs === null
+                          ? t.waitingForExtraction
+                          : t.phases[shot.phase]
+                      }
+                      preset="bold"
+                    />
+                    <Text
+                      text={chartTime(timeline?.durationMs ?? 0)}
+                      size="xs"
+                      style={{ color: colors.textDim }}
+                    />
+                  </View>
                   <Pressable
                     accessibilityRole="button"
                     accessibilityLabel={active ? t.stop : t.back}
@@ -378,6 +395,7 @@ export function AutomaticExtractionPanel({
                         : []
                   }
                   stopElapsedMs={shot.stopElapsedMs}
+                  timeOriginMs={timeline?.originMs}
                 />
               </View>
             )}

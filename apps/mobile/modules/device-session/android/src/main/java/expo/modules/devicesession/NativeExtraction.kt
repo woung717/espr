@@ -210,6 +210,10 @@ internal class NativeExtraction(
         batch.optJSONObject("record")?.let { record ->
             record.put("savedAtUnixMs", System.currentTimeMillis())
             lastRecord = record
+            if (!batch.optBoolean("retainHistory")) {
+                if (!active) io.execute { file(record.getJSONObject("summary").getString("id")).delete() }
+                return@let
+            }
             val encoded = record.toString()
             val id = record.getJSONObject("summary").getString("id")
             io.execute {
@@ -262,21 +266,15 @@ internal class NativeExtraction(
     fun history(completion: (String?, String?) -> Unit) {
         io.execute {
             try {
-                val records = directory.listFiles()?.filter { it.extension == "json" }?.mapNotNull { f ->
-                    try {
-                        val summary = JSONObject(f.readText()).getJSONObject("summary")
-                        if (summary.optString("id") != lastRecord?.optJSONObject("summary")?.optString("id") &&
-                            summary.optString("phase") !in listOf("completed", "fault")
-                        ) {
-                            summary.put("phase", "fault").put("reason", "interrupted").put("learningApplied", false)
-                        }
-                        summary
-                    } catch (_: Exception) {
-                        null
-                    }
-                } ?: emptyList()
-                val encoded = JSONArray(records.sortedByDescending { it.optString("startedAt") }).toString()
-                handler.post { completion(null, encoded) }
+                val result =
+                    JSONObject(
+                        RustControlBridge.call(
+                            JSONObject().put("op", "historyList").put("directory", directory.absolutePath).toString()
+                        )
+                    )
+                val error = result.optString("error").takeIf { it.isNotEmpty() }
+                val encoded = result.optJSONArray("records")?.toString() ?: "[]"
+                handler.post { completion(error, if (error == null) encoded else null) }
             } catch (_: Exception) {
                 handler.post { completion("storageFailed", null) }
             }

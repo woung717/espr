@@ -6,7 +6,8 @@ use serde_json::Value;
 
 #[test]
 fn preserves_typescript_whole_shot_features_and_learning() {
-    // Generated from the TS reference: freeze numeric behavior while moving execution to Rust.
+    // Features remain frozen from the TS reference. The model prediction/learning fixture was
+    // refreshed after the deliberate RLS prior/hyperparameter change; feature parity stays 1e-10.
     let v: Value = serde_json::from_str(include_str!("parity.json")).unwrap();
     let samples: Vec<Sample> = serde_json::from_value(v["samples"].clone()).unwrap();
     let x = math::features(
