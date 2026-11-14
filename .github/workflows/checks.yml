@@ -13,8 +13,8 @@ jobs:
           cache: npm
           cache-dependency-path: |
             apps/mobile/package-lock.json
-            drivers/happygo-ble/package-lock.json
-            drivers/blackmirror-ble/package-lock.json
+            apps/drivers/happygo-ble/package-lock.json
+            apps/drivers/blackmirror-ble/package-lock.json
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -23,8 +23,8 @@ jobs:
         run: rustup show
       - run: npm run bootstrap
       - run: npm run typecheck
-      - run: npm --prefix drivers/happygo-ble run lint
-      - run: npm --prefix drivers/blackmirror-ble run lint
+      - run: npm --prefix apps/drivers/happygo-ble run lint
+      - run: npm --prefix apps/drivers/blackmirror-ble run lint
       - run: npm run lint
       - run: npm test
       - run: npm --prefix apps/mobile run typecheck:swift

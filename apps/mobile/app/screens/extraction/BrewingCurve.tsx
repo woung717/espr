@@ -6,7 +6,7 @@ import { SafeAreaView } from "react-native-safe-area-context"
 import { Text } from "@/components/Text"
 import type { ExtractionSample } from "@/services/extraction/types"
 
-import { chartAxes, chartSamples, chartTime } from "./chartGeometry"
+import { chartAxes, chartHitTest, chartSamples, chartTime, type ChartFocus } from "./chartGeometry"
 
 const ink = {
   background: "#111113",
@@ -14,8 +14,9 @@ const ink = {
   marker: "#89909A",
   grid: "#1D2630",
   text: "#9CA3AF",
-  yield: "#FBBF24",
-  flow: "#FF7A33",
+  tooltip: "#142235",
+  yield: "#60A5FA",
+  flow: "#22D3EE",
 }
 const HEIGHT = 160
 interface Props {
@@ -23,23 +24,37 @@ interface Props {
   stopElapsedMs?: number
 }
 
-/** Dual axes, colors, frame, legend toggles and endpoints mirror Blackmirror's Brewing Data. */
+/** Dual-axis brewing plot with touch inspection and a responsive fullscreen layout. */
 export const BrewingCurve = memo(function BrewingCurve(props: Props) {
   const [expanded, setExpanded] = useState(false)
   return (
     <>
       <Plot {...props} onExpand={() => setExpanded(true)} />
-      <Modal visible={expanded} animationType="fade" onRequestClose={() => setExpanded(false)}>
+      <Modal
+        visible={expanded}
+        animationType="fade"
+        supportedOrientations={[
+          "portrait",
+          "portrait-upside-down",
+          "landscape",
+          "landscape-left",
+          "landscape-right",
+        ]}
+        onRequestClose={() => setExpanded(false)}
+      >
         <SafeAreaView style={styles.fullscreen}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Close graph"
-            onPress={() => setExpanded(false)}
-            style={styles.close}
-          >
-            <Feather name="x" color={ink.text} size={24} />
-          </Pressable>
-          <Plot {...props} tall onExpand={() => setExpanded(false)} />
+          <View style={styles.fullscreenHeader}>
+            <Text text="Brewing Data" style={styles.heading} />
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Close graph"
+              onPress={() => setExpanded(false)}
+              style={styles.close}
+            >
+              <Feather name="x" color={ink.text} size={24} />
+            </Pressable>
+          </View>
+          <Plot {...props} tall />
         </SafeAreaView>
       </Modal>
     </>
@@ -50,25 +65,31 @@ function Plot({
   stopElapsedMs,
   onExpand,
   tall = false,
-}: Props & { onExpand(): void; tall?: boolean }) {
+}: Props & { onExpand?(): void; tall?: boolean }) {
   const [width, setWidth] = useState(0)
   const [showYield, setShowYield] = useState(true)
   const [showFlow, setShowFlow] = useState(true)
-  const [cursor, setCursor] = useState<number>()
+  const [focus, setFocus] = useState<ChartFocus>()
+  const [axesHeight, setAxesHeight] = useState(0)
   const axes = chartAxes(samples)
   const selected = chartSamples(samples)
-  const height = tall ? HEIGHT * 2 : HEIGHT
+  const height = tall ? Math.max(40, axesHeight - 40) : HEIGHT
   const last = selected.at(-1)
-  const focus =
-    cursor == null
-      ? undefined
-      : samples.reduce<ExtractionSample | undefined>(
-          (best, point) =>
-            !best || Math.abs(point.elapsedMs - cursor) < Math.abs(best.elapsedMs - cursor)
-              ? point
-              : best,
-          undefined,
-        )
+  const focused = focus && (focus.kind === "yield" ? showYield : showFlow) ? focus : undefined
+  const focusX = focused ? (focused.elapsedMs / axes.durationMs) * width : 0
+  const focusY = focused
+    ? height *
+      (1 -
+        Math.max(
+          0,
+          focused.kind === "yield" ? focused.weightGrams : (focused.flowGramsPerSecond ?? 0),
+        ) /
+          (focused.kind === "yield" ? axes.weightMax : axes.flowMax))
+    : 0
+  const bubbleWidth = Math.min(142, width)
+  const bubbleLeft = Math.max(0, Math.min(width - bubbleWidth, focusX - bubbleWidth / 2))
+  const bubbleBelow = focusY < 92
+  const bubbleTop = Math.max(2, Math.min(height - 78, bubbleBelow ? focusY + 12 : focusY - 90))
   const colorFor = (kind: "yield" | "flow") => ink[kind]
   const value = (point: ExtractionSample, kind: "yield" | "flow") =>
     kind === "yield" ? point.weightGrams : (point.reportedFlow ?? point.controlFlow ?? 0)
@@ -77,8 +98,8 @@ function Plot({
     (1 - Math.max(0, value(point, kind)) / (kind === "yield" ? axes.weightMax : axes.flowMax))
   const x = (point: ExtractionSample) => (point.elapsedMs / axes.durationMs) * width
   return (
-    <View style={styles.card}>
-      <Text text="Brewing Data" style={styles.heading} />
+    <View style={[styles.card, tall && styles.fullscreenCard]}>
+      {!tall && <Text text="Brewing Data" style={styles.heading} />}
       <View style={styles.legend}>
         {(["yield", "flow"] as const).map((kind) => {
           const visible = kind === "yield" ? showYield : showFlow
@@ -105,23 +126,21 @@ function Plot({
             </Pressable>
           )
         })}
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Expand graph"
-          onPress={onExpand}
-          style={styles.expand}
-        >
-          <Feather name="maximize" size={18} color={ink.text} />
-        </Pressable>
+        {onExpand && (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Expand graph"
+            onPress={onExpand}
+            style={styles.expand}
+          >
+            <Feather name="maximize" size={18} color={ink.text} />
+          </Pressable>
+        )}
       </View>
-      {focus && (
-        <Text
-          text={`${chartTime(focus.elapsedMs)} · ${focus.weightGrams.toFixed(1)} g · ${(focus.reportedFlow ?? focus.controlFlow)?.toFixed(1) ?? "—"} g/s`}
-          size="xs"
-          style={styles.cursorText}
-        />
-      )}
-      <View style={styles.axes}>
+      <View
+        style={[styles.axes, tall && styles.fullscreenAxes]}
+        onLayout={(e) => setAxesHeight(e.nativeEvent.layout.height)}
+      >
         <View style={[styles.axisLabels, { height }]}>
           <Text text="g" style={[styles.axisText, styles.unit]} />
           {[1, 2, 3, 4].map((i) => (
@@ -198,14 +217,67 @@ function Plot({
                 ]}
               />
             )}
-            {focus && <View pointerEvents="none" style={[styles.cursor, { left: x(focus) }]} />}
             <Pressable
               accessibilityLabel="Inspect graph"
               onPress={(e) =>
-                width && setCursor((e.nativeEvent.locationX / width) * axes.durationMs)
+                setFocus(
+                  chartHitTest(
+                    selected,
+                    axes,
+                    width,
+                    height,
+                    { x: e.nativeEvent.locationX, y: e.nativeEvent.locationY },
+                    { yield: showYield, flow: showFlow },
+                  ),
+                )
               }
               style={styles.canvas}
             />
+            {focused && width > 0 && (
+              <View pointerEvents="none" style={styles.canvas}>
+                <View style={[styles.cursor, { left: focusX }]} />
+                <View
+                  style={[
+                    styles.focusPoint,
+                    { left: focusX - 4, top: focusY - 4, backgroundColor: colorFor(focused.kind) },
+                  ]}
+                />
+                <View
+                  accessibilityLabel="Graph data tooltip"
+                  style={[
+                    styles.tooltip,
+                    {
+                      width: bubbleWidth,
+                      left: bubbleLeft,
+                      top: bubbleTop,
+                      borderColor: colorFor(focused.kind),
+                    },
+                  ]}
+                >
+                  <Text text={chartTime(focused.elapsedMs)} style={styles.tooltipTime} />
+                  <Text
+                    text={`Yield  ${focused.weightGrams.toFixed(1)} g`}
+                    style={[styles.tooltipValue, { color: ink.yield }]}
+                  />
+                  <Text
+                    text={`Flow  ${focused.flowGramsPerSecond?.toFixed(1) ?? "—"} g/s`}
+                    style={[styles.tooltipValue, { color: ink.flow }]}
+                  />
+                  <View
+                    style={[
+                      styles.tooltipPointer,
+                      {
+                        left: Math.max(10, Math.min(bubbleWidth - 18, focusX - bubbleLeft - 4)),
+                        ...(bubbleBelow
+                          ? { top: -5, borderTopWidth: 1, borderLeftWidth: 1 }
+                          : { bottom: -5, borderBottomWidth: 1, borderRightWidth: 1 }),
+                        borderColor: colorFor(focused.kind),
+                      },
+                    ]}
+                  />
+                </View>
+              </View>
+            )}
           </View>
           <View style={styles.times}>
             {[0, 1, 2, 3, 4, 5].map((i) => (
@@ -249,7 +321,6 @@ const styles = StyleSheet.create({
     position: "absolute",
     top: 0,
   },
-  cursorText: { color: ink.text },
   endpoint: { borderRadius: 4, height: 6, width: 6 },
   endpointGlow: {
     alignItems: "center",
@@ -260,7 +331,18 @@ const styles = StyleSheet.create({
     width: 10,
   },
   expand: { marginLeft: "auto", padding: 4 },
-  fullscreen: { backgroundColor: ink.background, flex: 1, justifyContent: "center", padding: 12 },
+  focusPoint: {
+    borderColor: ink.white,
+    borderRadius: 4,
+    borderWidth: 1,
+    height: 8,
+    position: "absolute",
+    width: 8,
+  },
+  fullscreen: { backgroundColor: ink.background, flex: 1, padding: 12 },
+  fullscreenAxes: { flex: 1 },
+  fullscreenCard: { flex: 1 },
+  fullscreenHeader: { alignItems: "center", flexDirection: "row", justifyContent: "space-between" },
   grid: { backgroundColor: ink.grid, height: 0.5, left: 0, position: "absolute", right: 0 },
   heading: { color: ink.white, fontSize: 15 },
   legend: { alignItems: "center", flexDirection: "row", gap: 8 },
@@ -283,5 +365,23 @@ const styles = StyleSheet.create({
     marginHorizontal: -14,
     paddingTop: 4,
   },
+  tooltip: {
+    backgroundColor: ink.tooltip,
+    borderRadius: 8,
+    borderWidth: 1,
+    gap: 2,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    position: "absolute",
+  },
+  tooltipPointer: {
+    backgroundColor: ink.tooltip,
+    height: 8,
+    position: "absolute",
+    transform: [{ rotate: "45deg" }],
+    width: 8,
+  },
+  tooltipTime: { color: ink.white, fontSize: 10, lineHeight: 14 },
+  tooltipValue: { fontSize: 11, lineHeight: 16 },
   unit: { top: -8 },
 })

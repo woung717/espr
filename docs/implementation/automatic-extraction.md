@@ -8,7 +8,7 @@ switching tabs does not interrupt a shot. Equipment and extraction UI code have 
 Automatic control now follows native BLE receive → Rust protocol parsing/features/prediction →
 Rust stop decision/framing → Kotlin/Swift write on the existing GATT connection. JS only starts or
 cancels a session and renders snapshots. Ordinary registration, settings and manual commands still
-use `drivers/happygo-ble` and `drivers/blackmirror-ble`; Rust mirrors the critical protocol subset.
+use `apps/drivers/happygo-ble` and `apps/drivers/blackmirror-ble`; Rust mirrors the critical protocol subset.
 Protocol regressions cover framing, checksums, fragmented input, units and legacy sensors.
 
 The native host captures connection tokens, reserves both links, timestamps notifications before
@@ -25,7 +25,7 @@ an unfinished shot. The prior design remains under ignored
 `analysis/common/docs/PREDICTIVE_EXTRACTION_CONTROL_DESIGN.md`.
 
 Build prerequisites, numerical-library choice and validation notes are in
-[`native/extraction-core/README.md`](../../native/extraction-core/README.md).
+[`apps/native/extraction-core/README.md`](../../apps/native/extraction-core/README.md).
 
 ## Reference trace and seed
 
@@ -34,6 +34,21 @@ At 16 s the yield is 45.4 g with approximately 3 g/s immediately before flow fal
 later. This supplies a provisional 1.6 s prior, not a verified stop label. No recorded stop timestamp
 or uninterrupted three-second zero-flow interval exists in that trace. The trace remains a replay
 fixture and is never automatically used as a successful training shot.
+
+The saved Blackmirror export is also converted to the native history format in
+`apps/mobile/assets/extraction/blackmirror-284832.json` and imported into the connected
+Android app's private `extraction-rust-v1` directory under its SHA-256 shot-ID filename.
+The stable ID is `imported-blackmirror-284832`; importing it again does not duplicate it.
+The file preserves all 353 exported yield/flow pairs and their original timestamps.
+Its duration is the actual final sample time (35.3 s); the source's 35 s duration field,
+93 °C record temperature, original date string and Unix start time are preserved as metadata.
+Dose, target, extraction mode and hardware identities are unknown, rather than inferred from
+the final yield or today's connected devices. Nullable historical settings display as dashes.
+There is no recorded control-flow estimate, prediction, verified stop or stop-time feature
+vector; the display-only empty model metadata is never used to train. Native retraining
+excludes this completed imported record. The history list/detail identify its source, show
+its real curve and permit ordinary persistent deletion. No startup seeding restores it after
+deletion, and importing does not replace any existing record or current model.
 
 ## Causal predictor and RLS
 
@@ -76,8 +91,8 @@ Preparation is now five machine status queries → five scale battery queries �
 RTT (third sorted value) → automatic tare → extraction start. Each query needs both GATT completion
 and a valid matching response, with existing command spacing. Missing/invalid responses or a write
 failure abort preparation without taring or starting the machine. The UI has a separate measuring
-phase and a preflight-failure message. Tare's five-second deadline starts only after measurement
-finishes; preflight has a separate 25-second bound and per-command two-second timeouts.
+phase and a preflight-failure message. Preflight has a separate 25-second bound and
+commands, including tare, retain two-second response timeouts.
 
 The medians are fixed machine-status/scale-query features for that shot, not substituted start/stop
 RTTs and not an extra `flow * RTT` correction. Start and stop RTTs are measured during their actual
@@ -87,12 +102,25 @@ so only its machine is probed; scale query RTT stays unavailable and automatic l
 
 The service binds real connected identities/models/firmware, not caller-supplied model labels. Both
 devices must be initialized, idle and available. Automatic tare must receive its protocol receipt
-(or legacy GATT completion) and a fresh zero within ±0.2 g after the tare was transmitted before
-machine start. A cached zero cannot satisfy this requirement.
+(or legacy GATT completion), then a fresh, finite, non-overloaded weight within ±0.2 g before
+machine start. Only reports received after completion of the current tare command are accepted.
+An out-of-range/invalid weight or five seconds without a fresh weight requests another tare,
+without a zero-confirmation error. Retries reset the receipt/measurement state, preserve RTT
+results and retain at least 100 ms command spacing. Queued/in-flight retries cannot be bypassed
+by cached zero reports or duplicated by additional weight reports. Manual cancellation,
+disconnect and the existing overall time limit still apply. Tare command rejection, write failure
+or missing protocol receipt remain command failures, distinct from zero verification retries.
+
+The automatic extraction header places a borderless overflow menu to the right of history.
+Its Machine settings item opens the same `EquipmentControls` settings sheet used by the
+machine card, including presets and serialized automatic saving. Manual operation buttons
+are hidden in this entry point. Settings require a connected machine and are unavailable
+during automatic extraction or a start/stop request. Closing the sheet preserves pending
+settings saves; its additional refresh timer only runs while the sheet is open.
 
 Stop is latched once predicted final yield reaches target after measurable outflow, or measured
 yield reaches target. The shot never restarts automatically. Dose is restricted to 1–40 g and target
-to 1–200 g. Scale staleness over 1.5 s, implausible changes, overload, cup movement, a four-minute
+to 1–200 g. Scale staleness over 1.5 s, invalid measurements, overload, cup movement, a four-minute
 shot limit, connection loss or background entry requests a stop and excludes learning. Post-stop
 observation is bounded to 60 seconds. Missing status confirmation remains explicitly unconfirmed.
 
@@ -113,8 +141,8 @@ They hold summary, accepted samples, raw native packets, receive/process timesta
 control flow, predictions, frozen decision features/model, machine observations, events and the next
 learned model. An ordered I/O queue atomically writes checkpoints every second and at phase changes.
 A crash can lose the latest checkpoint interval; app-data clearing/uninstalling removes records.
-Unfinished records are read as interrupted after restart. The newest committed trained model for the
-same device/model/firmware/sensor/mode key seeds the next shot.
+Unfinished records are read as interrupted after restart. The committed model catalog takes precedence after history maintenance. Before a catalog exists,
+the newest committed trained model for the same device/model/firmware/sensor/mode key seeds the next shot.
 
 Existing MMKV `espr.extraction.*.v1` history remains readable and merges with native history by ID.
 A compatible legacy model seeds the first native shot; later native learned models take precedence.
@@ -130,13 +158,21 @@ are replaced by a connection placeholder until both selected registered devices 
 Bluetooth is powered on. The connection button returns to Equipment. Draft inputs and shot state
 are retained across this display transition; the history modal remains available offline.
 
-The Blackmirror-style graph overlays yellow (#FBBF24) yield and orange (#FF7A33) flow on a dark
-plot with left g/right g/s axes, mm:ss ticks, toggle pills, data dots, inspection and expansion.
-Display downsampling never discards stored samples.
+The Blackmirror-style graph overlays blue (#60A5FA) yield and cyan (#22D3EE) flow on a dark
+plot with left g/right g/s axes, mm:ss ticks, toggle pills and data dots. Touch inspection
+projects onto the nearest visible rendered segment in screen coordinates; a balloon anchored
+near that curve shows time, yield and flow at the same interpolated instant. Hidden curves
+cannot capture touches. Display downsampling never discards stored samples.
+
+Fullscreen uses the available safe-area height in either orientation and has a close action;
+its redundant expand/shrink icon is omitted. Expo configuration and Android/iPhone orientation
+declarations permit landscape; iPad already permitted it. Orientation changes require an app
+update, while chart rendering changes are served through Metro during development.
 
 ## Validation and limits
 
-Rust regression tests cover cached-zero rejection, reply-before-write completion, predictive stop
+Rust regression tests cover fresh-zero verification, inclusive ±0.2 g bounds, out-of-range and
+missing-report retries, legacy tare completion, reply-before-write completion, predictive stop
 and learning without JS, lost stop receipt, stale scale, write failure, stop latching, shutdown of a
 completed result, fragmented/corrupt frames, unit/sensor conversion and TS numerical parity at 1e-10.
 Service tests verify native delegation, suppression of JS commands and no fallback on an old binary.
@@ -166,7 +202,8 @@ Android stores records under `Context.filesDir/extraction-rust-v1` (normally
 `Library/Application Support/extraction-rust-v1`. Each SHA-256 shot-ID filename contains JSON; data is
 local, has no automatic eviction, and is removed with app data. Legacy MMKV history remains readable.
 
-1. At start, the native I/O queue loads the newest committed `trainedModel` matching the actual
+1. At start, the native I/O queue loads the authoritative catalog model, or before a catalog exists,
+   the newest committed `trainedModel` matching the actual
    machine/scale IDs, models, firmware, selected legacy sensor and extraction mode. A legacy compatible
    model may seed the first native shot. Otherwise Rust constructs its default prior. Dose, target,
    temperature and pressure are features, not separate model partitions.
@@ -210,3 +247,89 @@ The mathematical cost depends on history length and trajectory; these means are 
 bounds or measured BLE-to-stop latencies. The earlier 1,540 ns result was RLS learning on the Mac,
 not this Android prediction calculation. Temporary measurement source, binaries and device files
 were removed after recording these results.
+
+## History deletion and explicit model rebuilding
+
+The history detail header has a Delete record action with confirmation. Successful deletion removes
+native JSON and any legacy MMKV index/summary/record entries, clears matching native/UI result caches,
+and returns to the refreshed list. The synthetic example can also be deleted: a persistent MMKV flag
+hides it without creating or deleting a real extraction file.
+
+The history list header places Retrain model immediately left of Close. It builds fresh models from
+the currently retained native and legacy records. Rust deduplicates by shot ID (native records take
+precedence), sorts by start time and ID, separates the existing model keys, starts each group from
+the Rust default prior, and applies each eligible decision snapshot exactly once. Recorded stop-time
+features and the observed residual label are reused; later curve points are never substituted into
+training features. Repeating a rebuild does not accumulate the same labels on already-trained models.
+Examples, manual/faulted/unverified shots, incompatible feature schemas and invalid labels are excluded.
+The completion message reports eligible records and model groups; zero eligible records resets to
+initial priors instead of resurrecting an older model.
+
+The authoritative models are stored in `extraction-rust-v1/models/state.json`, separately from history
+records. The directory is app-private and survives process termination/relaunch. Before the first
+record deletion, existing native models and legacy model seeds are snapshotted into this catalog, so
+removing a history file alone never silently rolls back the active model. Explicit rebuilding replaces
+the catalog using only the remaining records. Once a catalog exists, missing keys resolve to Rust's
+initial prior rather than falling back to deleted history or old MMKV models.
+
+Catalog writes use a temporary file, file sync and atomic rename. A failed rebuild retains the
+previous catalog. Subsequent verified shots persist their record and update the catalog on the same
+ordered native I/O queue. Seen shot IDs prevent stale historical checkpoints from overwriting rebuilt
+models. Neither catalog loading nor rebuilding requires BLE connections, and no history action sends
+machine commands. Automatic extraction and history mutations reserve the native host mutually:
+start/delete/rebuild cannot race. History Rust operations run outside the live-controller registry
+lock on the host I/O queue, and no prediction or learning implementation is added back to TS.
+
+Validation: 142 mobile tests and 33 Rust tests passed, including deletion of legacy/native copies,
+UI confirmation and errors, rebuilding/deduplication/order/grouping, repeated rebuild stability,
+atomic-write failure, empty reset, stale model commits and subsequent incremental learning. Lint,
+typechecking, Swift Foundation/CoreBluetooth typechecking and Android builds for all three default
+ABIs passed. A temporary Swift/Rust native-host smoke test exercised rebuild, delete, reset and
+mutual exclusion without JS or BLE writes; its source/binary were removed afterward. Full iOS app
+compilation still requires Xcode.
+
+## Short-interval scale update interruption
+
+A captured DOT extraction stopped at 6.5 g against a 38 g target with `invalidSample`.
+The next notification increased weight to 7.5 g after 60.47 ms, so the adjacent-sample
+guard inferred 16.54 g/s and requested a stop. The scale reported 4.6 g/s, the existing
+windowed flow estimate remained within bounds, and all machine status error codes were zero.
+The stop was confirmed; this faulted record was excluded from learning.
+
+The single-step check uses a minimum 300 ms span, matching the existing flow estimator's
+minimum observation span. Large positive jumps and windowed flow above 15 g/s now only
+latch `learningExclusionReason` (`weightJump` or `excessFlow`) and record an event.
+Neither condition requests a stop or discards the sample. Target-based prediction and
+stopping continue normally. The exclusion persists for the entire shot, including
+anomalies detected during settling, and both live learning and explicit history rebuilds
+reject marked records. No prediction features or additional filters were introduced.
+The fault heading is neutral; the existing reason text identifies the interruption.
+
+Validation: the anonymized 13-notification regression failed at exactly 7.5 g before
+the fix and passed afterward. A temporary replay of all 83 pre-stop measurements also
+passed and was removed. Permanent tests verify that large jumps and sustained excess
+flow continue extraction, preserve the exclusion after flow normalizes and complete
+without learning. History rebuild tests exclude otherwise eligible records with either
+marker, alongside existing cup-removal, stale-scale and native stop/learning tests.
+
+A follow-up device trace stopped on 3.3 → 5.3 g over 120.09 ms (16.65 g/s by the old
+adjacent-sample rule). The installed package timestamp preceded the native fixes; rebuilding
+alone had left the old Rust shared library on the phone. The anonymized notification sequence
+now has a regression test and continues with the current controller. Native changes require
+an APK update; Metro refreshes only replace JS and cannot deploy Rust/Kotlin changes.
+
+## Starting while telemetry is in flight
+
+Background battery/status queries intentionally leave controls enabled. The automatic-start
+precheck previously rejected any nonempty `backgroundReads` map with `deviceUnavailable`,
+so tapping during a normal query failed even when both cards showed connected. A deterministic
+test holding a machine telemetry query reproduced that first-attempt rejection.
+
+Starting now reserves automatic control synchronously, drains existing background queries,
+and then revalidates foreground state, selected devices, connection identities, initialization,
+pending commands and machine operation state before dispatching exactly one native start.
+New telemetry reads and conflicting controls are blocked by that reservation. Device metadata
+and machine context are captured after draining so the start uses the refreshed state.
+A failed preparation releases the reservation without calling native start. Tests cover normal
+draining, duplicate-start rejection, suppressed new polling, a running-machine response,
+background entry while waiting and preparation failure. No BLE mutation is retried automatically.

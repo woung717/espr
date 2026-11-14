@@ -6,7 +6,7 @@ const path = require("node:path")
 /** @type {import('expo/metro-config').MetroConfig} */
 const config = getDefaultConfig(__dirname)
 
-config.watchFolders = [path.resolve(__dirname, "../../drivers")]
+config.watchFolders = [path.resolve(__dirname, "../drivers")]
 config.resolver.nodeModulesPaths = [path.resolve(__dirname, "node_modules")]
 
 config.transformer.getTransformOptions = async () => ({

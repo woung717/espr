@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url"
 import { spawnSync } from "node:child_process"
 const mobile = resolve(dirname(fileURLToPath(import.meta.url)), "..")
 const repo = resolve(mobile, "../..")
-const manifest = join(repo, "native/extraction-core/Cargo.toml")
+const manifest = join(repo, "apps/native/extraction-core/Cargo.toml")
 const env = { ...process.env, PATH: `/opt/homebrew/opt/rustup/bin:${process.env.PATH}` }
 const run = (cmd, args, overrides = {}) => {
   const r = spawnSync(cmd, args, { cwd: repo, env: { ...env, ...overrides }, stdio: "inherit" })

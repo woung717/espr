@@ -108,6 +108,32 @@ class DeviceSessionModule : Module() {
                 }
             }
         }
+        AsyncFunction("deleteExtractionRecord") { id: String, legacyModels: String, promise: Promise ->
+            operate(promise) {
+                it.deleteExtractionRecord(id, legacyModels) { error, _ ->
+                    if (error ==
+                        null
+                    ) {
+                        promise.resolve()
+                    } else {
+                        promise.reject(error, error, null)
+                    }
+                }
+            }
+        }
+        AsyncFunction("retrainExtractionModels") { records: String, promise: Promise ->
+            operate(promise) {
+                it.retrainExtractionModels(records) { error, result ->
+                    if (error ==
+                        null
+                    ) {
+                        promise.resolve(result)
+                    } else {
+                        promise.reject(error, error, null)
+                    }
+                }
+            }
+        }
         OnActivityEntersBackground {
             central?.let { manager -> manager.handler.post { manager.backgroundExtraction() } }
         }

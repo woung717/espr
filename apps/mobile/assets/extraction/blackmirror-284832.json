@@ -1,0 +1,2518 @@
+{
+  "summary": {
+    "id": "imported-blackmirror-284832",
+    "source": {
+      "app": "Blackmirror",
+      "recordId": "284832",
+      "name": "Untitled espresso record 14:44",
+      "temperatureC": 93.0,
+      "createdAtAsReturned": "2026-11-11 11:44:39",
+      "reportedDurationMs": 35000.0
+    },
+    "startedAt": "2026-11-11T03:43:01.000Z",
+    "machineId": "imported-blackmirror-284832-machine-unknown",
+    "scaleId": "imported-blackmirror-284832-scale-unknown",
+    "machineModel": "unknown",
+    "scaleModel": "unknown",
+    "doseGrams": null,
+    "targetGrams": null,
+    "mode": null,
+    "phase": "completed",
+    "durationMs": 35300,
+    "weightGrams": 50.4,
+    "finalGrams": 50.4,
+    "controlFlow": null,
+    "predictedFinalGrams": null,
+    "stopConfirmed": false,
+    "model": {
+      "version": 6,
+      "coefficients": [],
+      "covariance": [],
+      "learnedShots": 0
+    },
+    "modelKey": "imported-blackmirror-284832",
+    "learningApplied": false,
+    "sampleCount": 353
+  },
+  "samples": [
+    {
+      "elapsedMs": 100,
+      "weightGrams": 0.0,
+      "reportedFlow": 0.0,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 200,
+      "weightGrams": 0.0,
+      "reportedFlow": 0.0,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 300,
+      "weightGrams": 0.0,
+      "reportedFlow": 0.0,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 400,
+      "weightGrams": 0.0,
+      "reportedFlow": 0.0,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 500,
+      "weightGrams": 0.0,
+      "reportedFlow": 0.0,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 600,
+      "weightGrams": 0.0,
+      "reportedFlow": 0.0,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 700,
+      "weightGrams": 0.0,
+      "reportedFlow": 0.0,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 800,
+      "weightGrams": 0.0,
+      "reportedFlow": 0.0,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 900,
+      "weightGrams": 0.0,
+      "reportedFlow": 0.0,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 1000,
+      "weightGrams": 1.1,
+      "reportedFlow": 1.1,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 1100,
+      "weightGrams": 1.2,
+      "reportedFlow": 1.2,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 1200,
+      "weightGrams": 1.3,
+      "reportedFlow": 1.3,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 1300,
+      "weightGrams": 1.5,
+      "reportedFlow": 1.4,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 1400,
+      "weightGrams": 2.2,
+      "reportedFlow": 2.2,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 1500,
+      "weightGrams": 2.4,
+      "reportedFlow": 2.3,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 1600,
+      "weightGrams": 2.4,
+      "reportedFlow": 2.4,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 1700,
+      "weightGrams": 2.5,
+      "reportedFlow": 2.3,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 1800,
+      "weightGrams": 3.4,
+      "reportedFlow": 3.0,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 1900,
+      "weightGrams": 3.6,
+      "reportedFlow": 3.1,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 2000,
+      "weightGrams": 3.6,
+      "reportedFlow": 2.5,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 2100,
+      "weightGrams": 3.8,
+      "reportedFlow": 2.6,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 2200,
+      "weightGrams": 4.4,
+      "reportedFlow": 3.1,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 2300,
+      "weightGrams": 4.6,
+      "reportedFlow": 3.2,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 2400,
+      "weightGrams": 4.7,
+      "reportedFlow": 2.4,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 2500,
+      "weightGrams": 5.3,
+      "reportedFlow": 3.0,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 2600,
+      "weightGrams": 6.2,
+      "reportedFlow": 3.0,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 2700,
+      "weightGrams": 6.4,
+      "reportedFlow": 3.9,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 2800,
+      "weightGrams": 6.4,
+      "reportedFlow": 3.0,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 2900,
+      "weightGrams": 6.4,
+      "reportedFlow": 2.8,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 3000,
+      "weightGrams": 6.5,
+      "reportedFlow": 2.8,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 3100,
+      "weightGrams": 6.7,
+      "reportedFlow": 2.9,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 3200,
+      "weightGrams": 7.7,
+      "reportedFlow": 3.1,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 3300,
+      "weightGrams": 7.7,
+      "reportedFlow": 3.1,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 3400,
+      "weightGrams": 8.5,
+      "reportedFlow": 3.9,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 3500,
+      "weightGrams": 8.6,
+      "reportedFlow": 3.3,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 3600,
+      "weightGrams": 8.7,
+      "reportedFlow": 3.3,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 3700,
+      "weightGrams": 8.8,
+      "reportedFlow": 2.4,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 3800,
+      "weightGrams": 9.0,
+      "reportedFlow": 2.6,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 3900,
+      "weightGrams": 9.9,
+      "reportedFlow": 3.3,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 4000,
+      "weightGrams": 10.0,
+      "reportedFlow": 3.6,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 4100,
+      "weightGrams": 10.1,
+      "reportedFlow": 3.3,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 4200,
+      "weightGrams": 10.3,
+      "reportedFlow": 2.8,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 4300,
+      "weightGrams": 11.3,
+      "reportedFlow": 2.7,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 4400,
+      "weightGrams": 11.4,
+      "reportedFlow": 2.9,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 4500,
+      "weightGrams": 11.5,
+      "reportedFlow": 2.9,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 4600,
+      "weightGrams": 11.5,
+      "reportedFlow": 2.8,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 4700,
+      "weightGrams": 12.4,
+      "reportedFlow": 2.8,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 4800,
+      "weightGrams": 12.5,
+      "reportedFlow": 3.5,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 4900,
+      "weightGrams": 12.6,
+      "reportedFlow": 2.9,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 5000,
+      "weightGrams": 12.7,
+      "reportedFlow": 2.7,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 5100,
+      "weightGrams": 13.0,
+      "reportedFlow": 3.0,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 5200,
+      "weightGrams": 13.8,
+      "reportedFlow": 3.5,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 5300,
+      "weightGrams": 14.0,
+      "reportedFlow": 3.6,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 5400,
+      "weightGrams": 14.0,
+      "reportedFlow": 2.6,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 5500,
+      "weightGrams": 14.2,
+      "reportedFlow": 2.7,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 5600,
+      "weightGrams": 15.2,
+      "reportedFlow": 3.5,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 5700,
+      "weightGrams": 15.2,
+      "reportedFlow": 3.6,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 5800,
+      "weightGrams": 15.3,
+      "reportedFlow": 2.7,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 5900,
+      "weightGrams": 15.4,
+      "reportedFlow": 2.8,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 6000,
+      "weightGrams": 16.3,
+      "reportedFlow": 3.4,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 6100,
+      "weightGrams": 16.3,
+      "reportedFlow": 3.3,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 6200,
+      "weightGrams": 16.4,
+      "reportedFlow": 2.6,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 6300,
+      "weightGrams": 16.5,
+      "reportedFlow": 2.5,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 6400,
+      "weightGrams": 17.5,
+      "reportedFlow": 3.5,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 6500,
+      "weightGrams": 17.6,
+      "reportedFlow": 3.4,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 6600,
+      "weightGrams": 17.7,
+      "reportedFlow": 2.7,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 6700,
+      "weightGrams": 17.7,
+      "reportedFlow": 2.5,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 6800,
+      "weightGrams": 18.6,
+      "reportedFlow": 3.4,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 6900,
+      "weightGrams": 18.7,
+      "reportedFlow": 3.3,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 7000,
+      "weightGrams": 18.8,
+      "reportedFlow": 2.7,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 7100,
+      "weightGrams": 18.9,
+      "reportedFlow": 2.6,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 7200,
+      "weightGrams": 19.8,
+      "reportedFlow": 3.4,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 7300,
+      "weightGrams": 20.0,
+      "reportedFlow": 3.5,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 7400,
+      "weightGrams": 20.0,
+      "reportedFlow": 2.5,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 7500,
+      "weightGrams": 20.1,
+      "reportedFlow": 2.4,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 7600,
+      "weightGrams": 20.9,
+      "reportedFlow": 3.2,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 7700,
+      "weightGrams": 21.1,
+      "reportedFlow": 3.4,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 7800,
+      "weightGrams": 21.2,
+      "reportedFlow": 2.6,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 7900,
+      "weightGrams": 21.2,
+      "reportedFlow": 2.5,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 8000,
+      "weightGrams": 21.3,
+      "reportedFlow": 2.5,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 8100,
+      "weightGrams": 21.6,
+      "reportedFlow": 2.7,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 8200,
+      "weightGrams": 21.8,
+      "reportedFlow": 2.0,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 8300,
+      "weightGrams": 22.2,
+      "reportedFlow": 2.2,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 8400,
+      "weightGrams": 23.1,
+      "reportedFlow": 3.1,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 8500,
+      "weightGrams": 23.3,
+      "reportedFlow": 3.3,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 8600,
+      "weightGrams": 23.3,
+      "reportedFlow": 2.4,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 8700,
+      "weightGrams": 23.3,
+      "reportedFlow": 2.2,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 8800,
+      "weightGrams": 24.4,
+      "reportedFlow": 3.0,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 8900,
+      "weightGrams": 24.5,
+      "reportedFlow": 3.3,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 9000,
+      "weightGrams": 24.5,
+      "reportedFlow": 3.2,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 9100,
+      "weightGrams": 24.6,
+      "reportedFlow": 3.0,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 9200,
+      "weightGrams": 24.8,
+      "reportedFlow": 2.9,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 9300,
+      "weightGrams": 25.0,
+      "reportedFlow": 2.8,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 9400,
+      "weightGrams": 25.4,
+      "reportedFlow": 2.1,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 9500,
+      "weightGrams": 25.6,
+      "reportedFlow": 2.3,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 9600,
+      "weightGrams": 26.8,
+      "reportedFlow": 3.5,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 9700,
+      "weightGrams": 26.8,
+      "reportedFlow": 3.5,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 9800,
+      "weightGrams": 26.8,
+      "reportedFlow": 2.6,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 9900,
+      "weightGrams": 26.8,
+      "reportedFlow": 2.3,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 10000,
+      "weightGrams": 27.0,
+      "reportedFlow": 2.5,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 10100,
+      "weightGrams": 27.8,
+      "reportedFlow": 3.2,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 10200,
+      "weightGrams": 28.0,
+      "reportedFlow": 3.3,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 10300,
+      "weightGrams": 28.1,
+      "reportedFlow": 3.0,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 10400,
+      "weightGrams": 28.2,
+      "reportedFlow": 3.0,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 10500,
+      "weightGrams": 29.4,
+      "reportedFlow": 3.6,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 10600,
+      "weightGrams": 29.4,
+      "reportedFlow": 2.6,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 10700,
+      "weightGrams": 29.4,
+      "reportedFlow": 2.6,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 10800,
+      "weightGrams": 29.4,
+      "reportedFlow": 2.6,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 10900,
+      "weightGrams": 30.3,
+      "reportedFlow": 3.3,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 11000,
+      "weightGrams": 30.3,
+      "reportedFlow": 3.3,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 11100,
+      "weightGrams": 30.4,
+      "reportedFlow": 2.6,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 11200,
+      "weightGrams": 30.5,
+      "reportedFlow": 2.5,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 11300,
+      "weightGrams": 31.3,
+      "reportedFlow": 3.3,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 11400,
+      "weightGrams": 31.4,
+      "reportedFlow": 3.2,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 11500,
+      "weightGrams": 31.4,
+      "reportedFlow": 2.2,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 11600,
+      "weightGrams": 32.2,
+      "reportedFlow": 2.8,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 11700,
+      "weightGrams": 32.3,
+      "reportedFlow": 2.9,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 11800,
+      "weightGrams": 32.5,
+      "reportedFlow": 3.0,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 11900,
+      "weightGrams": 32.6,
+      "reportedFlow": 2.5,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 12000,
+      "weightGrams": 33.5,
+      "reportedFlow": 3.0,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 12100,
+      "weightGrams": 33.5,
+      "reportedFlow": 3.1,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 12200,
+      "weightGrams": 33.6,
+      "reportedFlow": 3.1,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 12300,
+      "weightGrams": 33.8,
+      "reportedFlow": 2.5,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 12400,
+      "weightGrams": 34.1,
+      "reportedFlow": 2.5,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 12500,
+      "weightGrams": 34.3,
+      "reportedFlow": 2.9,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 12600,
+      "weightGrams": 34.6,
+      "reportedFlow": 2.4,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 12700,
+      "weightGrams": 34.8,
+      "reportedFlow": 2.5,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 12800,
+      "weightGrams": 35.7,
+      "reportedFlow": 3.3,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 12900,
+      "weightGrams": 35.7,
+      "reportedFlow": 3.1,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 13000,
+      "weightGrams": 35.9,
+      "reportedFlow": 2.6,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 13100,
+      "weightGrams": 36.0,
+      "reportedFlow": 2.5,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 13200,
+      "weightGrams": 36.9,
+      "reportedFlow": 3.3,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 13300,
+      "weightGrams": 37.0,
+      "reportedFlow": 3.1,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 13400,
+      "weightGrams": 37.6,
+      "reportedFlow": 3.7,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 13500,
+      "weightGrams": 37.8,
+      "reportedFlow": 3.5,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 13600,
+      "weightGrams": 37.8,
+      "reportedFlow": 3.2,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 13700,
+      "weightGrams": 38.0,
+      "reportedFlow": 3.1,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 13800,
+      "weightGrams": 38.2,
+      "reportedFlow": 2.5,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 13900,
+      "weightGrams": 39.1,
+      "reportedFlow": 2.7,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 14000,
+      "weightGrams": 39.3,
+      "reportedFlow": 3.4,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 14100,
+      "weightGrams": 39.4,
+      "reportedFlow": 3.4,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 14200,
+      "weightGrams": 39.5,
+      "reportedFlow": 2.6,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 14300,
+      "weightGrams": 39.8,
+      "reportedFlow": 2.9,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 14400,
+      "weightGrams": 40.5,
+      "reportedFlow": 2.9,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 14500,
+      "weightGrams": 40.7,
+      "reportedFlow": 2.9,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 14600,
+      "weightGrams": 40.8,
+      "reportedFlow": 3.0,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 14700,
+      "weightGrams": 41.0,
+      "reportedFlow": 3.1,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 14800,
+      "weightGrams": 41.9,
+      "reportedFlow": 3.6,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 14900,
+      "weightGrams": 42.0,
+      "reportedFlow": 3.6,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 15000,
+      "weightGrams": 42.1,
+      "reportedFlow": 2.7,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 15100,
+      "weightGrams": 42.2,
+      "reportedFlow": 2.8,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 15200,
+      "weightGrams": 43.0,
+      "reportedFlow": 3.4,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 15300,
+      "weightGrams": 43.1,
+      "reportedFlow": 3.3,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 15400,
+      "weightGrams": 43.3,
+      "reportedFlow": 2.7,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 15500,
+      "weightGrams": 44.0,
+      "reportedFlow": 3.3,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 15600,
+      "weightGrams": 44.3,
+      "reportedFlow": 3.4,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 15700,
+      "weightGrams": 44.3,
+      "reportedFlow": 3.3,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 15800,
+      "weightGrams": 44.5,
+      "reportedFlow": 2.7,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 15900,
+      "weightGrams": 45.2,
+      "reportedFlow": 3.2,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 16000,
+      "weightGrams": 45.4,
+      "reportedFlow": 3.4,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 16100,
+      "weightGrams": 45.4,
+      "reportedFlow": 3.2,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 16200,
+      "weightGrams": 45.5,
+      "reportedFlow": 2.6,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 16300,
+      "weightGrams": 45.7,
+      "reportedFlow": 2.5,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 16400,
+      "weightGrams": 45.9,
+      "reportedFlow": 2.7,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 16500,
+      "weightGrams": 46.2,
+      "reportedFlow": 2.0,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 16600,
+      "weightGrams": 46.3,
+      "reportedFlow": 2.1,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 16700,
+      "weightGrams": 46.5,
+      "reportedFlow": 2.1,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 16800,
+      "weightGrams": 46.5,
+      "reportedFlow": 2.0,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 16900,
+      "weightGrams": 46.7,
+      "reportedFlow": 1.4,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 17000,
+      "weightGrams": 46.8,
+      "reportedFlow": 1.4,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 17100,
+      "weightGrams": 46.9,
+      "reportedFlow": 1.5,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 17200,
+      "weightGrams": 47.0,
+      "reportedFlow": 1.5,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 17300,
+      "weightGrams": 47.0,
+      "reportedFlow": 1.4,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 17400,
+      "weightGrams": 47.1,
+      "reportedFlow": 1.2,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 17500,
+      "weightGrams": 47.1,
+      "reportedFlow": 1.1,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 17600,
+      "weightGrams": 47.2,
+      "reportedFlow": 0.9,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 17700,
+      "weightGrams": 47.2,
+      "reportedFlow": 0.8,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 17800,
+      "weightGrams": 47.4,
+      "reportedFlow": 0.9,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 17900,
+      "weightGrams": 47.4,
+      "reportedFlow": 0.8,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 18000,
+      "weightGrams": 47.5,
+      "reportedFlow": 0.6,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 18100,
+      "weightGrams": 47.7,
+      "reportedFlow": 0.8,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 18200,
+      "weightGrams": 47.8,
+      "reportedFlow": 0.7,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 18300,
+      "weightGrams": 47.8,
+      "reportedFlow": 0.8,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 18400,
+      "weightGrams": 47.8,
+      "reportedFlow": 0.7,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 18500,
+      "weightGrams": 47.8,
+      "reportedFlow": 0.7,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 18600,
+      "weightGrams": 47.9,
+      "reportedFlow": 0.7,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 18700,
+      "weightGrams": 48.0,
+      "reportedFlow": 0.8,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 18800,
+      "weightGrams": 48.0,
+      "reportedFlow": 0.6,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 18900,
+      "weightGrams": 48.1,
+      "reportedFlow": 0.7,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 19000,
+      "weightGrams": 48.1,
+      "reportedFlow": 0.7,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 19100,
+      "weightGrams": 48.1,
+      "reportedFlow": 0.4,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 19200,
+      "weightGrams": 48.2,
+      "reportedFlow": 0.5,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 19300,
+      "weightGrams": 48.2,
+      "reportedFlow": 0.4,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 19400,
+      "weightGrams": 48.2,
+      "reportedFlow": 0.4,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 19500,
+      "weightGrams": 48.2,
+      "reportedFlow": 0.4,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 19600,
+      "weightGrams": 48.2,
+      "reportedFlow": 0.3,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 19700,
+      "weightGrams": 48.3,
+      "reportedFlow": 0.3,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 19800,
+      "weightGrams": 48.3,
+      "reportedFlow": 0.3,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 19900,
+      "weightGrams": 48.5,
+      "reportedFlow": 0.4,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 20000,
+      "weightGrams": 48.5,
+      "reportedFlow": 0.4,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 20100,
+      "weightGrams": 48.5,
+      "reportedFlow": 0.4,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 20200,
+      "weightGrams": 48.5,
+      "reportedFlow": 0.3,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 20300,
+      "weightGrams": 48.6,
+      "reportedFlow": 0.4,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 20400,
+      "weightGrams": 48.6,
+      "reportedFlow": 0.4,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 20500,
+      "weightGrams": 48.6,
+      "reportedFlow": 0.4,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 20600,
+      "weightGrams": 48.6,
+      "reportedFlow": 0.4,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 20700,
+      "weightGrams": 48.7,
+      "reportedFlow": 0.4,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 20800,
+      "weightGrams": 48.7,
+      "reportedFlow": 0.4,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 20900,
+      "weightGrams": 48.7,
+      "reportedFlow": 0.2,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 21000,
+      "weightGrams": 48.8,
+      "reportedFlow": 0.2,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 21100,
+      "weightGrams": 48.8,
+      "reportedFlow": 0.3,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 21200,
+      "weightGrams": 48.8,
+      "reportedFlow": 0.3,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 21300,
+      "weightGrams": 48.9,
+      "reportedFlow": 0.3,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 21400,
+      "weightGrams": 48.9,
+      "reportedFlow": 0.3,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 21500,
+      "weightGrams": 48.9,
+      "reportedFlow": 0.3,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 21600,
+      "weightGrams": 48.9,
+      "reportedFlow": 0.3,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 21700,
+      "weightGrams": 48.9,
+      "reportedFlow": 0.2,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 21800,
+      "weightGrams": 48.9,
+      "reportedFlow": 0.2,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 21900,
+      "weightGrams": 48.9,
+      "reportedFlow": 0.2,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 22000,
+      "weightGrams": 48.9,
+      "reportedFlow": 0.2,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 22100,
+      "weightGrams": 48.9,
+      "reportedFlow": 0.1,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 22200,
+      "weightGrams": 49.1,
+      "reportedFlow": 0.3,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 22300,
+      "weightGrams": 49.1,
+      "reportedFlow": 0.2,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 22400,
+      "weightGrams": 49.1,
+      "reportedFlow": 0.2,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 22500,
+      "weightGrams": 49.2,
+      "reportedFlow": 0.2,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 22600,
+      "weightGrams": 49.2,
+      "reportedFlow": 0.3,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 22700,
+      "weightGrams": 49.2,
+      "reportedFlow": 0.3,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 22800,
+      "weightGrams": 49.2,
+      "reportedFlow": 0.3,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 22900,
+      "weightGrams": 49.2,
+      "reportedFlow": 0.3,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 23000,
+      "weightGrams": 49.2,
+      "reportedFlow": 0.3,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 23100,
+      "weightGrams": 49.3,
+      "reportedFlow": 0.4,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 23200,
+      "weightGrams": 49.3,
+      "reportedFlow": 0.2,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 23300,
+      "weightGrams": 49.3,
+      "reportedFlow": 0.2,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 23400,
+      "weightGrams": 49.3,
+      "reportedFlow": 0.2,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 23500,
+      "weightGrams": 49.3,
+      "reportedFlow": 0.2,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 23600,
+      "weightGrams": 49.3,
+      "reportedFlow": 0.1,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 23700,
+      "weightGrams": 49.3,
+      "reportedFlow": 0.1,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 23800,
+      "weightGrams": 49.3,
+      "reportedFlow": 0.1,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 23900,
+      "weightGrams": 49.3,
+      "reportedFlow": 0.1,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 24000,
+      "weightGrams": 49.3,
+      "reportedFlow": 0.1,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 24100,
+      "weightGrams": 49.4,
+      "reportedFlow": 0.1,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 24200,
+      "weightGrams": 49.4,
+      "reportedFlow": 0.1,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 24300,
+      "weightGrams": 49.4,
+      "reportedFlow": 0.1,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 24400,
+      "weightGrams": 49.5,
+      "reportedFlow": 0.2,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 24500,
+      "weightGrams": 49.5,
+      "reportedFlow": 0.2,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 24600,
+      "weightGrams": 49.5,
+      "reportedFlow": 0.2,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 24700,
+      "weightGrams": 49.5,
+      "reportedFlow": 0.2,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 24800,
+      "weightGrams": 49.6,
+      "reportedFlow": 0.2,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 24900,
+      "weightGrams": 49.6,
+      "reportedFlow": 0.3,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 25000,
+      "weightGrams": 49.6,
+      "reportedFlow": 0.3,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 25100,
+      "weightGrams": 49.6,
+      "reportedFlow": 0.2,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 25200,
+      "weightGrams": 49.6,
+      "reportedFlow": 0.2,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 25300,
+      "weightGrams": 49.6,
+      "reportedFlow": 0.2,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 25400,
+      "weightGrams": 49.6,
+      "reportedFlow": 0.1,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 25500,
+      "weightGrams": 49.7,
+      "reportedFlow": 0.2,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 25600,
+      "weightGrams": 49.7,
+      "reportedFlow": 0.2,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 25700,
+      "weightGrams": 49.7,
+      "reportedFlow": 0.2,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 25800,
+      "weightGrams": 49.7,
+      "reportedFlow": 0.2,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 25900,
+      "weightGrams": 49.7,
+      "reportedFlow": 0.1,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 26000,
+      "weightGrams": 49.7,
+      "reportedFlow": 0.1,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 26100,
+      "weightGrams": 49.7,
+      "reportedFlow": 0.1,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 26200,
+      "weightGrams": 49.7,
+      "reportedFlow": 0.1,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 26300,
+      "weightGrams": 49.7,
+      "reportedFlow": 0.1,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 26400,
+      "weightGrams": 49.7,
+      "reportedFlow": 0.1,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 26500,
+      "weightGrams": 49.7,
+      "reportedFlow": 0.0,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 26600,
+      "weightGrams": 49.7,
+      "reportedFlow": 0.0,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 26700,
+      "weightGrams": 49.8,
+      "reportedFlow": 0.1,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 26800,
+      "weightGrams": 49.8,
+      "reportedFlow": 0.1,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 26900,
+      "weightGrams": 49.9,
+      "reportedFlow": 0.2,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 27000,
+      "weightGrams": 49.9,
+      "reportedFlow": 0.2,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 27100,
+      "weightGrams": 49.9,
+      "reportedFlow": 0.2,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 27200,
+      "weightGrams": 49.9,
+      "reportedFlow": 0.2,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 27300,
+      "weightGrams": 49.9,
+      "reportedFlow": 0.2,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 27400,
+      "weightGrams": 49.9,
+      "reportedFlow": 0.2,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 27500,
+      "weightGrams": 49.9,
+      "reportedFlow": 0.2,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 27600,
+      "weightGrams": 49.9,
+      "reportedFlow": 0.2,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 27700,
+      "weightGrams": 49.9,
+      "reportedFlow": 0.1,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 27800,
+      "weightGrams": 49.9,
+      "reportedFlow": 0.1,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 27900,
+      "weightGrams": 49.9,
+      "reportedFlow": 0.0,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 28000,
+      "weightGrams": 49.9,
+      "reportedFlow": 0.0,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 28100,
+      "weightGrams": 49.9,
+      "reportedFlow": 0.0,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 28200,
+      "weightGrams": 49.9,
+      "reportedFlow": 0.0,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 28300,
+      "weightGrams": 49.9,
+      "reportedFlow": 0.0,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 28400,
+      "weightGrams": 49.9,
+      "reportedFlow": 0.0,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 28500,
+      "weightGrams": 49.9,
+      "reportedFlow": 0.0,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 28600,
+      "weightGrams": 49.9,
+      "reportedFlow": 0.0,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 28700,
+      "weightGrams": 49.9,
+      "reportedFlow": 0.0,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 28800,
+      "weightGrams": 49.9,
+      "reportedFlow": 0.0,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 28900,
+      "weightGrams": 49.9,
+      "reportedFlow": 0.0,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 29000,
+      "weightGrams": 49.9,
+      "reportedFlow": 0.0,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 29100,
+      "weightGrams": 49.9,
+      "reportedFlow": 0.0,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 29200,
+      "weightGrams": 50.0,
+      "reportedFlow": 0.1,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 29300,
+      "weightGrams": 50.0,
+      "reportedFlow": 0.1,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 29400,
+      "weightGrams": 50.0,
+      "reportedFlow": 0.1,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 29500,
+      "weightGrams": 50.0,
+      "reportedFlow": 0.1,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 29600,
+      "weightGrams": 50.0,
+      "reportedFlow": 0.1,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 29700,
+      "weightGrams": 50.0,
+      "reportedFlow": 0.1,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 29800,
+      "weightGrams": 50.0,
+      "reportedFlow": 0.1,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 29900,
+      "weightGrams": 50.0,
+      "reportedFlow": 0.1,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 30000,
+      "weightGrams": 50.1,
+      "reportedFlow": 0.2,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 30100,
+      "weightGrams": 50.1,
+      "reportedFlow": 0.2,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 30200,
+      "weightGrams": 50.1,
+      "reportedFlow": 0.1,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 30300,
+      "weightGrams": 50.1,
+      "reportedFlow": 0.1,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 30400,
+      "weightGrams": 50.1,
+      "reportedFlow": 0.1,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 30500,
+      "weightGrams": 50.1,
+      "reportedFlow": 0.1,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 30600,
+      "weightGrams": 50.1,
+      "reportedFlow": 0.1,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 30700,
+      "weightGrams": 50.1,
+      "reportedFlow": 0.1,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 30800,
+      "weightGrams": 50.1,
+      "reportedFlow": 0.1,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 30900,
+      "weightGrams": 50.1,
+      "reportedFlow": 0.1,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 31000,
+      "weightGrams": 50.1,
+      "reportedFlow": 0.0,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 31100,
+      "weightGrams": 50.1,
+      "reportedFlow": 0.0,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 31200,
+      "weightGrams": 50.1,
+      "reportedFlow": 0.0,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 31300,
+      "weightGrams": 50.1,
+      "reportedFlow": 0.0,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 31400,
+      "weightGrams": 50.1,
+      "reportedFlow": 0.0,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 31500,
+      "weightGrams": 50.2,
+      "reportedFlow": 0.1,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 31600,
+      "weightGrams": 50.2,
+      "reportedFlow": 0.1,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 31700,
+      "weightGrams": 50.2,
+      "reportedFlow": 0.1,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 31800,
+      "weightGrams": 50.2,
+      "reportedFlow": 0.1,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 31900,
+      "weightGrams": 50.2,
+      "reportedFlow": 0.1,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 32000,
+      "weightGrams": 50.2,
+      "reportedFlow": 0.1,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 32100,
+      "weightGrams": 50.2,
+      "reportedFlow": 0.1,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 32200,
+      "weightGrams": 50.2,
+      "reportedFlow": 0.1,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 32300,
+      "weightGrams": 50.2,
+      "reportedFlow": 0.1,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 32400,
+      "weightGrams": 50.2,
+      "reportedFlow": 0.1,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 32500,
+      "weightGrams": 50.2,
+      "reportedFlow": 0.0,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 32600,
+      "weightGrams": 50.2,
+      "reportedFlow": 0.0,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 32700,
+      "weightGrams": 50.4,
+      "reportedFlow": 0.2,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 32800,
+      "weightGrams": 50.4,
+      "reportedFlow": 0.2,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 32900,
+      "weightGrams": 50.4,
+      "reportedFlow": 0.2,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 33000,
+      "weightGrams": 50.4,
+      "reportedFlow": 0.2,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 33100,
+      "weightGrams": 50.4,
+      "reportedFlow": 0.2,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 33200,
+      "weightGrams": 50.4,
+      "reportedFlow": 0.2,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 33300,
+      "weightGrams": 50.4,
+      "reportedFlow": 0.2,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 33400,
+      "weightGrams": 50.4,
+      "reportedFlow": 0.2,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 33500,
+      "weightGrams": 50.4,
+      "reportedFlow": 0.2,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 33600,
+      "weightGrams": 50.4,
+      "reportedFlow": 0.2,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 33700,
+      "weightGrams": 50.4,
+      "reportedFlow": 0.0,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 33800,
+      "weightGrams": 50.4,
+      "reportedFlow": 0.0,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 33900,
+      "weightGrams": 50.4,
+      "reportedFlow": 0.0,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 34000,
+      "weightGrams": 50.4,
+      "reportedFlow": 0.0,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 34100,
+      "weightGrams": 50.4,
+      "reportedFlow": 0.0,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 34200,
+      "weightGrams": 50.4,
+      "reportedFlow": 0.0,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 34300,
+      "weightGrams": 50.4,
+      "reportedFlow": 0.0,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 34400,
+      "weightGrams": 50.4,
+      "reportedFlow": 0.0,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 34500,
+      "weightGrams": 50.4,
+      "reportedFlow": 0.0,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 34600,
+      "weightGrams": 50.4,
+      "reportedFlow": 0.0,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 34700,
+      "weightGrams": 50.4,
+      "reportedFlow": 0.0,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 34800,
+      "weightGrams": 50.4,
+      "reportedFlow": 0.0,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 34900,
+      "weightGrams": 50.4,
+      "reportedFlow": 0.0,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 35000,
+      "weightGrams": 50.4,
+      "reportedFlow": 0.0,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 35100,
+      "weightGrams": 50.4,
+      "reportedFlow": 0.0,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 35200,
+      "weightGrams": 50.4,
+      "reportedFlow": 0.0,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    },
+    {
+      "elapsedMs": 35300,
+      "weightGrams": 50.4,
+      "reportedFlow": 0.0,
+      "controlFlow": null,
+      "predictedFinalGrams": null
+    }
+  ],
+  "rawSamples": [],
+  "machineSamples": [],
+  "events": [
+    {
+      "elapsedMs": 0,
+      "type": "imported:Blackmirror:284832:stopCommandUnknown"
+    }
+  ]
+}

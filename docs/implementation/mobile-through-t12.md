@@ -18,7 +18,7 @@ The starting commit was `26bcc63`. It includes the React Native Gradle plugin Fo
 
 ## Implementation boundaries
 
-All wire commands, decoding, model checks, and protocol queues remain in `drivers/`. Native code accepts the driver's GATT profile and handles OS callbacks, pairing, characteristic reads, writes and notifications. Native code does not parse device protocols. Legacy opening waits for its information-characteristic discovery as well as indication readiness on iOS.
+All wire commands, decoding, model checks, and protocol queues remain in `apps/drivers/`. Native code accepts the driver's GATT profile and handles OS callbacks, pairing, characteristic reads, writes and notifications. Native code does not parse device protocols. Legacy opening waits for its information-characteristic discovery as well as indication readiness on iOS.
 
 PCM operation status is distinct from command transport completion. A failed or uncertain start/stop leaves equipment changes blocked. Persisted running/uncertain sessions reopen with direct-device-check guidance. Only a fresh standby/completion report releases the lock. Recovery never replays a start, temperature write, or appointment. A subsequent user-requested update adds automatic connection of saved selections on launch, foreground return and Bluetooth availability, plus bounded reconnect attempts. See the registration follow-up record.
 

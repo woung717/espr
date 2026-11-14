@@ -1,0 +1,68 @@
+{
+  "provenance": "synthetic, calculated from static builder; no captured packets",
+  "vectors": [
+    {
+      "name": "queryBattery",
+      "op": 2,
+      "command": 5,
+      "payload": "",
+      "frame": "a5 5a 02 05 00 00 5a 51"
+    },
+    {
+      "name": "queryModel",
+      "op": 2,
+      "command": 19,
+      "payload": "",
+      "frame": "a5 5a 02 13 00 00 9e b0"
+    },
+    {
+      "name": "queryUnit",
+      "op": 2,
+      "command": 6,
+      "payload": "",
+      "frame": "a5 5a 02 06 00 00 5a a1"
+    },
+    {
+      "name": "startTimer",
+      "op": 3,
+      "command": 2,
+      "payload": "01",
+      "frame": "a5 5a 03 02 00 01 01 18 67"
+    },
+    {
+      "name": "pauseTimer",
+      "op": 3,
+      "command": 2,
+      "payload": "02",
+      "frame": "a5 5a 03 02 00 01 02 19 27"
+    },
+    {
+      "name": "resetTimer",
+      "op": 3,
+      "command": 2,
+      "payload": "03",
+      "frame": "a5 5a 03 02 00 01 03 d9 e6"
+    },
+    {
+      "name": "tare",
+      "op": 3,
+      "command": 13,
+      "payload": "00 00",
+      "frame": "a5 5a 03 0d 00 02 00 00 7b fc"
+    },
+    {
+      "name": "espressoWait",
+      "op": 3,
+      "command": 8,
+      "payload": "03 01",
+      "frame": "a5 5a 03 08 00 02 03 01 4b f1"
+    },
+    {
+      "name": "unitGrams",
+      "op": 3,
+      "command": 6,
+      "payload": "00",
+      "frame": "a5 5a 03 06 00 01 00 e8 a7"
+    }
+  ]
+}

@@ -124,8 +124,8 @@ Existing drivers have fake-transport and type-level validation. Native builds, r
 ## 11. Sources and Decision Record
 
 - [Published specification](https://github.com/woung717/espr/issues/1)
-- [HappyGo PCM driver](../../drivers/happygo-ble/README.md)
-- [Black Mirror driver](../../drivers/blackmirror-ble/README.md)
+- [HappyGo PCM driver](../../apps/drivers/happygo-ble/README.md)
+- [Black Mirror driver](../../apps/drivers/blackmirror-ble/README.md)
 - [Android background BLE](https://developer.android.com/develop/connectivity/bluetooth/ble/background)
 - [Apple background processing](https://developer.apple.com/library/archive/documentation/NetworkingInternetWeb/Conceptual/CoreBluetooth_concepts/CoreBluetoothBackgroundProcessingForIOSApps/PerformingTasksWhileYourAppIsInTheBackground.html)
 - [Apple BLE restoration/relaunch rules](https://developer.apple.com/documentation/technotes/tn3115-bluetooth-state-restoration-app-relaunch-rules)

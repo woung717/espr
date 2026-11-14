@@ -37,6 +37,12 @@ function nativeSession(initial?: Partial<SessionSnapshot>) {
     ...initial,
   }
   const session: DeviceSession = {
+    deleteExtractionRecord: jest.fn(async () => {}),
+    retrainExtractionModels: jest.fn(async () => ({
+      trainedShots: 0,
+      modelCount: 0,
+      excludedShots: 0,
+    })),
     startAutomaticExtraction: jest.fn(async () => {}),
     stopAutomaticExtraction: jest.fn(async () => {}),
     suspendAutomaticExtraction: jest.fn(async () => {}),
@@ -1406,13 +1412,13 @@ test("automatic extraction responds to connection changes without losing the ent
   expect(view.getByTestId("automatic-connection-placeholder")).toBeTruthy()
   bridge.emit({ devices: connectedExtractionDevices })
   expect(view.queryByTestId("automatic-connection-placeholder")).toBeNull()
-  fireEvent.changeText(view.getByDisplayValue("18"), "20")
+  fireEvent.changeText(view.getByDisplayValue("18.0"), "20")
   bridge.emit({ devices: connectedExtractionDevices.map((d) => ({ ...d, state: "disconnected" })) })
   expect(view.getByTestId("automatic-connection-placeholder")).toBeTruthy()
   expect(view.queryByText("Dose (g)")).toBeNull()
   bridge.emit({ devices: connectedExtractionDevices })
   expect(view.getByDisplayValue("20")).toBeTruthy()
-  expect(view.getByDisplayValue("40")).toBeTruthy()
+  expect(view.getByDisplayValue("40.0")).toBeTruthy()
   fireEvent.changeText(view.getByDisplayValue("20"), "18")
 })
 
@@ -1445,9 +1451,9 @@ test("the automatic extraction tab starts with selected equipment and preserves 
   await act(async () => {})
   fireEvent.press(view.getByRole("tab", { name: "Automatic extraction" }))
   await view.findByText("Target yield (g)")
-  fireEvent.changeText(view.getByDisplayValue("18"), "20")
-  expect(view.getByDisplayValue("40")).toBeTruthy()
-  fireEvent.changeText(view.getByDisplayValue("40"), "42")
+  fireEvent.changeText(view.getByDisplayValue("18.0"), "20")
+  expect(view.getByDisplayValue("40.0")).toBeTruthy()
+  fireEvent.changeText(view.getByDisplayValue("40.0"), "42")
   fireEvent.press(view.getByText("Start extraction"))
   await waitFor(() =>
     expect(bridge.session.startAutomaticExtraction).toHaveBeenCalledWith(
@@ -1456,7 +1462,7 @@ test("the automatic extraction tab starts with selected equipment and preserves 
         scaleId: "scale",
         doseGrams: 20,
         targetGrams: 42,
-        mode: "onlyExtraction",
+        mode: "hotExtraction",
       }),
     ),
   )
@@ -1534,7 +1540,7 @@ test("automatic extraction renders live yield, flow and curves without waiting f
   })
   expect(view.getByText("4.1 g")).toBeTruthy()
   expect(view.getByText("3.1 g/s")).toBeTruthy()
-  fireEvent.press(view.getByText("Stop extraction"))
+  fireEvent.press(view.getByRole("button", { name: "Stop extraction" }))
   await waitFor(() => expect(bridge.session.stopAutomaticExtraction).toHaveBeenCalledTimes(1))
 })
 
@@ -1603,7 +1609,7 @@ test("completed extraction keeps its live graph until Back to setup is pressed",
   expect(view.getByText("Complete")).toBeTruthy()
   expect(view.queryByText("Dose (g)")).toBeNull()
   expect(view.queryByText("Start extraction")).toBeNull()
-  fireEvent.press(view.getByText("Back to setup"))
+  fireEvent.press(view.getByRole("button", { name: "Back to setup" }))
   expect(view.getByText("Dose (g)")).toBeTruthy()
   expect(view.getByText("Target yield (g)")).toBeTruthy()
   expect(view.getByText("Start extraction")).toBeTruthy()
@@ -1636,7 +1642,7 @@ test("extraction history opens from the header into a modal with a synthetic exa
   fireEvent.press(view.getByRole("button", { name: "Example extraction" }))
   await view.findByText("Synthetic data, not a real extraction. Excluded from learning.")
   expect(view.getByLabelText("Yield and Flow graph")).toBeTruthy()
-  expect(view.getByText("Final yield 36.0 g")).toBeTruthy()
+  expect(view.getByLabelText("Final yield 36.0 g")).toBeTruthy()
   expect(view.getByText("Excluded from learning")).toBeTruthy()
   fireEvent.press(view.getByRole("button", { name: "Back to history" }))
   await view.findByRole("button", { name: "Example extraction" })

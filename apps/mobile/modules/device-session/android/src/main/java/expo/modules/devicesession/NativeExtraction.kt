@@ -21,6 +21,7 @@ internal class NativeExtraction(
     private var handle = 0L
     private var config = JSONObject()
     private var active = false
+    private var maintaining = false
     private var generation = 0
     private var current = JSONObject()
 
@@ -34,7 +35,7 @@ internal class NativeExtraction(
             )
     fun snapshot(): String = current.toString()
     fun start(value: String, completion: (String?) -> Unit) {
-        if (active) {
+        if (active || maintaining) {
             completion("operationActive")
             return
         }
@@ -55,17 +56,20 @@ internal class NativeExtraction(
         io.execute {
             try {
                 directory.mkdirs()
-                val records = directory.listFiles()?.filter { it.extension == "json" }?.mapNotNull { file ->
-                    try {
-                        JSONObject(file.readText())
-                    } catch (_: Exception) {
-                        null
-                    }
-                }?.filter { it.optJSONObject("summary")?.optString("modelKey") == parsed.optString("modelKey") }
-                    ?: emptyList()
-                val latest = records.filter { it.optJSONObject("trainedModel") != null }
-                    .maxByOrNull { it.getJSONObject("summary").optString("startedAt") }
-                latest?.optJSONObject("trainedModel")?.let { parsed.put("model", it) }
+                val selected =
+                    JSONObject(
+                        RustControlBridge.call(
+                            JSONObject().put(
+                                "op",
+                                "historyModel"
+                            ).put(
+                                "directory",
+                                directory.absolutePath
+                            ).put("modelKey", parsed.getString("modelKey")).toString()
+                        )
+                    )
+                check(!selected.has("error"))
+                selected.optJSONObject("model")?.let { parsed.put("model", it) }
                 handler.post {
                     if (expected != generation) {
                         completion("deviceUnavailable")
@@ -215,6 +219,18 @@ internal class NativeExtraction(
                     val temporary = File(destination.path + ".tmp")
                     temporary.writeText(encoded)
                     check(temporary.renameTo(destination))
+                    if (record.optJSONObject("trainedModel") != null) {
+                        val committed =
+                            JSONObject(
+                                RustControlBridge.call(
+                                    JSONObject().put(
+                                        "op",
+                                        "historyCommitModel"
+                                    ).put("directory", directory.absolutePath).put("record", record).toString()
+                                )
+                            )
+                        check(!committed.has("error"))
+                    }
                 } catch (_: Exception) {
                     handler.post {
                         if (expected ==
@@ -286,6 +302,63 @@ internal class NativeExtraction(
             }
             handler.post { completion(null, result) }
         }
+    }
+    private fun maintain(input: JSONObject, deletedId: String?, completion: (String?, String?) -> Unit) {
+        if (active || maintaining) {
+            completion("operationActive", null)
+            return
+        }
+        maintaining = true
+        io.execute {
+            val result = try {
+                JSONObject(RustControlBridge.call(input.put("directory", directory.absolutePath).toString()))
+            } catch (_: Exception) {
+                JSONObject().put("error", "storageFailed")
+            }
+            handler.post {
+                maintaining = false
+                val error = result.optString("error").takeIf { it.isNotEmpty() }
+                if (error == null) {
+                    if (handle !=
+                        0L
+                    ) {
+                        RustControlBridge.call(JSONObject().put("op", "release").put("handle", handle).toString())
+                        handle =
+                            0L
+                    }
+                    if (deletedId != null &&
+                        lastRecord?.optJSONObject("summary")?.optString("id") == deletedId
+                    ) {
+                        lastRecord = null
+                        current =
+                            JSONObject()
+                    }
+                }
+                completion(error, result.toString())
+            }
+        }
+    }
+    fun deleteRecord(id: String, legacyModels: String, completion: (String?, String?) -> Unit) {
+        val seeds = try {
+            JSONObject(legacyModels)
+        } catch (_: Exception) {
+            completion("invalidSetting", null)
+            return
+        }
+        maintain(
+            JSONObject().put("op", "historyDelete").put("recordPath", file(id).absolutePath).put("legacyModels", seeds),
+            id,
+            completion
+        )
+    }
+    fun retrain(records: String, completion: (String?, String?) -> Unit) {
+        val legacy = try {
+            JSONArray(records)
+        } catch (_: Exception) {
+            completion("invalidSetting", null)
+            return
+        }
+        maintain(JSONObject().put("op", "historyRetrain").put("records", legacy), null, completion)
     }
     fun shutdown() {
         handler.removeCallbacks(tick)

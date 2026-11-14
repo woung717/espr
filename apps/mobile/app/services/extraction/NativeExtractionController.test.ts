@@ -33,3 +33,15 @@ test("a rejected native start releases the reservation and never falls back to J
   await expect(controller.start({})).rejects.toThrow("deviceUnavailable")
   expect(controller.active).toBe(false)
 })
+
+test("failed preparation releases the reservation without dispatching a native start", async () => {
+  const native = { startExtraction: jest.fn(async () => {}) } as unknown as NativeBle
+  const controller = new NativeExtractionController(native, jest.fn())
+  await expect(
+    controller.start(async () => {
+      throw new Error("query failed")
+    }),
+  ).rejects.toThrow("query failed")
+  expect(controller.active).toBe(false)
+  expect(native.startExtraction).not.toHaveBeenCalled()
+})

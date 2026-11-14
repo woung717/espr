@@ -37,7 +37,12 @@ import { MACHINE_MODELS, SCALE_MODELS } from "../../../modules/device-session/ty
 import { machineExtractionContext } from "../extraction/machineContext"
 import { NativeExtractionController } from "../extraction/NativeExtractionController"
 import { modelKey } from "../extraction/types"
-import type { ExtractionConfig, ExtractionStore } from "../extraction/types"
+import type {
+  ExtractionConfig,
+  ExtractionStore,
+  ModelRebuildResult,
+  PredictionModel,
+} from "../extraction/types"
 
 export type SavedDevice = Pick<
   DeviceRecord,
@@ -186,6 +191,33 @@ export class EquipmentSession implements DeviceSession {
     const native = await this.native.getExtractionRecord?.(id)
     return native ? JSON.parse(native) : this.extractionStore?.loadShot(id)
   }
+  async deleteExtractionRecord(id: string) {
+    if (this.automatic.active) throw new SessionFailure("operationActive")
+    if (!this.native.deleteExtractionRecord) throw new SessionFailure("deviceUnavailable")
+    const seeds: Record<string, PredictionModel> = {}
+    for (const shot of this.extractionStore?.listShots() ?? []) {
+      const model = this.extractionStore?.loadModel(shot.modelKey)
+      if (model) seeds[shot.modelKey] = model
+    }
+    await this.native.deleteExtractionRecord(id, JSON.stringify(seeds))
+    this.extractionStore?.deleteShot(id)
+    this.automatic.forget(id)
+    if (this.state.automaticExtraction?.id === id) {
+      this.state.automaticExtraction = undefined
+      this.state.automaticExtractionSamples = undefined
+      this.emit()
+    }
+  }
+  async retrainExtractionModels(): Promise<ModelRebuildResult> {
+    if (this.automatic.active) throw new SessionFailure("operationActive")
+    if (!this.native.retrainExtractionModels) throw new SessionFailure("deviceUnavailable")
+    const legacy = (this.extractionStore?.listShots() ?? [])
+      .map((shot) => this.extractionStore?.loadShot(shot.id))
+      .filter(Boolean)
+    return JSON.parse(
+      await this.native.retrainExtractionModels(JSON.stringify(legacy)),
+    ) as ModelRebuildResult
+  }
   async startAutomaticExtraction(config: ExtractionConfig) {
     if (this.disposed || !this.foreground) throw new SessionFailure("deviceUnavailable")
     if (this.automatic?.active || this.activeOperation())
@@ -200,56 +232,73 @@ export class EquipmentSession implements DeviceSession {
       !["hotExtraction", "onlyExtraction"].includes(config.mode)
     )
       throw new SessionFailure("invalidSetting")
-    const machine = this.selectedDevice("machine")
-    const scale = this.selectedDevice("scale")
-    if (
-      !machine ||
-      !scale ||
-      machine.id !== config.machineId ||
-      scale.id !== config.scaleId ||
-      [machine, scale].some(
-        (d) =>
-          d.state !== "ready" ||
-          d.initializing ||
-          d.commandPending ||
-          this.changingCategories.has(d.category),
-      ) ||
-      this.pendingCommands.size ||
-      this.backgroundReads.size ||
-      this.state.scanning
-    )
-      throw new SessionFailure("deviceUnavailable")
-    // Bind actual connected identities, never caller-provided model metadata.
-    const actual = {
-      ...config,
-      machineModel: machine.model,
-      scaleModel: scale.model,
-      machineFirmware: machine.firmware,
-      scaleFirmware: scale.firmware,
-      sensor: scale.sensor,
-      machineContext: machineExtractionContext(machine, performance.now()),
-      preinfusion: machine.workParameters
-        ? {
-            enabled: machine.workParameters.soaking.value > 0,
-            timeSeconds: machine.workParameters.soaking.value,
-            waitSeconds: machine.workParameters.standstill.value,
-          }
-        : undefined,
+    const checkAvailable = () => {
+      const machine = this.selectedDevice("machine")
+      const scale = this.selectedDevice("scale")
+      if (
+        !machine ||
+        !scale ||
+        machine.id !== config.machineId ||
+        scale.id !== config.scaleId ||
+        [machine, scale].some(
+          (d) =>
+            d.state !== "ready" ||
+            d.initializing ||
+            d.commandPending ||
+            this.changingCategories.has(d.category),
+        ) ||
+        this.pendingCommands.size ||
+        this.state.scanning
+      )
+        throw new SessionFailure("deviceUnavailable")
+      return { machine, scale }
     }
-    const machineToken = this.connections.get(machine.id)?.token
-    const scaleToken = this.connections.get(scale.id)?.token
-    if (!machineToken || !scaleToken || (!scale.unit && scale.model !== "OLD_DOUBLE"))
-      throw new SessionFailure("deviceUnavailable")
-    const key = modelKey(actual)
-    await this.automatic.start({
-      ...actual,
-      id: `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`,
-      startedAt: new Date().toISOString(),
-      machineToken,
-      scaleToken,
-      unit: scale.unit ?? "g",
-      modelKey: key,
-      model: this.extractionStore?.loadModel(key),
+    const selected = checkAvailable()
+    const machineConnection = this.connections.get(selected.machine.id)
+    const scaleConnection = this.connections.get(selected.scale.id)
+    await this.automatic.start(async () => {
+      // Reserve automatic control before draining queries so no new reads or commands can race.
+      await Promise.all([...this.backgroundReads.values()])
+      if (this.disposed || !this.foreground) throw new SessionFailure("deviceUnavailable")
+      if (this.activeOperation()) throw new SessionFailure("operationActive")
+      const { machine, scale } = checkAvailable()
+      if (
+        this.connections.get(machine.id) !== machineConnection ||
+        this.connections.get(scale.id) !== scaleConnection
+      )
+        throw new SessionFailure("deviceUnavailable")
+      // Bind actual connected identities, never caller-provided model metadata.
+      const actual = {
+        ...config,
+        machineModel: machine.model,
+        scaleModel: scale.model,
+        machineFirmware: machine.firmware,
+        scaleFirmware: scale.firmware,
+        sensor: scale.sensor,
+        machineContext: machineExtractionContext(machine, performance.now()),
+        preinfusion: machine.workParameters
+          ? {
+              enabled: machine.workParameters.soaking.value > 0,
+              timeSeconds: machine.workParameters.soaking.value,
+              waitSeconds: machine.workParameters.standstill.value,
+            }
+          : undefined,
+      }
+      const machineToken = this.connections.get(machine.id)?.token
+      const scaleToken = this.connections.get(scale.id)?.token
+      if (!machineToken || !scaleToken || (!scale.unit && scale.model !== "OLD_DOUBLE"))
+        throw new SessionFailure("deviceUnavailable")
+      const key = modelKey(actual)
+      return {
+        ...actual,
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`,
+        startedAt: new Date().toISOString(),
+        machineToken,
+        scaleToken,
+        unit: scale.unit ?? "g",
+        modelKey: key,
+        model: this.extractionStore?.loadModel(key),
+      }
     })
   }
 

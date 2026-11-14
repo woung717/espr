@@ -3,10 +3,20 @@ import type { ExtractionRecord, ExtractionStore, ExtractionSummary, PredictionMo
 interface KeyValueStore {
   getString(key: string): string | undefined
   set(key: string, value: string): void
+  delete(key: string): void
 }
 /** Legacy MMKV reader. New shots/models are stored by the native host; writes only recover old interruptions. */
 export class ExtractionStorage implements ExtractionStore {
   constructor(private readonly storage: KeyValueStore) {}
+  deleteShot(id: string) {
+    // Remove the index entry first so a partial old checkpoint cannot reappear in history.
+    this.storage.set(
+      "espr.extraction.index.v1",
+      JSON.stringify(this.ids().filter((value) => value !== id)),
+    )
+    this.storage.delete(`espr.extraction.summary.v1.${id}`)
+    this.storage.delete(`espr.extraction.shot.v1.${id}`)
+  }
   loadModel(key: string): PredictionModel | undefined {
     const raw = this.storage.getString(`espr.extraction.model.v1.${key}`)
     try {
@@ -46,6 +56,7 @@ export class ExtractionStorage implements ExtractionStore {
     })
   }
   loadShot(id: string): ExtractionRecord | undefined {
+    if (!this.ids().includes(id)) return undefined
     try {
       const raw = this.storage.getString(`espr.extraction.shot.v1.${id}`)
       return raw ? JSON.parse(raw) : undefined

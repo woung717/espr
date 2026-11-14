@@ -45,8 +45,8 @@
     "format:rust:check": "node scripts/build-rust.mjs fmt --check"
   },
   "dependencies": {
-    "@espr/blackmirror-ble": "file:../../drivers/blackmirror-ble",
-    "@espr/happygo-ble": "file:../../drivers/happygo-ble",
+    "@espr/blackmirror-ble": "file:../drivers/blackmirror-ble",
+    "@espr/happygo-ble": "file:../drivers/happygo-ble",
     "@expo-google-fonts/space-grotesk": "^0.4.0",
     "@expo/metro-runtime": "~55.0.6",
     "@react-navigation/bottom-tabs": "^7.2.0",

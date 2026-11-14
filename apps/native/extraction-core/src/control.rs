@@ -50,10 +50,7 @@ pub struct Control {
     next_id: u64,
     not_before: f64,
     stop_latched: bool,
-    zero_ready: bool,
-    tare_ready: bool,
-    tare_sent: Option<f64>,
-    tare_deadline: f64,
+    tare_completed_at: Option<f64>,
     machine_probes: Vec<f64>,
     scale_probes: Vec<f64>,
     start_deadline: f64,
@@ -152,10 +149,7 @@ impl Control {
             next_id: 0,
             not_before: now + 180.0,
             stop_latched: false,
-            zero_ready: false,
-            tare_ready: false,
-            tare_sent: None,
-            tare_deadline: 0.0,
+            tare_completed_at: None,
             machine_probes: vec![],
             scale_probes: vec![],
             start_deadline: 0.0,
@@ -192,7 +186,10 @@ impl Control {
         });
         self.event("rttMeasurementCompleted");
         self.set_phase("preparing");
-        self.tare_deadline = self.now + 5000.0;
+        self.request_tare();
+    }
+    fn request_tare(&mut self) {
+        self.tare_completed_at = None;
         self.event("tareRequested");
         let bytes = if self.legacy {
             vec![0]
@@ -200,6 +197,11 @@ impl Control {
             protocol::scale(3, 0xd, &[0, 0])
         };
         self.enqueue("scale", Kind::Tare, bytes);
+    }
+    fn retry_tare(&mut self) {
+        self.event("tareZeroRetry");
+        self.not_before = self.not_before.max(self.now + 100.0);
+        self.request_tare();
     }
     fn probe_scale(&mut self) {
         self.enqueue("scale", Kind::ScaleProbe, protocol::scale(2, 5, &[]));
@@ -279,9 +281,10 @@ impl Control {
         self.queue.clear();
         self.pending = None;
     }
-    fn zero_start(&mut self) {
-        if self.phase() == "preparing" && self.zero_ready && self.tare_ready {
+    fn start_after_tare(&mut self) {
+        if self.phase() == "preparing" {
             self.event("zeroConfirmed");
+            self.tare_completed_at = None;
             self.set_phase("starting");
             self.last_received = self.now;
             self.query(Kind::BeforeStart)
@@ -332,8 +335,8 @@ impl Control {
                 if !self.legacy && data.first() != Some(&1) {
                     self.fault("tareFailed")
                 } else {
-                    self.tare_ready = true;
-                    self.zero_start()
+                    self.event("tareCompleted");
+                    self.tare_completed_at = Some(self.now);
                 }
             }
             Kind::BeforeStart => {
@@ -506,9 +509,17 @@ impl Control {
             return;
         }
         if self.phase() == "preparing" {
-            if w.abs() <= 0.2 && !over && self.tare_sent.is_some_and(|sent| received >= sent) {
-                self.zero_ready = true;
-                self.zero_start()
+            if self
+                .tare_completed_at
+                .is_some_and(|completed| received > completed)
+                && received <= self.now
+                && self.now - received <= 1500.0
+            {
+                if !over && w.is_finite() && w.abs() <= 0.2 {
+                    self.start_after_tare();
+                } else {
+                    self.retry_tare();
+                }
             }
             return;
         }
@@ -531,11 +542,11 @@ impl Control {
             self.stop("cupMoved");
             return;
         }
+        // Discrete weight refreshes and excessive flow affect training eligibility only.
         if !self.samples.is_empty()
-            && (w - self.last_weight) / ((received - self.last_received) / 1000.0) > 15.0
+            && (w - self.last_weight) / ((received - self.last_received) / 1000.0).max(0.3) > 15.0
         {
-            self.stop("invalidSample");
-            return;
+            self.exclude_learning("weightJump");
         }
         if !self.samples.is_empty() {
             let dt = received - self.last_received;
@@ -549,9 +560,12 @@ impl Control {
         self.last_weight = w;
         let t = received - self.origin;
         let flow = math::flow(&self.samples, t, w);
-        if flow.is_some_and(|v| !(-0.5..=15.0).contains(&v)) {
+        if flow.is_some_and(|v| v < -0.5) {
             self.stop("invalidSample");
             return;
+        }
+        if flow.is_some_and(|v| v > 15.0) {
+            self.exclude_learning("excessFlow");
         }
         self.latency["scaleIntervalMs"] = json!(self.interval);
         self.latency["scaleJitterMs"] = json!(self.jitter);
@@ -623,6 +637,12 @@ impl Control {
             }
         }
     }
+    fn exclude_learning(&mut self, reason: &str) {
+        if self.summary["learningExclusionReason"].is_null() {
+            self.summary["learningExclusionReason"] = json!(reason);
+            self.event(&format!("learningExcluded:{reason}"));
+        }
+    }
     fn finish(&mut self) {
         self.set_phase("completed");
         let w = math::num(&self.summary, "weightGrams");
@@ -630,23 +650,14 @@ impl Control {
         self.summary["finalGrams"] = json!(w);
         self.summary["errorGrams"] = json!(error);
         self.event("zeroFlowHeld3000ms");
-        if self.summary["reason"] == "target"
-            && self.summary["stopConfirmed"] == true
-            && math::num(&self.summary, "stopFlow") >= 0.3
-            && error.abs() <= 10.0
-            && self.summary["isExample"] != true
-            && let Some(x) = self.summary["stopFeatures"].as_array()
-        {
-            let x: Vec<f64> = x.iter().filter_map(Value::as_f64).collect();
-            let residual = w - math::num(&self.summary, "stopWeightGrams");
-            if x.len() == math::N && residual >= 0.0 {
-                let m = self.model.learn(&x, residual);
-                self.summary["learningApplied"] = json!(true);
-                self.summary["nextLearnedShots"] = json!(m.learned_shots);
-                self.trained = Some(m)
-            }
+        if let Some((features, residual)) = crate::history::training_example(&self.summary) {
+            let model = self.model.learn(&features, residual);
+            self.summary["learningApplied"] = json!(true);
+            self.summary["nextLearnedShots"] = json!(model.learned_shots);
+            self.trained = Some(model);
         }
     }
+
     pub fn tick(&mut self) {
         if !self.active() {
             return;
@@ -655,9 +666,12 @@ impl Control {
             self.fault("preflightFailed");
             return;
         }
-        if self.phase() == "preparing" && self.now > self.tare_deadline {
-            self.fault("tareFailed");
-            return;
+        if self.phase() == "preparing"
+            && self
+                .tare_completed_at
+                .is_some_and(|completed| self.now - completed > 5000.0)
+        {
+            self.retry_tare();
         }
         if !matches!(self.phase(), "measuring" | "preparing")
             && self.now - self.last_received > 1500.0
@@ -707,9 +721,6 @@ impl Control {
             && let Some(mut p) = self.queue.pop_front()
         {
             p.sent = Some(self.now);
-            if p.kind == Kind::Tare {
-                self.tare_sent = Some(self.now);
-            }
             if p.kind == Kind::Start {
                 self.start_deadline = self.now + 5000.0;
             }
@@ -883,7 +894,7 @@ mod tests {
         assert_eq!(c.summary["reason"], "preflightFailed");
         assert_eq!(c.phase(), "fault");
         assert!(c.queue.is_empty());
-        assert!(c.tare_sent.is_none());
+        assert!(!c.events.iter().any(|e| e["command"] == "Tare"));
         assert!(c.trained.is_none());
     }
     #[test]
@@ -894,7 +905,7 @@ mod tests {
         let now = c.now + 1.0;
         c.apply(&json!({"op":"written","id":id,"error":true,"nowMs":now}));
         assert_eq!(c.summary["reason"], "preflightFailed");
-        assert!(c.tare_sent.is_none());
+        assert!(!c.events.iter().any(|e| e["command"] == "Tare"));
         let mut c = new();
         send_next(&mut c);
         complete(&mut c, 20.0, 0, &[0, 90, 0, 90, 3, 0]);
@@ -931,23 +942,88 @@ mod tests {
         c.stop("manual");
         assert_eq!(c.phase(), "fault");
         assert!(c.queue.is_empty());
-        assert!(c.tare_sent.is_none());
+        assert!(!c.events.iter().any(|e| e["command"] == "Tare"));
         let mut c = new();
         c.apply(&json!({"op":"disconnected","role":"machine","nowMs":1}));
         assert_eq!(c.summary["reason"], "connectionLost");
     }
     #[test]
-    fn cached_zero_before_tare_cannot_start_machine() {
+    fn tare_waits_for_fresh_zero_and_retries_outside_tolerance() {
+        for zero in [-0.2, 0.0, 0.2] {
+            let mut c = new();
+            preflight(&mut c);
+            send_next(&mut c);
+            c.now += 1.0;
+            c.weight(0.0, Some(0.0), false, c.now);
+            complete(&mut c, 20.0, 13, &[1]);
+            assert_eq!(c.phase(), "preparing");
+            let completed = c.now;
+            c.weight(0.0, Some(0.0), false, completed - 1.0);
+            assert_eq!(c.phase(), "preparing");
+            c.now += 20.0;
+            c.weight(0.21, Some(0.0), false, c.now);
+            assert_eq!(c.phase(), "preparing");
+            assert_eq!(c.queue.len(), 1);
+            assert_eq!(c.queue.front().unwrap().kind, Kind::Tare);
+            // Repeated weight reports during the queued/in-flight retry cannot start or requeue.
+            c.now += 10.0;
+            c.weight(zero, Some(0.0), false, c.now);
+            assert_eq!(c.queue.len(), 1);
+            send_next(&mut c);
+            complete(&mut c, 20.0, 13, &[1]);
+            assert_eq!(c.phase(), "preparing");
+            c.now += 20.0;
+            c.weight(zero, Some(0.0), false, c.now);
+            assert_eq!(c.phase(), "starting");
+            assert_eq!(c.queue.front().unwrap().kind, Kind::BeforeStart);
+            assert!(c.summary["reason"].is_null());
+        }
+    }
+    #[test]
+    fn missing_zero_measurements_retry_without_fault_or_remeasuring_rtt() {
         let mut c = new();
-        c.weight(0.0, Some(0.0), false, 0.0);
+        preflight(&mut c);
+        for _ in 0..3 {
+            send_next(&mut c);
+            assert_eq!(c.pending.as_ref().unwrap().kind, Kind::Tare);
+            complete(&mut c, 20.0, 13, &[1]);
+            let now = c.now + 5001.0;
+            at(&mut c, now);
+            assert_eq!(c.phase(), "preparing");
+            assert_eq!(c.queue.len(), 1);
+            assert_eq!(c.queue.front().unwrap().kind, Kind::Tare);
+            assert!(c.summary["reason"].is_null());
+        }
+        assert_eq!(c.machine_probes.len(), 5);
+        assert_eq!(c.scale_probes.len(), 5);
+        c.stop("manual");
+        assert_eq!(c.phase(), "fault");
+        assert!(c.queue.is_empty());
+    }
+    #[test]
+    fn legacy_tare_waits_for_zero_after_write_completion() {
+        let mut value = config();
+        value["scaleModel"] = json!("OLD_DOUBLE");
+        let mut c = Control::new(value, 0.0).unwrap();
         preflight(&mut c);
         send_next(&mut c);
-        complete(&mut c, 20.0, 13, &[1]);
+        let id = c.pending.as_ref().unwrap().id;
+        c.apply(&json!({"op":"written","id":id,"nowMs":c.now+10.0}));
         assert_eq!(c.phase(), "preparing");
-        assert!(c.queue.is_empty());
-        let deadline = c.tare_deadline + 1.0;
-        at(&mut c, deadline);
+        c.now += 10.0;
+        c.weight(0.0, None, false, c.now);
+        assert_eq!(c.phase(), "starting");
+        assert_eq!(c.queue.front().unwrap().kind, Kind::BeforeStart);
+    }
+    #[test]
+    fn failed_tare_command_does_not_start_machine() {
+        let mut c = new();
+        preflight(&mut c);
+        send_next(&mut c);
+        complete(&mut c, 20.0, 13, &[0]);
+        assert_eq!(c.phase(), "fault");
         assert_eq!(c.summary["reason"], "tareFailed");
+        assert!(c.queue.is_empty());
     }
     #[test]
     fn reply_before_gatt_completion_preserves_single_operation_ownership() {
@@ -1105,6 +1181,114 @@ mod tests {
         assert_eq!(c.phase(), "fault");
         assert_eq!(c.summary["reason"], "staleScale");
         assert!(c.trained.is_none());
+    }
+    #[test]
+    fn dot_batched_weight_updates_do_not_interrupt_extraction() {
+        let mut c = new();
+        startup(&mut c);
+        let start = c.now + 100.0;
+        // Anonymized notification timings and weights from an interrupted DOT shot.
+        for (elapsed, weight, flow) in [
+            (0.0, 1.4, 1.4),
+            (120.180833, 2.1, 2.1),
+            (237.251562, 2.9, 2.9),
+            (299.019427, 3.0, 3.0),
+            (419.600885, 3.7, 3.7),
+            (544.051666, 3.9, 3.7),
+            (597.250885, 4.4, 4.0),
+            (723.6525, 5.1, 4.6),
+            (837.951718, 5.2, 4.0),
+            (898.83302, 5.4, 4.0),
+            (1019.648802, 6.3, 4.9),
+            (1138.545208, 6.5, 4.4),
+            (1199.013593, 7.5, 4.6),
+        ] {
+            let mut payload = Vec::from(((weight * 10.0_f64).round() as i32).to_be_bytes());
+            payload.extend(((flow * 10.0_f64).round() as i16).to_be_bytes());
+            payload.extend([0, 0, 0]);
+            let bytes = protocol::scale(1, 1, &payload);
+            let now = start + elapsed;
+            c.apply(
+                &json!({"op":"data","role":"scale","bytes":bytes,"receivedMs":now,"nowMs":now}),
+            );
+            assert_eq!(
+                c.phase(),
+                "extracting",
+                "stopped at {weight} g: {}",
+                c.summary["reason"]
+            );
+        }
+        assert_eq!(c.summary["weightGrams"], 7.5);
+        assert!(!c.stop_latched);
+    }
+    #[test]
+    fn dot_two_gram_refresh_does_not_stop_at_three_grams() {
+        let mut c = new();
+        c.config["targetGrams"] = json!(38);
+        startup(&mut c);
+        let start = c.now + 100.0;
+        // Anonymized follow-up trace captured from the previously installed native binary.
+        for (elapsed, weight) in [
+            (0.0, 0.0),
+            (116.626146, 0.5),
+            (175.882396, 0.7),
+            (296.495833, 0.7),
+            (419.355885, 1.6),
+            (475.975729, 1.8),
+            (595.250208, 3.0),
+            (716.982760, 3.2),
+            (776.603385, 3.3),
+            (896.689062, 5.3),
+        ] {
+            let mut payload = Vec::from(((weight * 10.0_f64).round() as i32).to_be_bytes());
+            payload.extend(((weight * 10.0_f64).round() as i16).to_be_bytes());
+            payload.extend([0, 0, 0]);
+            let bytes = protocol::scale(1, 1, &payload);
+            let now = start + elapsed;
+            c.apply(
+                &json!({"op":"data","role":"scale","bytes":bytes,"receivedMs":now,"nowMs":now}),
+            );
+            assert_eq!(c.phase(), "extracting");
+            assert!(!c.stop_latched);
+        }
+    }
+    #[test]
+    fn large_weight_jumps_and_sustained_excess_flow_only_exclude_learning() {
+        for jump in [true, false] {
+            let mut c = new();
+            c.config["targetGrams"] = json!(200);
+            startup(&mut c);
+            for i in 0..=4 {
+                c.now += 100.0;
+                let weight = if jump {
+                    if i == 0 { 0.0 } else { 20.0 }
+                } else {
+                    i as f64 * 2.0
+                };
+                c.weight(weight, Some(20.0), false, c.now);
+                assert_eq!(c.phase(), "extracting");
+                assert!(!c.stop_latched);
+            }
+            assert_eq!(
+                c.summary["learningExclusionReason"],
+                if jump { "weightJump" } else { "excessFlow" }
+            );
+            let weight = c.last_weight;
+            for _ in 0..10 {
+                c.now += 100.0;
+                c.weight(weight, Some(0.0), false, c.now);
+            }
+            assert!(!c.summary["learningExclusionReason"].is_null());
+            c.stop("target");
+            confirm_stop(&mut c);
+            for _ in 0..33 {
+                c.now += 100.0;
+                c.weight(weight, Some(0.0), false, c.now);
+            }
+            assert_eq!(c.phase(), "completed");
+            assert_eq!(c.summary["learningApplied"], false);
+            assert!(c.trained.is_none());
+        }
     }
     #[test]
     fn cup_removal_requests_stop_and_excludes_learning() {

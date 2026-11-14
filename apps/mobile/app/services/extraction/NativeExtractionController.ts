@@ -23,14 +23,18 @@ export class NativeExtractionController {
     this.reserved = false
     this.publish(snapshot.state, snapshot.samples ?? [])
   }
+  forget(id: string) {
+    if (this.summary?.id === id && !this.active) this.summary = undefined
+  }
   async resume() {
     if (this.native.getExtractionSnapshot) this.receive(await this.native.getExtractionSnapshot())
   }
-  async start(config: object) {
+  async start(config: object | (() => Promise<object>)) {
     if (!this.native.startExtraction) throw new SessionFailure("deviceUnavailable")
     this.reserved = true
     try {
-      await this.native.startExtraction(JSON.stringify(config))
+      const prepared = typeof config === "function" ? await config() : config
+      await this.native.startExtraction(JSON.stringify(prepared))
     } catch (error) {
       this.reserved = false
       throw error

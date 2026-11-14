@@ -13,6 +13,7 @@ import type {
   ExtractionRecord,
   ExtractionSummary,
   ExtractionSample,
+  ModelRebuildResult,
 } from "../../app/services/extraction/types"
 
 export const MACHINE_MODELS = ["PCM03", "PCM03S", "PCM03SPRO", "PCM03SMAX", "PCM03SMAXP"] as const
@@ -93,6 +94,8 @@ export interface SessionSnapshot {
   error?: SessionErrorCode | null
 }
 export interface DeviceSession {
+  deleteExtractionRecord(id: string): Promise<void>
+  retrainExtractionModels(): Promise<ModelRebuildResult>
   startAutomaticExtraction(config: ExtractionConfig): Promise<void>
   stopAutomaticExtraction(): Promise<void>
   suspendAutomaticExtraction(): Promise<void>

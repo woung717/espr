@@ -8,6 +8,7 @@ import type {
   GattProfile,
   LinkOptions,
 } from "../../../modules/device-session/NativeBle"
+import { exampleExtraction } from "../extraction/exampleExtraction"
 import { ExtractionStorage } from "../extraction/ExtractionStorage"
 
 // Real driver pacing makes multi-device integration scenarios exceed Jest's 5 s default.
@@ -176,12 +177,15 @@ function setup() {
   const values = new Map<string, string>()
   const extractionStore = new ExtractionStorage({
     getString: (key) => values.get(key),
+    delete: (key) => {
+      values.delete(key)
+    },
     set: (key, value) => {
       values.set(key, value)
     },
   })
   const session = new EquipmentSession(native, store, extractionStore)
-  return { native, store, session, extractionStore }
+  return { native, store, session, extractionStore, values }
 }
 
 test("registration uses the real machine driver and saves only verified state", async () => {
@@ -1435,6 +1439,89 @@ test.each(["machine", "scale"] as const)(
   },
 )
 
+test.each(["idle", "running", "background"])(
+  "automatic extraction handles an in-flight telemetry query on the first attempt (%s)",
+  async (condition) => {
+    const { native, session } = setup()
+    native.discover("machine", "machine")
+    native.discover("scale", "scale")
+    await session.register("machine", "PCM03SMAX")
+    await session.register("scale", "BASIC3")
+    const startExtraction = jest.fn(async (_config: string) => {})
+    Object.assign(native, {
+      startExtraction,
+      stopExtraction: async () => {},
+      getExtractionSnapshot: async () => "{}",
+    })
+    let release!: () => void
+    let entered!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const reading = new Promise<void>((resolve) => {
+      entered = resolve
+    })
+    const write = native.write.bind(native)
+    native.write = async (id, token, bytes) => {
+      if (id === "machine" && bytes[0] === 127 && bytes[4] === 0) {
+        entered()
+        await gate
+      }
+      return write(id, token, bytes)
+    }
+    const refresh = session.refreshMachine("machine")
+    try {
+      await reading
+      const result = session
+        .startAutomaticExtraction({
+          machineId: "machine",
+          scaleId: "scale",
+          machineModel: "ignored",
+          scaleModel: "ignored",
+          doseGrams: 18,
+          targetGrams: 36,
+          mode: "onlyExtraction",
+        })
+        .then(
+          () => undefined,
+          (error: unknown) => error,
+        )
+      expect(startExtraction).not.toHaveBeenCalled()
+      await expect(
+        session.startAutomaticExtraction({
+          machineId: "machine",
+          scaleId: "scale",
+          machineModel: "ignored",
+          scaleModel: "ignored",
+          doseGrams: 18,
+          targetGrams: 36,
+          mode: "onlyExtraction",
+        }),
+      ).rejects.toMatchObject({ code: "operationActive" })
+      const writes = native.written.length
+      await session.refreshBatteries()
+      expect(native.written).toHaveLength(writes)
+      if (condition === "running") native.machineState = 3
+      if (condition === "background") await session.suspendAutomaticExtraction()
+      release()
+      await refresh
+      if (condition === "idle") {
+        expect(await result).toBeUndefined()
+        expect(startExtraction).toHaveBeenCalledTimes(1)
+      } else {
+        expect(await result).toMatchObject({
+          code: condition === "running" ? "operationActive" : "deviceUnavailable",
+        })
+        expect(startExtraction).not.toHaveBeenCalled()
+      }
+    } finally {
+      release()
+      await refresh.catch(() => {})
+      await session.dispose()
+    }
+  },
+)
+
 test("automatic extraction delegates bound identities to native and excludes JS writes", async () => {
   const { native, session } = setup()
   native.discover("machine", "machine")
@@ -1527,6 +1614,84 @@ test("automatic extraction requires the rebuilt native module with no JS fallbac
     ).rejects.toMatchObject({ code: "deviceUnavailable" })
     expect(native.written).toHaveLength(writes)
   } finally {
+    await session.dispose()
+  }
+})
+
+test("history deletion removes native and legacy copies and clears the last result", async () => {
+  const { native, session, values, extractionStore } = setup()
+  const record = exampleExtraction()
+  record.summary = { ...record.summary, id: "saved", isExample: false }
+  values.set("espr.extraction.index.v1", JSON.stringify(["saved"]))
+  values.set("espr.extraction.shot.v1.saved", JSON.stringify(record))
+  values.set(
+    `espr.extraction.model.v1.${record.summary.modelKey}`,
+    JSON.stringify(record.summary.model),
+  )
+  let present = true
+  const remove = jest.fn(async (_id: string, _seeds: string) => {
+    present = false
+  })
+  Object.assign(native, {
+    deleteExtractionRecord: remove,
+    getExtractionHistory: async () => JSON.stringify(present ? [record.summary] : []),
+    getExtractionRecord: async () => (present ? JSON.stringify(record) : null),
+  })
+  native.emit({
+    type: "extraction",
+    snapshot: JSON.stringify({ state: record.summary, samples: record.samples }),
+  })
+  try {
+    await session.deleteExtractionRecord("saved")
+    expect(remove).toHaveBeenCalledWith(
+      "saved",
+      JSON.stringify({ [record.summary.modelKey]: record.summary.model }),
+    )
+    expect(await session.getExtractionHistory()).toEqual([])
+    expect(await session.getExtractionRecord("saved")).toBeUndefined()
+    expect((await session.getState()).automaticExtraction).toBeUndefined()
+    expect(extractionStore.loadModel(record.summary.modelKey)).toEqual(record.summary.model)
+  } finally {
+    await session.dispose()
+  }
+})
+test("model rebuilding forwards legacy records to Rust and requires native support", async () => {
+  const { native, session, values, extractionStore } = setup()
+  const record = exampleExtraction()
+  record.summary = { ...record.summary, id: "legacy", isExample: false }
+  values.set("espr.extraction.index.v1", JSON.stringify(["legacy"]))
+  values.set("espr.extraction.shot.v1.legacy", JSON.stringify(record))
+  try {
+    await expect(session.deleteExtractionRecord("legacy")).rejects.toMatchObject({
+      code: "deviceUnavailable",
+    })
+    expect(extractionStore.loadShot("legacy")).toEqual(record)
+    const retrain = jest.fn(async (_records: string) =>
+      JSON.stringify({ trainedShots: 1, modelCount: 1, excludedShots: 0 }),
+    )
+    Object.assign(native, { retrainExtractionModels: retrain })
+    expect(await session.retrainExtractionModels()).toEqual({
+      trainedShots: 1,
+      modelCount: 1,
+      excludedShots: 0,
+    })
+    expect(JSON.parse(retrain.mock.calls[0][0])).toEqual([record])
+    native.emit({
+      type: "extraction",
+      snapshot: JSON.stringify({ state: { ...record.summary, phase: "extracting" }, samples: [] }),
+    })
+    await expect(session.retrainExtractionModels()).rejects.toMatchObject({
+      code: "operationActive",
+    })
+    await expect(session.deleteExtractionRecord("legacy")).rejects.toMatchObject({
+      code: "operationActive",
+    })
+    expect(retrain).toHaveBeenCalledTimes(1)
+  } finally {
+    native.emit({
+      type: "extraction",
+      snapshot: JSON.stringify({ state: record.summary, samples: [] }),
+    })
     await session.dispose()
   }
 })

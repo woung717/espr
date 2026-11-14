@@ -48,7 +48,8 @@ The app uses ESLint/Prettier for TypeScript, ktlint 1.8.0 for Kotlin, and SwiftF
 
 ## Architecture
 
-- `drivers/`: device command encoding, response parsing, initialization, units, and queues.
+- `apps/drivers/`: device command encoding, response parsing, initialization, units, and queues.
+- `apps/native/`: shared Rust extraction control, prediction, and learning.
 - `apps/mobile/`: Ignite UI, registration/persistence, and driver-backed equipment sessions.
 - The local Expo module owns OS BLE/GATT connections and bond readiness. It transports bytes without duplicating device protocols.
 - [Agent configuration](AGENTS.md) defines repository language and tracker conventions.

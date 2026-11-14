@@ -131,6 +131,39 @@ public final class DeviceSessionModule: Module {
                     }
                 } }
         }
+        AsyncFunction("deleteExtractionRecord") { (
+            id: String,
+            legacyModels: String,
+            promise: Promise
+        ) in
+            self
+                .operate(promise) {
+                    $0
+                        .deleteExtractionRecord(id, legacyModels: legacyModels) { error, _ in
+                            if let error {
+                                promise.reject(
+                                    error,
+                                    error
+                                )
+                            } else {
+                                promise.resolve()
+                            }
+                        }
+                }
+        }
+        AsyncFunction("retrainExtractionModels") { (records: String, promise: Promise) in
+            self
+                .operate(promise) { $0.retrainExtractionModels(records) { error, result in
+                    if let error {
+                        promise.reject(
+                            error,
+                            error
+                        )
+                    } else {
+                        promise.resolve(result)
+                    }
+                } }
+        }
         OnAppEntersBackground {
             if let central = self
                 .central

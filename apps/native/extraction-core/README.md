@@ -85,3 +85,15 @@ but does not provide an Android foreground service, iOS background execution ent
 guarantee after force termination. Real device extraction accuracy and platform background behavior
 still require hardware validation. Full iOS compilation requires Xcode; Foundation/CoreBluetooth
 Swift typechecking and a real Swift/Rust C ABI host simulation were validated on this environment.
+
+
+## History maintenance
+
+`historyRetrain`, `historyDelete`, `historyModel` and `historyCommitModel` run on the native ordered
+I/O queue outside the live-controller registry lock. Rebuilding starts from the prior and uses
+chronological, deduplicated, eligible decision snapshots, with the live learning eligibility rule.
+`models/state.json` atomically stores the authoritative models and seen IDs. Record deletion first
+snapshots existing models so deleting history does not roll back coefficients; rebuilding then
+excludes deleted records. A catalog survives app restarts and suppresses fallback to older history
+or legacy models. An empty rebuild resets to priors. See the history-maintenance section in
+[`automatic-extraction.md`](../../../docs/implementation/automatic-extraction.md) for lifecycle and validation.

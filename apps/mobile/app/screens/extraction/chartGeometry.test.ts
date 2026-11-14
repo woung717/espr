@@ -1,4 +1,4 @@
-import { chartAxes, chartSamples, chartTime } from "./chartGeometry"
+import { chartAxes, chartHitTest, chartSamples, chartTime } from "./chartGeometry"
 import reference from "../../../test/fixtures/extraction/reference-shot.json"
 
 const samples = reference.samples.map(([elapsedMs, weightGrams, reportedFlow]) => ({
@@ -31,4 +31,31 @@ test("long curves retain extrema and both endpoints when reduced for display", (
   expect(reduced[0]).toBe(long[0])
   expect(reduced.at(-1)).toBe(long.at(-1))
   expect(reduced.filter((s) => s.reportedFlow === 9)).toHaveLength(24)
+})
+
+test("touch inspection anchors to the closest curve and includes both values at the same time", () => {
+  const points = [
+    { ...samples[0], elapsedMs: 0, weightGrams: 2, reportedFlow: 8 },
+    { ...samples[0], elapsedMs: 1000, weightGrams: 4, reportedFlow: 6 },
+  ]
+  const axes = { durationMs: 1000, weightMax: 10, flowMax: 10 }
+  for (const [kind, y] of [
+    ["yield", 70],
+    ["flow", 30],
+  ] as const) {
+    const focus = chartHitTest(points, axes, 100, 100, { x: 50, y }, { yield: true, flow: true })!
+    expect(focus.kind).toBe(kind)
+    expect(focus.elapsedMs).toBeCloseTo(500)
+    expect(focus.weightGrams).toBeCloseTo(3)
+    expect(focus.flowGramsPerSecond).toBeCloseTo(7)
+  }
+  expect(
+    chartHitTest(points, axes, 100, 100, { x: 50, y: 70 }, { yield: false, flow: true })?.kind,
+  ).toBe("flow")
+  expect(
+    chartHitTest(points, axes, 100, 100, { x: 50, y: 70 }, { yield: false, flow: false }),
+  ).toBeUndefined()
+  expect(
+    chartHitTest(points, axes, 0, 100, { x: 50, y: 70 }, { yield: true, flow: true }),
+  ).toBeUndefined()
 })

@@ -1,4 +1,5 @@
 mod control;
+mod history;
 pub mod math;
 pub mod protocol;
 use control::Control;
@@ -15,6 +16,12 @@ struct Registry {
 }
 static REGISTRY: OnceLock<Mutex<Registry>> = OnceLock::new();
 pub fn call(input: Value) -> Value {
+    if input["op"]
+        .as_str()
+        .is_some_and(|op| op.starts_with("history"))
+    {
+        return history::call(&input);
+    }
     let mut registry = REGISTRY
         .get_or_init(|| {
             Mutex::new(Registry {

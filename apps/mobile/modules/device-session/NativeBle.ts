@@ -32,6 +32,8 @@ export interface LinkOptions {
   settleMs: number
 }
 export interface NativeBle {
+  deleteExtractionRecord?(id: string, legacyModels: string): Promise<void>
+  retrainExtractionModels?(records: string): Promise<string>
   startExtraction?(config: string): Promise<void>
   stopExtraction?(reason: string): Promise<void>
   getExtractionSnapshot?(): Promise<string>

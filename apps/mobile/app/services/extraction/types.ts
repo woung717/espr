@@ -78,7 +78,21 @@ export interface ExtractionConfig {
   doseGrams: number
   targetGrams: number
 }
-export interface ExtractionSummary extends ExtractionConfig {
+export interface ExtractionSummary extends Omit<
+  ExtractionConfig,
+  "doseGrams" | "targetGrams" | "mode"
+> {
+  doseGrams: number | null
+  targetGrams: number | null
+  mode: ExtractionConfig["mode"] | null
+  source?: {
+    app: string
+    recordId: string
+    name: string
+    temperatureC?: number
+    createdAtAsReturned?: string
+    reportedDurationMs?: number
+  }
   preflightRtt?: {
     statistic: "median"
     machineSamplesMs: number[]
@@ -106,6 +120,7 @@ export interface ExtractionSummary extends ExtractionConfig {
   model: PredictionModel
   modelKey: string
   learningApplied: boolean
+  learningExclusionReason?: "weightJump" | "excessFlow"
   predictionFeatures?: number[]
   stopFeatures?: number[]
   decisionLatency?: PredictionLatency
@@ -131,7 +146,13 @@ export interface ExtractionRecord {
     temperatureC: number
   }[]
 }
+export interface ModelRebuildResult {
+  trainedShots: number
+  modelCount: number
+  excludedShots: number
+}
 export interface ExtractionStore {
+  deleteShot(id: string): void
   loadModel(key: string): PredictionModel | undefined
   listShots(): ExtractionSummary[]
   loadShot(id: string): ExtractionRecord | undefined

@@ -1,6 +1,5 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
 const {
   crc16,
   encodeFrame,
@@ -35,9 +34,7 @@ function rx(command, payload, op = 2) {
 }
 test('builder matches all APK analysis vectors and standard CRC check', () => {
   assert.equal(crc16(Buffer.from('123456789')), 0x4b37);
-  const { vectors } = JSON.parse(
-    fs.readFileSync('../../analysis/blackmirror/evidence/protocol-vectors.json'),
-  );
+  const { vectors } = require('./fixtures/protocol-vectors.json');
   for (const v of vectors) {
     assert.equal(
       Buffer.from(

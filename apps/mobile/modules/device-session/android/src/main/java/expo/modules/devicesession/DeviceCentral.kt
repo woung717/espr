@@ -61,6 +61,10 @@ class DeviceCentral(private val context: Context, private val changed: (Map<Stri
     fun extractionSnapshot() = extraction.snapshot()
     fun extractionHistory(completion: (String?, String?) -> Unit) = extraction.history(completion)
     fun extractionRecord(id: String, completion: (String?, String?) -> Unit) = extraction.record(id, completion)
+    fun deleteExtractionRecord(id: String, legacyModels: String, completion: (String?, String?) -> Unit) =
+        extraction.deleteRecord(id, legacyModels, completion)
+    fun retrainExtractionModels(records: String, completion: (String?, String?) -> Unit) =
+        extraction.retrain(records, completion)
     fun backgroundExtraction() = extraction.stop("background")
     private class Link(
         val token: String,

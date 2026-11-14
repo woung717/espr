@@ -14,6 +14,7 @@ final class NativeExtraction {
     private var handle: UInt64 = 0
     private var config: [String: Any] = [:]
     private var active = false
+    private var maintaining = false
     private var generation = 0
     private var current: [String: Any] = [:]
     private var lastRecord: [String: Any]?
@@ -59,7 +60,7 @@ final class NativeExtraction {
     }
 
     func start(_ json: String, completion: @escaping Completion) {
-        guard !active else { completion("operationActive"); return }
+        guard !active, !maintaining else { completion("operationActive"); return }
         guard let data = json.data(using: .utf8),
               var parsed = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
         else { completion("invalidSetting"); return }
@@ -74,25 +75,15 @@ final class NativeExtraction {
                     at: directory,
                     withIntermediateDirectories: true
                 )
-                let records = ((try? FileManager.default.contentsOfDirectory(
-                    at: directory,
-                    includingPropertiesForKeys: nil
-                )) ?? []).filter { $0.pathExtension == "json" }
-                    .compactMap { url -> [String: Any]? in
-                        guard let data = try? Data(contentsOf: url)
-                        else { return nil
-                        }; return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
-                    }
-                let latest = records.filter { record in
-                    let summary = record["summary"] as? [String: Any]
-                    return summary?["modelKey"] as? String == parsed["modelKey"] as? String &&
-                        record["trainedModel"] is [String: Any]
+                let selected = call([
+                    "op": "historyModel",
+                    "directory": directory.path,
+                    "modelKey": parsed["modelKey"] ?? "",
+                ])
+                if selected["error"] != nil {
+                    throw CocoaError(.fileReadUnknown)
                 }
-                .sorted {
-                    (($0["summary"] as? [String: Any])?["startedAt"] as? String ?? "") >
-                        (($1["summary"] as? [String: Any])?["startedAt"] as? String ?? "")
-                }.first
-                if let model = latest?["trainedModel"] as? [String: Any] {
+                if let model = selected["model"] as? [String: Any] {
                     parsed["model"] = model
                 }
                 let ready = parsed
@@ -201,7 +192,18 @@ final class NativeExtraction {
                 do { try FileManager.default.createDirectory(
                     at: directory,
                     withIntermediateDirectories: true
-                ); try encoded.write(to: file(id), options: .atomic) } catch { queue.async {
+                ); try encoded.write(to: file(id), options: .atomic)
+                if record["trainedModel"] is [String: Any] {
+                    let committed = call([
+                        "op": "historyCommitModel",
+                        "directory": directory.path,
+                        "record": record,
+                    ])
+                    if committed["error"] != nil {
+                        throw CocoaError(.fileWriteUnknown)
+                    }
+                }
+                } catch { queue.async {
                     [self] in if generation == expected {
                         event([
                             "op": "stop",
@@ -268,6 +270,67 @@ final class NativeExtraction {
             }
             let result = value; queue.async { completion(nil, result) }
         }
+    }
+
+    private func maintain(
+        _ input: [String: Any],
+        deletedID: String?,
+        completion: @escaping (String?, String?) -> Void
+    ) {
+        guard !active, !maintaining else { completion("operationActive", nil); return }
+        maintaining = true
+        io.async { [self] in
+            var request = input; request["directory"] = directory.path
+            let result = call(request)
+            queue.async { [self] in
+                maintaining = false
+                let error = result["error"] as? String
+                if error == nil {
+                    if handle != 0 {
+                        _ = call(["op": "release", "handle": handle]); handle = 0
+                    }
+                    if let deletedID,
+                       (lastRecord?["summary"] as? [String: Any])?["id"] as? String ==
+                       deletedID
+                    {
+                        lastRecord = nil; current = [:]
+                    }
+                }
+                completion(error, encode(result))
+            }
+        }
+    }
+
+    func deleteRecord(
+        _ id: String,
+        legacyModels: String,
+        completion: @escaping (String?, String?) -> Void
+    ) {
+        guard let data = legacyModels.data(using: .utf8),
+              let seeds = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        else { completion(
+            "invalidSetting",
+            nil
+        ); return }
+        maintain(
+            ["op": "historyDelete", "recordPath": file(id).path, "legacyModels": seeds],
+            deletedID: id,
+            completion: completion
+        )
+    }
+
+    func retrain(_ records: String, completion: @escaping (String?, String?) -> Void) {
+        guard let data = records.data(using: .utf8),
+              let legacy = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]]
+        else { completion(
+            "invalidSetting",
+            nil
+        ); return }
+        maintain(
+            ["op": "historyRetrain", "records": legacy],
+            deletedID: nil,
+            completion: completion
+        )
     }
 
     func shutdown() {

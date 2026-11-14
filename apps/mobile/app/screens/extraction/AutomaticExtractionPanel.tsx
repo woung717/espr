@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react"
 import { Pressable, StyleSheet, View } from "react-native"
-import { Feather } from "@expo/vector-icons"
+import { Feather, MaterialCommunityIcons } from "@expo/vector-icons"
 import { useMMKVString } from "react-native-mmkv"
 
 import { Button } from "@/components/Button"
@@ -14,6 +14,8 @@ import { BrewingCurve } from "./BrewingCurve"
 import { ExtractionHistoryModal } from "./ExtractionHistoryModal"
 import { extractionLabels as labels } from "./extractionLabels"
 import type { DeviceSession, SessionSnapshot } from "../../../modules/device-session/types"
+import { DeviceCardMenu } from "../devices/DeviceCardMenu"
+import { EquipmentControls } from "../devices/EquipmentControls"
 
 export function AutomaticExtractionPanel({
   session,
@@ -30,9 +32,11 @@ export function AutomaticExtractionPanel({
   const t = korean ? labels.ko : labels.en
   const [savedDose, saveDose] = useMMKVString("espr.extraction.dose.v1", storage)
   const initialDose =
-    savedDose != null && Number(savedDose) >= 1 && Number(savedDose) <= 40 ? savedDose : "18"
+    savedDose != null && Number(savedDose) >= 1 && Number(savedDose) <= 40
+      ? Number(savedDose).toFixed(1)
+      : "18.0"
   const [dose, setDose] = useState(initialDose)
-  const [target, setTarget] = useState(String(Number(initialDose) * 2))
+  const [target, setTarget] = useState((Number(initialDose) * 2).toFixed(1))
   const changeDose = (value: string) => {
     const normalized = value.replace(",", ".")
     setDose(normalized)
@@ -42,13 +46,15 @@ export function AutomaticExtractionPanel({
       Number(normalized) <= 40
     ) {
       saveDose(normalized)
-      setTarget(String(Number(normalized) * 2))
+      setTarget((Number(normalized) * 2).toFixed(1))
     }
   }
-  const [mode, setMode] = useState<"hotExtraction" | "onlyExtraction">("onlyExtraction")
-  const [error, setError] = useState(false)
+  const [mode, setMode] = useState<"hotExtraction" | "onlyExtraction">("hotExtraction")
+  const [error, setError] = useState<string>()
   const [requesting, setRequesting] = useState(false)
   const [historyOpen, setHistoryOpen] = useState(false)
+  const [settingsOpen, setSettingsOpen] = useState(false)
+  const [temperatureOnly, setTemperatureOnly] = useState(false)
   const [record, setRecord] = useState<ExtractionRecord>()
   const [dismissedId, dismissResult] = useMMKVString("espr.extraction.dismissedResult.v1", storage)
   const shot = state.automaticExtraction
@@ -57,6 +63,34 @@ export function AutomaticExtractionPanel({
   const showingSetup = !showingShot
   const machine = state.devices.find((d) => d.category === "machine" && d.registered && d.selected)
   const scale = state.devices.find((d) => d.category === "scale" && d.registered && d.selected)
+  const fahrenheit = machine?.temperatureUnit === "fahrenheit"
+  const temperatureUnit = fahrenheit ? "F" : "C"
+  const currentTemperature = machine?.state === "ready" ? machine.temperature : null
+  const targetWire = machine?.state === "ready" ? machine.temperatureSettings?.presetWire : null
+  const temperatureText =
+    currentTemperature == null
+      ? "—"
+      : fahrenheit
+        ? Number((currentTemperature * 1.8 + 32).toFixed(1))
+        : currentTemperature
+  const targetTemperature =
+    targetWire == null ? "—" : fahrenheit ? targetWire : Math.round((targetWire - 32) / 1.8)
+  const weightText =
+    scale?.state === "ready" && scale.weightGrams != null
+      ? `${scale.weightGrams.toFixed(1)} g`
+      : "— g"
+  const canTare =
+    !!session &&
+    state.bluetoothState === "poweredOn" &&
+    scale?.state === "ready" &&
+    !scale.initializing &&
+    !scale.commandPending &&
+    !active &&
+    !requesting
+  const settingsAvailable = !!session && machine?.state === "ready" && !active && !requesting
+  useEffect(() => {
+    if (!settingsAvailable) setSettingsOpen(false)
+  }, [settingsAvailable])
   const connected =
     !!session &&
     state.bluetoothState === "poweredOn" &&
@@ -92,13 +126,13 @@ export function AutomaticExtractionPanel({
       if (timer) clearInterval(timer)
     }
   }, [session, shot?.id, shot?.phase, active])
-  const act = async (action: () => Promise<void>) => {
-    setError(false)
+  const act = async (action: () => Promise<void>, failureMessage = t.error) => {
+    setError(undefined)
     setRequesting(true)
     try {
       await action()
     } catch {
-      setError(true)
+      setError(failureMessage)
     } finally {
       setRequesting(false)
     }
@@ -107,43 +141,97 @@ export function AutomaticExtractionPanel({
     <>
       <View
         style={styles.panel}
-        accessibilityElementsHidden={historyOpen}
-        importantForAccessibility={historyOpen ? "no-hide-descendants" : "auto"}
+        accessibilityElementsHidden={historyOpen || settingsOpen}
+        importantForAccessibility={historyOpen || settingsOpen ? "no-hide-descendants" : "auto"}
       >
         <View style={styles.header}>
-          <Text text={t.title} preset="subheading" />
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={t.history}
-            hitSlop={8}
-            onPress={() => setHistoryOpen(true)}
-            style={styles.historyButton}
-          >
-            <Feather name="list" size={22} color={colors.text} />
-          </Pressable>
+          <View style={styles.headerTitle}>
+            <Text text={t.title} preset="subheading" />
+            <View style={styles.headerReadings}>
+              <View style={styles.headerMetric}>
+                <Feather name="thermometer" size={12} color={colors.textDim} />
+                <Text
+                  text={`${temperatureText}°${temperatureUnit}`}
+                  size="xs"
+                  style={{ color: colors.textDim }}
+                />
+                <Text text="/" size="xs" style={{ color: colors.textDim }} />
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`${t.targetTemperature}: ${targetTemperature}°${temperatureUnit}`}
+                  accessibilityState={{ disabled: !settingsAvailable }}
+                  disabled={!settingsAvailable}
+                  hitSlop={8}
+                  style={styles.headerMetric}
+                  onPress={() => {
+                    setTemperatureOnly(true)
+                    setSettingsOpen(true)
+                  }}
+                >
+                  <MaterialCommunityIcons
+                    name="thermometer-check"
+                    size={13}
+                    color={colors.textDim}
+                  />
+                  <Text
+                    text={`${targetTemperature}°${temperatureUnit}`}
+                    size="xs"
+                    style={[
+                      { color: colors.textDim, borderBottomColor: colors.textDim },
+                      settingsAvailable && styles.editableReading,
+                    ]}
+                  />
+                </Pressable>
+              </View>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`${t.tare}: ${weightText}`}
+                accessibilityState={{ disabled: !canTare }}
+                disabled={!canTare}
+                hitSlop={8}
+                style={styles.headerMetric}
+                onPress={() => void act(() => session!.scaleAction(scale!.id, "tare"), t.tareError)}
+              >
+                <MaterialCommunityIcons name="scale" size={13} color={colors.textDim} />
+                <Text
+                  text={weightText}
+                  size="xs"
+                  style={[
+                    { color: colors.textDim, borderBottomColor: colors.textDim },
+                    canTare && styles.editableReading,
+                  ]}
+                />
+              </Pressable>
+            </View>
+          </View>
+          <View style={styles.headerActions}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={t.history}
+              hitSlop={8}
+              onPress={() => setHistoryOpen(true)}
+              style={styles.historyButton}
+            >
+              <Feather name="list" size={22} color={colors.text} />
+            </Pressable>
+            <DeviceCardMenu
+              label={t.menu}
+              items={[
+                {
+                  label: t.machineSettings,
+                  icon: "settings",
+                  disabled: !settingsAvailable,
+                  onPress: () => {
+                    setTemperatureOnly(false)
+                    setSettingsOpen(true)
+                  },
+                },
+              ]}
+            />
+          </View>
         </View>
         {connected ? (
           <>
-            {showingShot && shot && (
-              <View style={styles.liveNumbers}>
-                <View style={styles.metric}>
-                  <Text text="Yield" size="xs" />
-                  <Text
-                    testID="automatic-yield"
-                    text={`${(shot.finalGrams ?? shot.weightGrams).toFixed(1)} g`}
-                    preset="heading"
-                  />
-                </View>
-                <View style={styles.metric}>
-                  <Text text="Flow" size="xs" />
-                  <Text
-                    testID="automatic-flow"
-                    text={`${(active ? (scale?.flowGramsPerSecond ?? shot.controlFlow) : shot.controlFlow)?.toFixed(1) ?? "—"} g/s`}
-                    preset="heading"
-                  />
-                </View>
-              </View>
-            )}
             {showingSetup && (
               <>
                 <View style={styles.inputRow}>
@@ -166,7 +254,7 @@ export function AutomaticExtractionPanel({
                   />
                 </View>
                 <View style={styles.modes}>
-                  {(["onlyExtraction", "hotExtraction"] as const).map((value) => (
+                  {(["hotExtraction", "onlyExtraction"] as const).map((value) => (
                     <Pressable
                       key={value}
                       accessibilityRole="radio"
@@ -190,21 +278,7 @@ export function AutomaticExtractionPanel({
                 </View>
               </>
             )}
-            {active ? (
-              <Button
-                text={t.stop}
-                disabled={shot?.phase === "stopping" || shot?.phase === "settling"}
-                onPress={() => void act(() => session!.stopAutomaticExtraction())}
-              />
-            ) : showingShot ? (
-              <Button
-                text={t.back}
-                onPress={() => {
-                  if (shot) dismissResult(shot.id)
-                  setError(false)
-                }}
-              />
-            ) : showingSetup ? (
+            {!active && showingSetup ? (
               <>
                 <Button
                   text={t.start}
@@ -227,7 +301,57 @@ export function AutomaticExtractionPanel({
             ) : null}
             {showingShot && shot && (
               <View style={[styles.result, { borderColor: colors.border }]}>
-                <Text text={t.phases[shot.phase]} preset="bold" />
+                <View style={styles.resultHeader}>
+                  <Text text={t.phases[shot.phase]} preset="bold" style={styles.status} />
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={active ? t.stop : t.back}
+                    accessibilityState={{
+                      disabled:
+                        requesting || shot.phase === "stopping" || shot.phase === "settling",
+                    }}
+                    disabled={requesting || shot.phase === "stopping" || shot.phase === "settling"}
+                    onPress={() => {
+                      if (active) void act(() => session!.stopAutomaticExtraction())
+                      else {
+                        dismissResult(shot.id)
+                        setError(undefined)
+                      }
+                    }}
+                    style={styles.resultAction}
+                  >
+                    <Feather
+                      name={active ? "stop-circle" : "corner-up-left"}
+                      size={26}
+                      color={
+                        requesting || shot.phase === "stopping" || shot.phase === "settling"
+                          ? colors.textDim
+                          : active
+                            ? colors.error
+                            : colors.text
+                      }
+                    />
+                  </Pressable>
+                </View>
+                <View style={styles.liveNumbers}>
+                  <View style={styles.metric}>
+                    <Text text="Yield" size="xs" />
+                    <Text
+                      testID="automatic-yield"
+                      text={`${(shot.finalGrams ?? shot.weightGrams).toFixed(1)} g`}
+                      preset="heading"
+                    />
+                  </View>
+                  <View style={styles.metric}>
+                    <Text text="Flow" size="xs" />
+                    <Text
+                      testID="automatic-flow"
+                      text={`${(active ? (scale?.flowGramsPerSecond ?? shot.controlFlow) : shot.controlFlow)?.toFixed(1) ?? "—"} g/s`}
+                      preset="heading"
+                    />
+                  </View>
+                </View>
+
                 {!active && shot.reason && (
                   <Text
                     text={t.reasons[shot.reason]}
@@ -241,7 +365,7 @@ export function AutomaticExtractionPanel({
                 )}
                 {!active && <Text size="xs" text={shot.learningApplied ? t.trained : t.excluded} />}
                 <Text
-                  text={`${korean ? "투입량" : "Dose"} ${shot.doseGrams.toFixed(1)} g · ${t.target} ${shot.targetGrams.toFixed(1)} g`}
+                  text={`${korean ? "투입량" : "Dose"} ${shot.doseGrams?.toFixed(1) ?? "—"} g · ${t.target} ${shot.targetGrams?.toFixed(1) ?? "—"} g`}
                   size="xs"
                 />
                 <Text text={`${t.prediction} ${shot.predictedFinalGrams?.toFixed(1) ?? "—"} g`} />
@@ -262,7 +386,7 @@ export function AutomaticExtractionPanel({
             )}
             {active && <Text size="xs" text={t.foreground} style={{ color: colors.textDim }} />}
             {error && (
-              <Text text={t.error} accessibilityRole="alert" style={{ color: colors.error }} />
+              <Text text={error} accessibilityRole="alert" style={{ color: colors.error }} />
             )}
           </>
         ) : (
@@ -277,9 +401,24 @@ export function AutomaticExtractionPanel({
           </View>
         )}
       </View>
+      {machine && session && (
+        <EquipmentControls
+          device={machine}
+          session={session}
+          korean={korean}
+          locked={active}
+          settingsOnly
+          temperatureOnly={temperatureOnly}
+          settingsOpen={settingsOpen}
+          appointmentOpen={false}
+          onCloseSettings={() => setSettingsOpen(false)}
+          onCloseAppointment={() => {}}
+        />
+      )}
       {historyOpen && (
         <ExtractionHistoryModal
           session={session}
+          extractionActive={active}
           revision={shot ? `${shot.id}:${shot.phase}` : undefined}
           korean={korean}
           onClose={() => setHistoryOpen(false)}
@@ -298,7 +437,16 @@ const styles = StyleSheet.create({
     gap: 16,
     padding: 28,
   },
+  editableReading: { borderBottomWidth: 1, borderStyle: "dotted" },
   header: { alignItems: "center", flexDirection: "row", justifyContent: "space-between" },
+  headerActions: { alignItems: "center", flexDirection: "row", gap: 4 },
+  headerMetric: { alignItems: "center", flexDirection: "row", gap: 3 },
+  headerReadings: { alignItems: "center", flexDirection: "row", gap: 10 },
+  headerTitle: {
+    alignItems: "flex-start",
+    flex: 1,
+    gap: 6,
+  },
   historyButton: { alignItems: "center", height: 40, justifyContent: "center", width: 40 },
   inputColumn: { flex: 1 },
   inputRow: { alignItems: "center", flexDirection: "row", gap: 10 },
@@ -308,4 +456,12 @@ const styles = StyleSheet.create({
   modes: { flexDirection: "row", gap: 8 },
   panel: { gap: 14 },
   result: { borderRadius: 16, borderWidth: 1, gap: 10, padding: 16 },
+  resultAction: { alignItems: "center", height: 44, justifyContent: "center", width: 44 },
+  resultHeader: {
+    alignItems: "center",
+    flexDirection: "row",
+    gap: 8,
+    justifyContent: "space-between",
+  },
+  status: { flex: 1 },
 })

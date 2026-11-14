@@ -47,6 +47,21 @@ final class DeviceCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
         )
     }
 
+    func deleteExtractionRecord(
+        _ id: String,
+        legacyModels: String,
+        completion: @escaping (String?, String?) -> Void
+    ) {
+        extraction.deleteRecord(id, legacyModels: legacyModels, completion: completion)
+    }
+
+    func retrainExtractionModels(
+        _ records: String,
+        completion: @escaping (String?, String?) -> Void
+    ) {
+        extraction.retrain(records, completion: completion)
+    }
+
     func backgroundExtraction() {
         extraction.stop("background")
     }

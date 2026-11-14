@@ -83,6 +83,7 @@ export function EquipmentControls({
   locked,
   settingsOpen,
   temperatureOnly = false,
+  settingsOnly = false,
   appointmentOpen,
   onCloseSettings,
   onCloseAppointment,
@@ -93,6 +94,7 @@ export function EquipmentControls({
   locked: boolean
   settingsOpen: boolean
   temperatureOnly?: boolean
+  settingsOnly?: boolean
   appointmentOpen: boolean
   onCloseSettings: () => void
   onCloseAppointment: () => void
@@ -163,14 +165,14 @@ export function EquipmentControls({
   const latest = useRef(device)
   latest.current = device
   useEffect(() => {
-    if (!machine || device.state !== "ready") return
+    if (!machine || device.state !== "ready" || (settingsOnly && !settingsOpen)) return
     const timer = setInterval(() => {
       const current = latest.current
       if (shouldRefreshMachine(current, performance.now()))
         void session.refreshMachine(current.id).catch(() => {})
     }, 3000)
     return () => clearInterval(timer)
-  }, [machine, device.id, device.state, session])
+  }, [machine, device.id, device.state, session, settingsOnly, settingsOpen])
   const formProps = {
     device,
     session,
@@ -186,70 +188,74 @@ export function EquipmentControls({
   }
   return (
     <View style={styles.column}>
-      {error && <Text text={error} accessibilityRole="alert" style={{ color: colors.error }} />}
-      {device.operation === "checkDevice" && (
+      {!settingsOnly && error && (
+        <Text text={error} accessibilityRole="alert" style={{ color: colors.error }} />
+      )}
+      {!settingsOnly && device.operation === "checkDevice" && (
         <Text text={t.check} accessibilityRole="alert" style={{ color: colors.error }} />
       )}
       {machine && device.state === "ready" && (
         <>
-          <View style={machineStyles.actions}>
-            {(
-              [
-                ["hotExtraction", t.start, "coffee-maker"],
-                ["hotWater", t.water, "thermometer"],
-                ["onlyExtraction", t.extract, "coffee-maker"],
-              ] as const
-            ).map(([mode, label, icon]) => {
-              const active = runningMode === mode
-              const disabled =
-                !!unavailable || (!active && (machineRunning || operationActive || locked))
-              return (
-                <Pressable
-                  key={mode}
-                  accessibilityRole="button"
-                  accessibilityLabel={active ? t.stop : label}
-                  accessibilityState={{ disabled }}
-                  disabled={disabled}
-                  onPress={() => {
-                    void act(() =>
-                      active
-                        ? session.stopOperation(device.id)
-                        : session.startOperation(device.id, mode),
-                    )
-                  }}
-                  style={[
-                    machineStyles.action,
-                    { borderColor: colors.border },
-                    disabled && machineStyles.disabled,
-                  ]}
-                >
-                  <View style={machineStyles.icon}>
-                    <MaterialCommunityIcons
-                      name={active ? "stop-circle-outline" : icon}
-                      size={!active && mode === "hotWater" ? 28 : 25}
-                      color={active ? colors.error : colors.text}
-                    />
-                    {mode === "hotExtraction" && !active && (
-                      <MaterialCommunityIcons
-                        name="thermometer"
-                        size={16}
-                        color={colors.text}
-                        style={machineStyles.heat}
-                      />
-                    )}
-                  </View>
-                  <Text
-                    text={t.actionLabels[mode]}
-                    size="xs"
+          {!settingsOnly && (
+            <View style={machineStyles.actions}>
+              {(
+                [
+                  ["hotExtraction", t.start, "coffee-maker"],
+                  ["hotWater", t.water, "thermometer"],
+                  ["onlyExtraction", t.extract, "coffee-maker"],
+                ] as const
+              ).map(([mode, label, icon]) => {
+                const active = runningMode === mode
+                const disabled =
+                  !!unavailable || (!active && (machineRunning || operationActive || locked))
+                return (
+                  <Pressable
+                    key={mode}
+                    accessibilityRole="button"
+                    accessibilityLabel={active ? t.stop : label}
+                    accessibilityState={{ disabled }}
+                    disabled={disabled}
+                    onPress={() => {
+                      void act(() =>
+                        active
+                          ? session.stopOperation(device.id)
+                          : session.startOperation(device.id, mode),
+                      )
+                    }}
                     style={[
-                      { color: colors.textDim },
-                      !korean && mode === "hotExtraction" && machineStyles.compactLabel,
+                      machineStyles.action,
+                      { borderColor: colors.border },
+                      disabled && machineStyles.disabled,
                     ]}
-                  />
-                </Pressable>
-              )
-            })}
-          </View>
+                  >
+                    <View style={machineStyles.icon}>
+                      <MaterialCommunityIcons
+                        name={active ? "stop-circle-outline" : icon}
+                        size={!active && mode === "hotWater" ? 28 : 25}
+                        color={active ? colors.error : colors.text}
+                      />
+                      {mode === "hotExtraction" && !active && (
+                        <MaterialCommunityIcons
+                          name="thermometer"
+                          size={16}
+                          color={colors.text}
+                          style={machineStyles.heat}
+                        />
+                      )}
+                    </View>
+                    <Text
+                      text={t.actionLabels[mode]}
+                      size="xs"
+                      style={[
+                        { color: colors.textDim },
+                        !korean && mode === "hotExtraction" && machineStyles.compactLabel,
+                      ]}
+                    />
+                  </Pressable>
+                )
+              })}
+            </View>
+          )}
           {settingsOpen && (
             <Sheet
               title={temperatureOnly ? t.temperature : t.machineSettings}
