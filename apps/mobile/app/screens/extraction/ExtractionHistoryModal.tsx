@@ -220,7 +220,7 @@ export function ExtractionHistoryModal({
         <Pressable
           accessible={false}
           onPress={close}
-          style={[styles.scrim, { backgroundColor: colors.palette.neutral900 }]}
+          style={[styles.scrim, { backgroundColor: colors.scrim }]}
         />
         <View
           accessibilityViewIsModal
@@ -339,7 +339,12 @@ export function ExtractionHistoryModal({
           {selected ? (
             record && (
               <ScrollView contentContainerStyle={styles.content}>
-                <View style={[styles.detailGroup, { borderColor: colors.border }]}>
+                <View
+                  style={[
+                    styles.detailGroup,
+                    { borderColor: colors.border, backgroundColor: colors.surface },
+                  ]}
+                >
                   <View style={styles.row}>
                     <View style={styles.timestamp}>
                       <Text
@@ -404,7 +409,12 @@ export function ExtractionHistoryModal({
                   stopElapsedMs={record.summary.stopElapsedMs}
                   timeOriginMs={timeline?.originMs}
                 />
-                <View style={[styles.detailGroup, { borderColor: colors.border }]}>
+                <View
+                  style={[
+                    styles.detailGroup,
+                    { borderColor: colors.border, backgroundColor: colors.surface },
+                  ]}
+                >
                   <Text
                     text={korean ? "추출 설정" : "Extraction settings"}
                     preset="bold"
@@ -421,7 +431,13 @@ export function ExtractionHistoryModal({
                     />
                   </View>
                   {(machine?.temperatureC != null || machine?.targetTemperatureC != null) && (
-                    <View style={[styles.metrics, styles.divider, { borderColor: colors.border }]}>
+                    <View
+                      style={[
+                        styles.metrics,
+                        styles.divider,
+                        { borderColor: colors.border, backgroundColor: colors.surface },
+                      ]}
+                    >
                       <DetailMetric
                         label={korean ? "측정 온도" : "Measured temperature"}
                         value={`${machine.temperatureC ?? "—"} °C`}
@@ -439,7 +455,13 @@ export function ExtractionHistoryModal({
                     />
                   )}
                   {(machine?.pressureSetting != null || record.summary.mode != null) && (
-                    <View style={[styles.metrics, styles.divider, { borderColor: colors.border }]}>
+                    <View
+                      style={[
+                        styles.metrics,
+                        styles.divider,
+                        { borderColor: colors.border, backgroundColor: colors.surface },
+                      ]}
+                    >
                       {machine?.pressureSetting != null && (
                         <DetailMetric
                           label={korean ? "압력 설정" : "Pressure setting"}
@@ -478,7 +500,10 @@ export function ExtractionHistoryModal({
                           : `${new Date(item.startedAt).toLocaleString()} · ${item.targetGrams?.toFixed(1) ?? "—"} g`
                   }
                   onPress={() => setSelected(item)}
-                  style={[styles.item, { borderColor: colors.border }]}
+                  style={[
+                    styles.item,
+                    { borderColor: colors.border, backgroundColor: colors.surface },
+                  ]}
                 >
                   <View style={styles.row}>
                     <Text text={shotTitle(item)} preset="bold" />
@@ -522,17 +547,17 @@ function DetailMetric({
 const styles = StyleSheet.create({
   badge: { borderRadius: 8, paddingHorizontal: 10, paddingVertical: 4 },
   content: { gap: 12, padding: 16, paddingBottom: 24 },
-  detailGroup: { borderRadius: 14, borderWidth: 1, gap: 14, padding: 16 },
+  detailGroup: { borderRadius: 20, borderWidth: 1, gap: 14, padding: 16 },
   disabled: { opacity: 0.4 },
   divider: { borderTopWidth: 1, paddingTop: 14 },
   failure: { gap: 8, padding: 16 },
   header: { alignItems: "center", flexDirection: "row", gap: 12, padding: 16 },
-  item: { borderRadius: 14, borderWidth: 1, gap: 8, padding: 14 },
+  item: { borderRadius: 20, borderWidth: 1, gap: 8, padding: 14 },
   metric: { flex: 1, gap: 4 },
   metrics: { flexDirection: "row", gap: 16 },
   notice: { paddingBottom: 12, paddingHorizontal: 16 },
   overlay: { flex: 1, justifyContent: "flex-end", paddingHorizontal: 12 },
-  panel: { borderRadius: 20, height: "90%", overflow: "hidden" },
+  panel: { borderRadius: 28, height: "90%", overflow: "hidden" },
   row: { alignItems: "center", flexDirection: "row", justifyContent: "space-between" },
   scrim: { ...StyleSheet.absoluteFillObject, opacity: 0.5 },
   timestamp: { alignItems: "center", flex: 1, flexDirection: "row", gap: 6 },

@@ -145,7 +145,7 @@ export function AutomaticExtractionPanel({
   return (
     <>
       <View
-        style={styles.panel}
+        style={[styles.panel, { backgroundColor: colors.surface, borderColor: colors.border }]}
         accessibilityElementsHidden={historyOpen || settingsOpen}
         importantForAccessibility={historyOpen || settingsOpen ? "no-hide-descendants" : "auto"}
       >
@@ -273,11 +273,16 @@ export function AutomaticExtractionPanel({
                         styles.mode,
                         {
                           borderColor: mode === value ? colors.tint : colors.border,
-                          backgroundColor: mode === value ? colors.tintInactive : colors.background,
+                          backgroundColor:
+                            mode === value ? colors.tintInactive : colors.surfaceMuted,
                         },
                       ]}
                     >
-                      <Text text={value === "onlyExtraction" ? t.brew : t.heated} />
+                      <Text
+                        text={value === "onlyExtraction" ? t.brew : t.heated}
+                        size="xs"
+                        style={{ color: mode === value ? colors.tint : colors.textDim }}
+                      />
                     </Pressable>
                   ))}
                 </View>
@@ -286,6 +291,7 @@ export function AutomaticExtractionPanel({
             {!active && showingSetup ? (
               <>
                 <Button
+                  preset="filled"
                   text={t.start}
                   disabled={!ready || requesting}
                   onPress={() => {
@@ -474,7 +480,7 @@ const styles = StyleSheet.create({
   colon: { paddingTop: 28 },
   connectionPlaceholder: {
     alignItems: "center",
-    borderRadius: 16,
+    borderRadius: 22,
     borderWidth: 1,
     gap: 16,
     padding: 28,
@@ -483,7 +489,7 @@ const styles = StyleSheet.create({
   header: { alignItems: "center", flexDirection: "row", justifyContent: "space-between" },
   headerActions: { alignItems: "center", flexDirection: "row", gap: 4 },
   headerMetric: { alignItems: "center", flexDirection: "row", gap: 3 },
-  headerReadings: { alignItems: "center", flexDirection: "row", gap: 10 },
+  headerReadings: { alignItems: "center", flexDirection: "row", flexWrap: "wrap", gap: 10 },
   headerTitle: {
     alignItems: "flex-start",
     flex: 1,
@@ -496,8 +502,8 @@ const styles = StyleSheet.create({
   metric: { flex: 1, gap: 4 },
   mode: { alignItems: "center", borderRadius: 12, borderWidth: 1, flex: 1, padding: 12 },
   modes: { flexDirection: "row", gap: 8 },
-  panel: { gap: 14 },
-  result: { borderRadius: 16, borderWidth: 1, gap: 10, padding: 16 },
+  panel: { borderRadius: 24, borderWidth: 1, gap: 18, padding: 16 },
+  result: { borderRadius: 22, borderWidth: 1, gap: 10, padding: 16 },
   resultAction: { alignItems: "center", height: 44, justifyContent: "center", width: 44 },
   resultHeader: {
     alignItems: "center",

@@ -1,26 +1,26 @@
 const palette = {
   neutral100: "#FFFFFF",
-  neutral200: "#F4F2F1",
-  neutral300: "#D7CEC9",
-  neutral400: "#B6ACA6",
-  neutral500: "#978F8A",
-  neutral600: "#564E4A",
-  neutral700: "#3C3836",
-  neutral800: "#191015",
+  neutral200: "#F7F6F3",
+  neutral300: "#E7E4DF",
+  neutral400: "#D5D3CE",
+  neutral500: "#929894",
+  neutral600: "#727A75",
+  neutral700: "#414944",
+  neutral800: "#242825",
   neutral900: "#000000",
 
-  primary100: "#F4E0D9",
-  primary200: "#E8C1B4",
-  primary300: "#DDA28E",
-  primary400: "#D28468",
-  primary500: "#C76542",
-  primary600: "#A54F31",
+  primary100: "#FFF0EB",
+  primary200: "#FBDDD1",
+  primary300: "#F5B49B",
+  primary400: "#F18A66",
+  primary500: "#EF6434",
+  primary600: "#C34A21",
 
-  secondary100: "#DCDDE9",
-  secondary200: "#BCC0D6",
-  secondary300: "#9196B9",
-  secondary400: "#626894",
-  secondary500: "#41476E",
+  secondary100: "#EDF4F0",
+  secondary200: "#D8E5DD",
+  secondary300: "#9CB7A8",
+  secondary400: "#6D907F",
+  secondary500: "#4E7C65",
 
   accent100: "#FFEED4",
   accent200: "#FFE1B2",
@@ -31,8 +31,8 @@ const palette = {
   angry100: "#F2D6CD",
   angry500: "#C03403",
 
-  overlay20: "rgba(25, 16, 21, 0.2)",
-  overlay50: "rgba(25, 16, 21, 0.5)",
+  overlay20: "rgba(25, 29, 27, 0.2)",
+  overlay50: "rgba(25, 29, 27, 0.5)",
 } as const
 
 export const colors = {
@@ -42,9 +42,21 @@ export const colors = {
    * semantic names as much as possible.
    */
   palette,
+  surface: palette.neutral100,
+  deviceSurface: "#F1EFEB",
+  surfaceMuted: "#F1EFEB",
+  success: palette.secondary500,
+  successBackground: palette.secondary100,
+  onTint: "#FFFFFF",
+  machineSurface: "#252A27",
+  machineText: "#F7F6F3",
+  machineTextDim: "#ABB2AE",
+  chartYield: "#EF6434",
+  chartFlow: "#667D76",
   /**
    * A helper for making something see-thru.
    */
+  scrim: "#191D1B",
   transparent: "rgba(0, 0, 0, 0)",
   /**
    * The default text color in many components.
@@ -61,7 +73,7 @@ export const colors = {
   /**
    * The default border color.
    */
-  border: palette.neutral400,
+  border: palette.neutral300,
   /**
    * The main tinting color.
    */
@@ -69,7 +81,7 @@ export const colors = {
   /**
    * The inactive tinting color.
    */
-  tintInactive: palette.neutral300,
+  tintInactive: palette.primary100,
   /**
    * A subtle color used for lines.
    */

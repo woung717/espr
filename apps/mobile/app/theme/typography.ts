@@ -2,30 +2,28 @@
 // markdown file and add links from here
 
 import { Platform } from "react-native"
-import {
-  SpaceGrotesk_300Light as spaceGroteskLight,
-  SpaceGrotesk_400Regular as spaceGroteskRegular,
-  SpaceGrotesk_500Medium as spaceGroteskMedium,
-  SpaceGrotesk_600SemiBold as spaceGroteskSemiBold,
-  SpaceGrotesk_700Bold as spaceGroteskBold,
-} from "@expo-google-fonts/space-grotesk"
+import { DMSans_300Light as dmSansLight } from "@expo-google-fonts/dm-sans/300Light"
+import { DMSans_400Regular as dmSansRegular } from "@expo-google-fonts/dm-sans/400Regular"
+import { DMSans_500Medium as dmSansMedium } from "@expo-google-fonts/dm-sans/500Medium"
+import { DMSans_600SemiBold as dmSansSemiBold } from "@expo-google-fonts/dm-sans/600SemiBold"
+import { DMSans_700Bold as dmSansBold } from "@expo-google-fonts/dm-sans/700Bold"
 
 export const customFontsToLoad = {
-  spaceGroteskLight,
-  spaceGroteskRegular,
-  spaceGroteskMedium,
-  spaceGroteskSemiBold,
-  spaceGroteskBold,
+  dmSansLight,
+  dmSansRegular,
+  dmSansMedium,
+  dmSansSemiBold,
+  dmSansBold,
 }
 
 const fonts = {
-  spaceGrotesk: {
+  dmSans: {
     // Cross-platform Google font.
-    light: "spaceGroteskLight",
-    normal: "spaceGroteskRegular",
-    medium: "spaceGroteskMedium",
-    semiBold: "spaceGroteskSemiBold",
-    bold: "spaceGroteskBold",
+    light: "dmSansLight",
+    normal: "dmSansRegular",
+    medium: "dmSansMedium",
+    semiBold: "dmSansSemiBold",
+    bold: "dmSansBold",
   },
   helveticaNeue: {
     // iOS only font.
@@ -59,7 +57,7 @@ export const typography = {
   /**
    * The primary font. Used in most places.
    */
-  primary: fonts.spaceGrotesk,
+  primary: fonts.dmSans,
   /**
    * An alternate font used for perhaps titles and stuff.
    */

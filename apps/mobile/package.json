@@ -48,7 +48,7 @@
   "dependencies": {
     "@espr/blackmirror-ble": "file:../drivers/blackmirror-ble",
     "@espr/happygo-ble": "file:../drivers/happygo-ble",
-    "@expo-google-fonts/space-grotesk": "^0.4.0",
+    "@expo-google-fonts/dm-sans": "^0.4.2",
     "@expo/metro-runtime": "~55.0.6",
     "@react-navigation/bottom-tabs": "^7.2.0",
     "@react-navigation/native": "^7.0.14",

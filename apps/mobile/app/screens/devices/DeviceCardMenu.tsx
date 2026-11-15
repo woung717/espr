@@ -67,9 +67,9 @@ export function DeviceCardMenu({ label, items }: { label: string; items: MenuIte
                 top,
                 left: Math.max(16, Math.min(anchor.x + 40 - menuWidth, width - menuWidth - 16)),
                 width: menuWidth,
-                backgroundColor: colors.background,
+                backgroundColor: colors.surface,
                 borderColor: colors.border,
-                shadowColor: colors.palette.neutral900,
+                shadowColor: colors.scrim,
               },
             ]}
           >

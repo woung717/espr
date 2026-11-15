@@ -193,7 +193,10 @@ export function Choices({
             onPress={() => onSelect(index)}
             style={[
               styles.choice,
-              { borderColor: selected === index ? colors.tint : colors.border },
+              {
+                borderColor: selected === index ? colors.tint : colors.border,
+                backgroundColor: selected === index ? colors.tintInactive : colors.surface,
+              },
             ]}
           >
             <Text text={value} />
@@ -205,7 +208,7 @@ export function Choices({
 }
 
 export const styles = StyleSheet.create({
-  choice: { borderRadius: 8, borderWidth: 2, padding: 12 },
+  choice: { borderRadius: 12, borderWidth: 1, padding: 12 },
   column: { gap: 12 },
   input: { borderRadius: 8, borderWidth: 1, minHeight: 48, padding: 12 },
   row: { flexDirection: "row", flexWrap: "wrap", gap: 8 },

@@ -16,6 +16,7 @@ import { useMMKVString } from "react-native-mmkv"
 import { SafeAreaView } from "react-native-safe-area-context"
 
 import { Button } from "@/components/Button"
+import { DeviceImage } from "@/components/DeviceImage"
 import { Text } from "@/components/Text"
 import { sessionErrorCode } from "@/services/devices/SessionFailure"
 import { useAppTheme } from "@/theme/context"
@@ -95,6 +96,8 @@ const en = {
   machineSettings: "Machine settings",
   appointment: "Time preset",
   menu: "Device menu",
+  collapse: "Collapse card",
+  expand: "Expand card",
   disconnect: "Disconnect",
   remove: "Unregister",
   cancel: "Cancel",
@@ -188,6 +191,8 @@ const ko: typeof en = {
   machineSettings: "머신 설정",
   appointment: "예약",
   menu: "기기 메뉴",
+  collapse: "카드 접기",
+  expand: "카드 펼치기",
   disconnect: "연결 끊기",
   remove: "등록 해제",
   cancel: "취소",
@@ -281,6 +286,7 @@ const RegisteredCard = memo(function RegisteredCard({
 }) {
   const { colors } = useAppTheme().theme
   const textStyle = { color: colors.text }
+  const [collapsed, setCollapsed] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [temperatureOnly, setTemperatureOnly] = useState(false)
   const [appointmentOpen, setAppointmentOpen] = useState(false)
@@ -308,8 +314,9 @@ const RegisteredCard = memo(function RegisteredCard({
     }
   }, [settingsAvailable])
   return (
-    <View style={[styles.card, { borderColor: colors.border }]}>
+    <View style={[styles.card, { borderColor: colors.border, backgroundColor: colors.surface }]}>
       <View style={styles.cardHeader}>
+        <DeviceImage model={device.model} size={48} />
         <View style={styles.cardTitle}>
           <Text
             text={`${device.category === "machine" ? t.machine : t.scale} · ${device.model}`}
@@ -319,7 +326,7 @@ const RegisteredCard = memo(function RegisteredCard({
           <View style={styles.statusRow}>
             <Text
               text={connecting ? t.connecting : t[device.state]}
-              style={{ color: device.state === "ready" ? colors.tint : colors.textDim }}
+              style={{ color: device.state === "ready" ? colors.success : colors.textDim }}
             />
             {device.state === "ready" && (
               <View
@@ -346,139 +353,176 @@ const RegisteredCard = memo(function RegisteredCard({
             )}
           </View>
         </View>
-        <DeviceCardMenu
-          label={`${t.menu}: ${t[device.category]}`}
-          items={[
-            ...(settingsAvailable
-              ? [
-                  {
-                    label: t.appointment,
-                    icon: "calendar" as const,
-                    onPress: () => {
-                      setSettingsOpen(false)
-                      setAppointmentOpen(true)
+        <View style={styles.cardHeaderActions}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`${collapsed ? t.expand : t.collapse}: ${t[device.category]}`}
+            accessibilityState={{ expanded: !collapsed }}
+            onPress={() => setCollapsed((value) => !value)}
+            style={[
+              styles.collapseButton,
+              { backgroundColor: colors.surfaceMuted, borderColor: colors.border },
+            ]}
+          >
+            <Feather
+              name={collapsed ? "chevron-down" : "chevron-up"}
+              size={18}
+              color={colors.textDim}
+            />
+          </Pressable>
+          <DeviceCardMenu
+            label={`${t.menu}: ${t[device.category]}`}
+            items={[
+              ...(settingsAvailable
+                ? [
+                    {
+                      label: t.appointment,
+                      icon: "calendar" as const,
+                      onPress: () => {
+                        setSettingsOpen(false)
+                        setAppointmentOpen(true)
+                      },
                     },
-                  },
-                  {
-                    label: t.machineSettings,
-                    icon: "settings" as const,
-                    onPress: () => {
-                      setAppointmentOpen(false)
-                      setTemperatureOnly(false)
-                      setSettingsOpen(true)
+                    {
+                      label: t.machineSettings,
+                      icon: "settings" as const,
+                      onPress: () => {
+                        setAppointmentOpen(false)
+                        setTemperatureOnly(false)
+                        setSettingsOpen(true)
+                      },
                     },
-                  },
-                ]
-              : []),
-            ...(device.state === "ready"
-              ? [
-                  {
-                    label: t.disconnect,
-                    icon: "bluetooth" as const,
-                    disabled:
-                      locked ||
-                      busy ||
-                      !!device.initializing ||
-                      !!device.commandPending ||
-                      !session,
-                    onPress: () => onDisconnect(device),
-                  },
-                ]
-              : []),
-            {
-              label: t.remove,
-              icon: "trash-2",
-              destructive: true,
-              disabled:
-                locked || busy || !!device.initializing || !!device.commandPending || !session,
-              onPress: () =>
-                Alert.alert(t.remove, device.name, [
-                  { text: t.cancel, style: "cancel" },
-                  { text: t.remove, style: "destructive", onPress: () => onUnregister(device) },
-                ]),
-            },
-          ]}
-        />
+                  ]
+                : []),
+              ...(device.state === "ready"
+                ? [
+                    {
+                      label: t.disconnect,
+                      icon: "bluetooth" as const,
+                      disabled:
+                        locked ||
+                        busy ||
+                        !!device.initializing ||
+                        !!device.commandPending ||
+                        !session,
+                      onPress: () => onDisconnect(device),
+                    },
+                  ]
+                : []),
+              {
+                label: t.remove,
+                icon: "trash-2",
+                destructive: true,
+                disabled:
+                  locked || busy || !!device.initializing || !!device.commandPending || !session,
+                onPress: () =>
+                  Alert.alert(t.remove, device.name, [
+                    { text: t.cancel, style: "cancel" },
+                    { text: t.remove, style: "destructive", onPress: () => onUnregister(device) },
+                  ]),
+              },
+            ]}
+          />
+        </View>
       </View>
-      {device.state === "ready" ? (
-        <>
-          {(device.category === "machine" ||
-            device.temperature != null ||
-            displayedTarget != null) && (
-            <View style={styles.reading}>
-              <MaterialCommunityIcons name="thermometer" size={22} color={colors.textDim} />
+      <View
+        accessibilityElementsHidden={collapsed}
+        importantForAccessibility={collapsed ? "no-hide-descendants" : "auto"}
+        style={[styles.cardBody, collapsed && styles.collapsed]}
+      >
+        {device.state === "ready" ? (
+          <>
+            {(device.category === "machine" ||
+              device.temperature != null ||
+              displayedTarget != null) && (
+              <View
+                style={[
+                  styles.reading,
+                  styles.temperaturePanel,
+                  { backgroundColor: colors.machineSurface },
+                ]}
+              >
+                <View style={styles.currentTemperature}>
+                  <MaterialCommunityIcons name="thermometer" size={24} color={colors.chartYield} />
+                  <Text
+                    text={`${currentTemperature} °${temperatureUnit}`}
+                    preset="heading"
+                    style={[styles.temperatureValue, { color: colors.machineText }]}
+                  />
+                </View>
+                {displayedTarget != null && (
+                  <View style={styles.targetTemperature}>
+                    <Text
+                      text={t.targetTemperature}
+                      size="xxs"
+                      style={{ color: colors.machineTextDim }}
+                    />
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={`${t.targetTemperature} ${displayedTarget} °${temperatureUnit}`}
+                      accessibilityState={{ disabled: !session }}
+                      disabled={!session}
+                      hitSlop={8}
+                      onPress={() => {
+                        setAppointmentOpen(false)
+                        setTemperatureOnly(true)
+                        setSettingsOpen(true)
+                      }}
+                      style={styles.reading}
+                    >
+                      <MaterialCommunityIcons
+                        name="thermometer-check"
+                        size={22}
+                        color={colors.machineTextDim}
+                      />
+                      <Text
+                        text={`${displayedTarget} °${temperatureUnit}`}
+                        size="lg"
+                        weight="medium"
+                        style={[
+                          { color: colors.machineText },
+                          styles.editableTemperature,
+                          { borderBottomColor: colors.textDim },
+                        ]}
+                      />
+                    </Pressable>
+                  </View>
+                )}
+              </View>
+            )}
+            {device.machineState != null && (
               <Text
-                text={`${currentTemperature} °${temperatureUnit}`}
-                preset="heading"
+                text={`${t.state}  ${t.machineStates[device.machineState] ?? t.notAvailable}`}
                 style={textStyle}
               />
-              {displayedTarget != null && (
-                <>
-                  <Text text="/" size="lg" style={{ color: colors.textDim }} />
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={`${t.targetTemperature} ${displayedTarget} °${temperatureUnit}`}
-                    accessibilityState={{ disabled: !session }}
-                    disabled={!session}
-                    hitSlop={8}
-                    onPress={() => {
-                      setAppointmentOpen(false)
-                      setTemperatureOnly(true)
-                      setSettingsOpen(true)
-                    }}
-                    style={styles.reading}
-                  >
-                    <MaterialCommunityIcons
-                      name="thermometer-check"
-                      size={22}
-                      color={colors.textDim}
-                    />
-                    <Text
-                      text={`${displayedTarget} °${temperatureUnit}`}
-                      preset="heading"
-                      style={[
-                        textStyle,
-                        styles.editableTemperature,
-                        { borderBottomColor: colors.textDim },
-                      ]}
-                    />
-                  </Pressable>
-                </>
-              )}
-            </View>
-          )}
-          {device.machineState != null && (
-            <Text
-              text={`${t.state}  ${t.machineStates[device.machineState] ?? t.notAvailable}`}
-              style={textStyle}
-            />
-          )}
-          {!!device.machineError && (
-            <Text
-              text={t.machineErrors[device.machineError] ?? t.notAvailable}
-              style={{ color: colors.error }}
-            />
-          )}
-          {!!device.overloadRaw && (
-            <Text text={`${t.overload}: ${device.overloadRaw}`} style={{ color: colors.error }} />
-          )}
-        </>
-      ) : !connecting ? (
-        <Button text={t.connect} disabled={busy || !session} onPress={() => onConnect(device)} />
-      ) : null}
-      {session && !connecting && (
-        <EquipmentControls
-          device={device}
-          session={session}
-          korean={t === ko}
-          locked={locked}
-          settingsOpen={settingsOpen}
-          temperatureOnly={temperatureOnly}
-          appointmentOpen={appointmentOpen}
-          onCloseSettings={() => setSettingsOpen(false)}
-          onCloseAppointment={() => setAppointmentOpen(false)}
-        />
-      )}
+            )}
+            {!!device.machineError && (
+              <Text
+                text={t.machineErrors[device.machineError] ?? t.notAvailable}
+                style={{ color: colors.error }}
+              />
+            )}
+            {!!device.overloadRaw && (
+              <Text text={`${t.overload}: ${device.overloadRaw}`} style={{ color: colors.error }} />
+            )}
+          </>
+        ) : !connecting ? (
+          <Button text={t.connect} disabled={busy || !session} onPress={() => onConnect(device)} />
+        ) : null}
+        {session && !connecting && (
+          <EquipmentControls
+            device={device}
+            session={session}
+            korean={t === ko}
+            locked={locked}
+            settingsOpen={settingsOpen}
+            temperatureOnly={temperatureOnly}
+            appointmentOpen={appointmentOpen}
+            onCloseSettings={() => setSettingsOpen(false)}
+            onCloseAppointment={() => setAppointmentOpen(false)}
+          />
+        )}
+      </View>
     </View>
   )
 })
@@ -631,7 +675,10 @@ export function DevicesScreen({ session = deviceSession }: { session?: DeviceSes
       >
         <View style={styles.headerRow}>
           <View style={styles.header}>
-            <Text text="espr" preset="heading" style={textStyle} />
+            <View style={[styles.brandMark, { backgroundColor: colors.machineSurface }]}>
+              <Feather name="coffee" size={18} color={colors.machineText} />
+            </View>
+            <Text text="ESPR" weight="bold" style={[styles.brandText, textStyle]} />
           </View>
           <View style={styles.headerActions}>
             <Pressable
@@ -639,7 +686,10 @@ export function DevicesScreen({ session = deviceSession }: { session?: DeviceSes
               accessibilityLabel={t.language}
               hitSlop={8}
               onPress={() => setLanguageOpen(true)}
-              style={styles.iconButton}
+              style={[
+                styles.iconButton,
+                { backgroundColor: colors.surface, borderColor: colors.border },
+              ]}
             >
               <Feather name="globe" size={20} color={colors.text} />
             </Pressable>
@@ -662,7 +712,10 @@ export function DevicesScreen({ session = deviceSession }: { session?: DeviceSes
                       : undefined
                 setThemeContextOverride(next)
               }}
-              style={styles.iconButton}
+              style={[
+                styles.iconButton,
+                { backgroundColor: colors.surface, borderColor: colors.border },
+              ]}
             >
               <Feather
                 name={
@@ -678,33 +731,6 @@ export function DevicesScreen({ session = deviceSession }: { session?: DeviceSes
             </Pressable>
           </View>
         </View>
-        <View accessibilityRole="tablist" style={styles.tabs}>
-          {(["equipment", "automatic"] as const).map((value) => (
-            <Pressable
-              key={value}
-              accessibilityRole="tab"
-              accessibilityState={{ selected: tab === value }}
-              onPress={() => setTab(value)}
-              style={[
-                styles.tab,
-                { borderBottomColor: tab === value ? colors.tint : colors.border },
-              ]}
-            >
-              <Text
-                text={
-                  value === "equipment"
-                    ? t === ko
-                      ? "기기"
-                      : "Equipment"
-                    : t === ko
-                      ? "자동 추출"
-                      : "Automatic extraction"
-                }
-                preset={tab === value ? "bold" : "default"}
-              />
-            </Pressable>
-          ))}
-        </View>
         {tab === "automatic" ? (
           <AutomaticExtractionPanel
             session={session}
@@ -714,7 +740,19 @@ export function DevicesScreen({ session = deviceSession }: { session?: DeviceSes
           />
         ) : (
           <>
-            <Text text={registerPage ? t.register : t.home} preset="subheading" style={textStyle} />
+            <View style={styles.welcome}>
+              <Text
+                text={t.title}
+                size="xxs"
+                weight="bold"
+                style={[styles.eyebrow, { color: colors.tint }]}
+              />
+              <Text
+                text={registerPage ? t.register : t.home}
+                style={[styles.screenTitle, textStyle]}
+                weight="semiBold"
+              />
+            </View>
             {!session && (
               <Text text={t.native} accessibilityRole="alert" style={{ color: colors.error }} />
             )}
@@ -735,7 +773,28 @@ export function DevicesScreen({ session = deviceSession }: { session?: DeviceSes
               )
               if (!devices.length)
                 return [
-                  <View key={category} style={styles.section}>
+                  <View
+                    key={category}
+                    style={[
+                      styles.section,
+                      { borderColor: colors.border, backgroundColor: colors.surface },
+                    ]}
+                  >
+                    <View
+                      style={[
+                        styles.categoryIcon,
+                        {
+                          backgroundColor:
+                            category === "machine" ? colors.tintInactive : colors.successBackground,
+                        },
+                      ]}
+                    >
+                      <MaterialCommunityIcons
+                        name={category === "machine" ? "coffee-maker-outline" : "scale"}
+                        size={26}
+                        color={category === "machine" ? colors.tint : colors.success}
+                      />
+                    </View>
                     <Text
                       text={`${t[category]} · ${t.missing}`}
                       style={{ color: colors.textDim }}
@@ -774,6 +833,46 @@ export function DevicesScreen({ session = deviceSession }: { session?: DeviceSes
           </>
         )}
       </ScrollView>
+      <View
+        accessibilityElementsHidden={adding != null}
+        importantForAccessibility={adding ? "no-hide-descendants" : "auto"}
+        accessibilityRole="tablist"
+        style={[styles.tabs, { backgroundColor: colors.surface, borderTopColor: colors.border }]}
+      >
+        {(["equipment", "automatic"] as const).map((value) => (
+          <Pressable
+            key={value}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: tab === value }}
+            onPress={() => setTab(value)}
+            style={[
+              styles.tab,
+              { borderTopColor: tab === value ? colors.tint : colors.transparent },
+            ]}
+          >
+            <Feather
+              name={value === "equipment" ? "coffee" : "activity"}
+              size={18}
+              color={tab === value ? colors.tint : colors.textDim}
+            />
+            <Text
+              size="xxs"
+              style={{ color: tab === value ? colors.tint : colors.textDim }}
+              text={
+                value === "equipment"
+                  ? t === ko
+                    ? "기기"
+                    : "Equipment"
+                  : t === ko
+                    ? "자동 추출"
+                    : "Automatic extraction"
+              }
+              preset={tab === value ? "bold" : "default"}
+            />
+          </Pressable>
+        ))}
+      </View>
+
       {adding && session && (
         <RegistrationModal
           category={adding}
@@ -799,7 +898,7 @@ export function DevicesScreen({ session = deviceSession }: { session?: DeviceSes
           <Pressable
             accessible={false}
             onPress={() => setLanguageOpen(false)}
-            style={[styles.modalScrim, { backgroundColor: colors.palette.neutral900 }]}
+            style={[styles.modalScrim, { backgroundColor: colors.scrim }]}
           />
           <View
             style={[
@@ -852,18 +951,55 @@ export function DevicesScreen({ session = deviceSession }: { session?: DeviceSes
 }
 const styles = StyleSheet.create({
   battery: { alignItems: "center", flexDirection: "row", gap: 4 },
-  card: { borderRadius: 18, borderWidth: 1, gap: 12, padding: 20 },
+  brandMark: {
+    alignItems: "center",
+    borderRadius: 10,
+    height: 32,
+    justifyContent: "center",
+    width: 32,
+  },
+  brandText: { fontSize: 15, letterSpacing: 3 },
+  card: { borderRadius: 24, borderWidth: 1, gap: 16, padding: 18 },
+  cardBody: { gap: 16 },
   cardHeader: {
     alignItems: "flex-start",
     flexDirection: "row",
     gap: 12,
     justifyContent: "space-between",
   },
-  cardTitle: { flexShrink: 1, gap: 4 },
-  content: { gap: 20, paddingBottom: 56, paddingHorizontal: 24, paddingTop: 8 },
+  cardHeaderActions: { alignItems: "center", flexDirection: "row", gap: 2 },
+  cardTitle: { flex: 1, gap: 4, minHeight: 44 },
+  categoryIcon: {
+    alignItems: "center",
+    borderRadius: 15,
+    height: 48,
+    justifyContent: "center",
+    width: 48,
+  },
+  collapseButton: {
+    alignItems: "center",
+    borderRadius: 12,
+    borderWidth: 1,
+    height: 36,
+    justifyContent: "center",
+    width: 36,
+  },
+  collapsed: { display: "none" },
+  content: {
+    alignSelf: "center",
+    flexGrow: 1,
+    gap: 20,
+    maxWidth: 600,
+    paddingBottom: 28,
+    paddingHorizontal: 20,
+    paddingTop: 12,
+    width: "100%",
+  },
+  currentTemperature: { alignItems: "center", flexDirection: "row", gap: 6 },
   editableTemperature: { borderBottomWidth: 1, borderStyle: "dotted", paddingBottom: 2 },
+  eyebrow: { letterSpacing: 1 },
   fill: { flex: 1 },
-  header: { flexShrink: 1, gap: 8 },
+  header: { alignItems: "center", flexDirection: "row", flexShrink: 1, gap: 9 },
   headerActions: { alignItems: "center", flexDirection: "row", gap: 8 },
   headerRow: {
     alignItems: "center",
@@ -873,7 +1009,8 @@ const styles = StyleSheet.create({
   },
   iconButton: {
     alignItems: "center",
-    borderRadius: 8,
+    borderRadius: 20,
+    borderWidth: 1,
     height: 40,
     justifyContent: "center",
     width: 40,
@@ -904,8 +1041,18 @@ const styles = StyleSheet.create({
   modalPanel: { borderRadius: 18, borderWidth: 1, gap: 12, padding: 20 },
   modalScrim: { ...StyleSheet.absoluteFillObject, opacity: 0.45 },
   reading: { alignItems: "center", flexDirection: "row", gap: 8 },
-  section: { gap: 12 },
+  screenTitle: { fontSize: 28, letterSpacing: -1, lineHeight: 38 },
+  section: { borderRadius: 20, borderStyle: "dashed", borderWidth: 1, gap: 14, padding: 18 },
   statusRow: { alignItems: "center", flexDirection: "row", flexWrap: "wrap", gap: 8 },
-  tab: { alignItems: "center", borderBottomWidth: 2, flex: 1, paddingVertical: 10 },
-  tabs: { flexDirection: "row", gap: 16 },
+  tab: { alignItems: "center", borderTopWidth: 2, flex: 1, gap: 2, paddingVertical: 5 },
+  tabs: { borderTopWidth: 1, flexDirection: "row", paddingHorizontal: 20 },
+  targetTemperature: { alignItems: "flex-end", gap: 2 },
+  temperaturePanel: {
+    borderRadius: 18,
+    flexWrap: "wrap",
+    justifyContent: "space-between",
+    padding: 14,
+  },
+  temperatureValue: { fontSize: 30, lineHeight: 40 },
+  welcome: { gap: 7, paddingTop: 8 },
 })

@@ -70,12 +70,9 @@ export function RegistrationModal({
         <Pressable
           accessible={false}
           onPress={onClose}
-          style={[styles.scrim, { backgroundColor: colors.palette.neutral900 }]}
+          style={[styles.scrim, { backgroundColor: colors.scrim }]}
         />
-        <View
-          style={[styles.panel, { backgroundColor: colors.background }]}
-          accessibilityViewIsModal
-        >
+        <View style={[styles.panel, { backgroundColor: colors.surface }]} accessibilityViewIsModal>
           <View style={styles.handleRow}>
             <View style={[styles.handle, { backgroundColor: colors.border }]} />
           </View>

@@ -41,11 +41,7 @@ export function PresetNameDialog({
           accessible={false}
           disabled={pending}
           onPress={onCancel}
-          style={[
-            StyleSheet.absoluteFill,
-            dialogStyles.scrim,
-            { backgroundColor: colors.palette.neutral900 },
-          ]}
+          style={[StyleSheet.absoluteFill, dialogStyles.scrim, { backgroundColor: colors.scrim }]}
         />
         <View
           accessibilityViewIsModal

@@ -1,10 +1,11 @@
-import { memo, useState } from "react"
+import { memo, useMemo, useState } from "react"
 import { Modal, Pressable, StyleSheet, View } from "react-native"
 import { Feather } from "@expo/vector-icons"
 import { SafeAreaView } from "react-native-safe-area-context"
 
 import { Text } from "@/components/Text"
 import type { ExtractionSample } from "@/services/extraction/types"
+import { useAppTheme } from "@/theme/context"
 
 import {
   chartAxes,
@@ -15,15 +16,21 @@ import {
   type ChartFocus,
 } from "./chartGeometry"
 
-const ink = {
-  background: "#111113",
-  white: "#FFFFFF",
-  marker: "#89909A",
-  grid: "#1D2630",
-  text: "#9CA3AF",
-  tooltip: "#142235",
-  yield: "#60A5FA",
-  flow: "#22D3EE",
+function useChartStyle() {
+  const { colors } = useAppTheme().theme
+  return useMemo(() => {
+    const ink = {
+      background: colors.surface,
+      white: colors.text,
+      marker: colors.textDim,
+      grid: colors.border,
+      text: colors.textDim,
+      tooltip: colors.surfaceMuted,
+      yield: colors.chartYield,
+      flow: colors.chartFlow,
+    }
+    return { ink, styles: createStyles(ink) }
+  }, [colors])
 }
 const HEIGHT = 160
 interface Props {
@@ -34,6 +41,7 @@ interface Props {
 
 /** Dual-axis brewing plot with touch inspection and a responsive fullscreen layout. */
 export const BrewingCurve = memo(function BrewingCurve(props: Props) {
+  const { ink, styles } = useChartStyle()
   const [expanded, setExpanded] = useState(false)
   const origin = props.timeOriginMs === undefined ? 0 : props.timeOriginMs
   const plotProps = {
@@ -82,6 +90,7 @@ function Plot({
   onExpand,
   tall = false,
 }: Props & { onExpand?(): void; tall?: boolean }) {
+  const { ink, styles } = useChartStyle()
   const [width, setWidth] = useState(0)
   const [showYield, setShowYield] = useState(true)
   const [showFlow, setShowFlow] = useState(true)
@@ -315,89 +324,101 @@ function Plot({
     </View>
   )
 }
-const styles = StyleSheet.create({
-  axes: { flexDirection: "row", paddingTop: 16 },
-  axisLabels: { width: 28 },
-  axisText: {
-    color: ink.text,
-    fontSize: 11,
-    lineHeight: 16,
-    position: "absolute",
-    textAlign: "center",
-    width: "100%",
-  },
-  canvas: { ...StyleSheet.absoluteFillObject },
-  card: { backgroundColor: ink.background, borderRadius: 16, gap: 12, padding: 12 },
-  close: { alignSelf: "flex-end", padding: 16 },
-  cursor: {
-    borderColor: ink.text,
-    borderLeftWidth: 1,
-    borderStyle: "dashed",
-    bottom: 0,
-    position: "absolute",
-    top: 0,
-  },
-  endpoint: { borderRadius: 4, height: 6, width: 6 },
-  endpointGlow: {
-    alignItems: "center",
-    borderRadius: 5,
-    height: 10,
-    justifyContent: "center",
-    position: "absolute",
-    width: 10,
-  },
-  expand: { marginLeft: "auto", padding: 4 },
-  focusPoint: {
-    borderColor: ink.white,
-    borderRadius: 4,
-    borderWidth: 1,
-    height: 8,
-    position: "absolute",
-    width: 8,
-  },
-  fullscreen: { backgroundColor: ink.background, flex: 1, padding: 12 },
-  fullscreenAxes: { flex: 1 },
-  fullscreenCard: { flex: 1 },
-  fullscreenHeader: { alignItems: "center", flexDirection: "row", justifyContent: "space-between" },
-  grid: { backgroundColor: ink.grid, height: 0.5, left: 0, position: "absolute", right: 0 },
-  heading: { color: ink.white, fontSize: 15 },
-  legend: { alignItems: "center", flexDirection: "row", gap: 8 },
-  line: { borderRadius: 1, height: 1, position: "absolute" },
-  middle: { flex: 1 },
-  pill: { borderRadius: 20, borderWidth: 1, paddingHorizontal: 10, paddingVertical: 2 },
-  plot: { borderColor: ink.grid, borderWidth: 1 },
-  stop: {
-    borderColor: ink.marker,
-    borderLeftWidth: 1,
-    borderStyle: "dashed",
-    bottom: 0,
-    position: "absolute",
-    top: 0,
-  },
-  timeText: { color: ink.text, fontSize: 10, lineHeight: 16 },
-  times: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    marginHorizontal: -14,
-    paddingTop: 4,
-  },
-  tooltip: {
-    backgroundColor: ink.tooltip,
-    borderRadius: 8,
-    borderWidth: 1,
-    gap: 2,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    position: "absolute",
-  },
-  tooltipPointer: {
-    backgroundColor: ink.tooltip,
-    height: 8,
-    position: "absolute",
-    transform: [{ rotate: "45deg" }],
-    width: 8,
-  },
-  tooltipTime: { color: ink.white, fontSize: 10, lineHeight: 14 },
-  tooltipValue: { fontSize: 11, lineHeight: 16 },
-  unit: { top: -8 },
-})
+const createStyles = (
+  ink: Record<
+    "background" | "white" | "marker" | "grid" | "text" | "tooltip" | "yield" | "flow",
+    string
+  >,
+) => {
+  const styles = StyleSheet.create({
+    axes: { flexDirection: "row", paddingTop: 16 },
+    axisLabels: { width: 28 },
+    axisText: {
+      color: ink.text,
+      fontSize: 11,
+      lineHeight: 16,
+      position: "absolute",
+      textAlign: "center",
+      width: "100%",
+    },
+    canvas: { ...StyleSheet.absoluteFillObject },
+    card: { backgroundColor: ink.background, borderRadius: 16, gap: 12, padding: 12 },
+    close: { alignSelf: "flex-end", padding: 16 },
+    cursor: {
+      borderColor: ink.text,
+      borderLeftWidth: 1,
+      borderStyle: "dashed",
+      bottom: 0,
+      position: "absolute",
+      top: 0,
+    },
+    endpoint: { borderRadius: 4, height: 6, width: 6 },
+    endpointGlow: {
+      alignItems: "center",
+      borderRadius: 5,
+      height: 10,
+      justifyContent: "center",
+      position: "absolute",
+      width: 10,
+    },
+    expand: { marginLeft: "auto", padding: 4 },
+    focusPoint: {
+      borderColor: ink.white,
+      borderRadius: 4,
+      borderWidth: 1,
+      height: 8,
+      position: "absolute",
+      width: 8,
+    },
+    fullscreen: { backgroundColor: ink.background, flex: 1, padding: 12 },
+    fullscreenAxes: { flex: 1 },
+    fullscreenCard: { flex: 1 },
+    fullscreenHeader: {
+      alignItems: "center",
+      flexDirection: "row",
+      justifyContent: "space-between",
+    },
+    grid: { backgroundColor: ink.grid, height: 0.5, left: 0, position: "absolute", right: 0 },
+    heading: { color: ink.white, fontSize: 15 },
+    legend: { alignItems: "center", flexDirection: "row", gap: 8 },
+    line: { borderRadius: 1, height: 1, position: "absolute" },
+    middle: { flex: 1 },
+    pill: { borderRadius: 20, borderWidth: 1, paddingHorizontal: 10, paddingVertical: 2 },
+    plot: { borderColor: ink.grid, borderWidth: 1 },
+    stop: {
+      borderColor: ink.marker,
+      borderLeftWidth: 1,
+      borderStyle: "dashed",
+      bottom: 0,
+      position: "absolute",
+      top: 0,
+    },
+    timeText: { color: ink.text, fontSize: 10, lineHeight: 16 },
+    times: {
+      flexDirection: "row",
+      justifyContent: "space-between",
+      marginHorizontal: -14,
+      paddingTop: 4,
+    },
+    tooltip: {
+      backgroundColor: ink.tooltip,
+      borderRadius: 8,
+      borderWidth: 1,
+      gap: 2,
+      paddingHorizontal: 10,
+      paddingVertical: 6,
+      position: "absolute",
+    },
+    tooltipPointer: {
+      backgroundColor: ink.tooltip,
+      height: 8,
+      position: "absolute",
+      transform: [{ rotate: "45deg" }],
+      width: 8,
+    },
+    tooltipTime: { color: ink.white, fontSize: 10, lineHeight: 14 },
+    tooltipValue: { fontSize: 11, lineHeight: 16 },
+    unit: { top: -8 },
+  })
+  return styles
+}

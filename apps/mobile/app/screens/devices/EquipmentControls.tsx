@@ -38,7 +38,7 @@ function Sheet({
         <Pressable
           accessible={false}
           onPress={onClose}
-          style={[modalStyles.scrim, { backgroundColor: colors.palette.neutral900 }]}
+          style={[modalStyles.scrim, { backgroundColor: colors.scrim }]}
         />
         <View style={[modalStyles.panel, { backgroundColor: colors.background }]}>
           <View style={modalStyles.header}>
@@ -224,7 +224,10 @@ export function EquipmentControls({
                     }}
                     style={[
                       machineStyles.action,
-                      { borderColor: colors.border },
+                      {
+                        borderColor: active ? colors.tint : colors.border,
+                        backgroundColor: active ? colors.tintInactive : colors.surfaceMuted,
+                      },
                       disabled && machineStyles.disabled,
                     ]}
                   >
@@ -428,7 +431,7 @@ export function EquipmentControls({
                 void act(() => session.setScaleTimerMode(device.id, enabled))
               }}
               thumbColor="#FFFFFF"
-              trackColor={{ false: colors.palette.neutral400, true: colors.tint }}
+              trackColor={{ false: colors.palette.neutral400, true: colors.success }}
               value={device.timerMode === true}
             />
           </View>
@@ -441,12 +444,13 @@ export function EquipmentControls({
 const machineStyles = StyleSheet.create({
   action: {
     alignItems: "center",
-    borderRadius: 12,
+    borderRadius: 16,
     borderWidth: 1,
+    flex: 1,
     gap: 4,
     height: 68,
     justifyContent: "center",
-    width: 68,
+    minWidth: 68,
   },
   actions: { flexDirection: "row", gap: 8, justifyContent: "space-evenly" },
   compactLabel: { fontSize: 11 },
