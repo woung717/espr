@@ -239,7 +239,7 @@ export function EquipmentControls({
                     style={[
                       machineStyles.action,
                       {
-                        borderColor: active ? colors.error : actionBackground,
+                        borderColor: active ? colors.error : `${actionColor}55`,
                         backgroundColor: actionBackground,
                       },
                       disabled && machineStyles.disabled,
@@ -461,7 +461,7 @@ const machineStyles = StyleSheet.create({
     borderRadius: 16,
     borderWidth: 1,
     flex: 1,
-    gap: 8,
+    gap: 2,
     height: 88,
     justifyContent: "center",
     minWidth: 68,
