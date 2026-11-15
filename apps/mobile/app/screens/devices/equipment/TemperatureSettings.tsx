@@ -3,11 +3,9 @@ import { View } from "react-native"
 import { temperatureRange } from "@espr/happygo-ble"
 
 import { Button } from "@/components/Button"
-import { Text } from "@/components/Text"
 
 import { Choices, styles, temperature, type ControlProps } from "./controls"
 import { NumberPicker } from "./NumberPicker"
-import { PresetNameDialog } from "./PresetNameDialog"
 
 function pickerRange(minWire: number, maxWire: number, presetWire: number, fahrenheit: boolean) {
   const bounds = temperatureRange(minWire, maxWire, fahrenheit ? "fahrenheit" : "celsius")
@@ -22,26 +20,20 @@ export function TemperatureSettings({
   session,
   t,
   pending,
-  error,
   unavailable,
   locked,
-  act,
   save,
   presetsEnabled = true,
-  presetsOpen,
-  onClosePresets,
   autoSave,
   autoSaving,
   children,
+  onSavePreset,
 }: ControlProps & {
   presetsEnabled?: boolean
-  presetsOpen: boolean
-  onClosePresets: () => void
   children?: ReactNode
+  onSavePreset: (value: number, unit: "celsius" | "fahrenheit") => void
 }) {
   const [target, setTarget] = useState<number>()
-  const [name, setName] = useState("")
-  const [naming, setNaming] = useState(false)
   const fahrenheit = device.temperatureUnit === "fahrenheit"
   const unit = fahrenheit ? "fahrenheit" : "celsius"
   const bounds = device.temperatureSettings
@@ -67,38 +59,6 @@ export function TemperatureSettings({
   const value = target ?? range?.value
   return (
     <View style={styles.column}>
-      {presetsEnabled && presetsOpen && (
-        <View style={styles.column}>
-          <Text text={t.loadPreset} preset="bold" />
-          {!device.presets?.length && <Text text={t.noPresets} />}
-          {(device.presets ?? []).map((preset) => (
-            <View key={preset.name} style={styles.column}>
-              <Text
-                text={`${preset.name} · ${Math.round(temperature(preset.wire, fahrenheit))} °${fahrenheit ? "F" : "C"}`}
-              />
-              <View style={styles.row}>
-                <Button
-                  text={t.apply}
-                  disabled={unavailable || locked}
-                  onPress={() => {
-                    changeTarget(
-                      pickerRange(bounds!.minWire, bounds!.maxWire, preset.wire, fahrenheit).value,
-                    )
-                    onClosePresets()
-                  }}
-                />
-                <Button
-                  text={t.removePreset}
-                  disabled={pending}
-                  onPress={() => {
-                    void act(() => session.removePreset(device.id, preset.name))
-                  }}
-                />
-              </View>
-            </View>
-          ))}
-        </View>
-      )}
       {range && value != null && (
         <>
           <NumberPicker
@@ -120,6 +80,7 @@ export function TemperatureSettings({
         values={["°C", "°F"]}
         selected={fahrenheit ? 1 : 0}
         disabled={pending}
+        emphasizeSelectedText
         onSelect={(index) => {
           void save(
             () => session.setTemperatureUnit(device.id, index ? "fahrenheit" : "celsius"),
@@ -132,33 +93,9 @@ export function TemperatureSettings({
         <>
           <Button
             text={t.savePreset}
-            disabled={pending}
-            onPress={() => {
-              setName("")
-              setNaming(true)
-            }}
+            disabled={pending || autoSaving || unavailable || locked || !device.workParameters}
+            onPress={() => onSavePreset(value, unit)}
           />
-          {naming && (
-            <PresetNameDialog
-              t={t}
-              error={error}
-              name={name}
-              pending={pending}
-              onChange={setName}
-              onCancel={() => setNaming(false)}
-              onSave={() => {
-                void save(
-                  () => session.savePreset(device.id, name.trim(), value, unit),
-                  `${t.savePreset}: ${name.trim()} · ${value} °${fahrenheit ? "F" : "C"}`,
-                ).then((saved) => {
-                  if (saved) {
-                    setNaming(false)
-                    setName("")
-                  }
-                })
-              }}
-            />
-          )}
         </>
       )}
     </View>

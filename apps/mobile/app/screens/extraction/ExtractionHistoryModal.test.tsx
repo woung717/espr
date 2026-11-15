@@ -80,6 +80,7 @@ test("detail deletion confirms the selected ID and returns to the refreshed list
   fireEvent.press(await view.findByRole("button", { name: label }))
   await view.findByLabelText("Final yield 36.0 g")
   expect(view.queryByRole("button", { name: "Retrain model" })).toBeNull()
+  expect(view.queryByText("Target reached")).toBeNull()
   await waitFor(() =>
     expect(
       view.getByRole("button", { name: "Delete record" }).props.accessibilityState.disabled,
@@ -94,6 +95,17 @@ test("detail deletion confirms the selected ID and returns to the refreshed list
   await waitFor(() => expect(session.deleteExtractionRecord).toHaveBeenCalledWith("saved-shot"))
   await view.findByRole("button", { name: "Retrain model" })
   expect(view.queryByRole("button", { name: label })).toBeNull()
+})
+test("detail preserves other completion reasons", async () => {
+  const record = exampleExtraction()
+  record.summary = { ...record.summary, id: "cancelled-shot", isExample: false, reason: "manual" }
+  const { view } = setup(false, record)
+  fireEvent.press(
+    await view.findByRole("button", {
+      name: `${new Date(record.summary.startedAt).toLocaleString()} · 36.0 g`,
+    }),
+  )
+  await view.findByText("Manual stop")
 })
 test("failed rebuild keeps the modal open and offers an error", async () => {
   const { view, session, close } = setup()

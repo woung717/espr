@@ -44,7 +44,12 @@ export function NumberPicker({
     // A scroll before native content layout can be clamped to the old bounds.
     // Recenter only after both the viewport and its padded content are ready.
     if (width <= 0 || contentWidth < expectedContentWidth - 1) return
-    scroller.current?.scrollTo({ x: index * ITEM_WIDTH, animated: false })
+    const offset = index * ITEM_WIDTH
+    const center = () => scroller.current?.scrollTo({ x: offset, animated: false })
+    center()
+    // Modal windows can attach their native scroll view one frame after layout.
+    const frame = requestAnimationFrame(center)
+    return () => cancelAnimationFrame(frame)
   }, [width, contentWidth, expectedContentWidth, index])
   const settle = (offset: number) => {
     const next = values[Math.min(values.length - 1, Math.max(0, Math.round(offset / ITEM_WIDTH)))]
@@ -57,7 +62,7 @@ export function NumberPicker({
   return (
     <View style={styles.container}>
       <View style={styles.header}>
-        <Text text={label} />
+        <Text text={label} preset="bold" />
         <Text text={`${current} ${unit}`} preset="bold" />
       </View>
       <View style={styles.controls}>

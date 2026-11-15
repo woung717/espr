@@ -485,8 +485,167 @@ test("temperature writes use device bounds, read back the target, and keep prese
     temperatureUnit: "fahrenheit",
     presets: [{ name: "Morning", wire: 158 }],
   })
-  await session.removePreset("machine", "Morning")
+  await session.removePreset("machine", (await session.getState()).devices[0].presets![0].id)
   expect((await session.getState()).devices[0].presets).toEqual([])
+  await restored.dispose()
+  await session.dispose()
+})
+
+test("machine presets save every supported setting locally and apply the snapshot with readback", async () => {
+  const { native, store, session } = setup()
+  native.workParameters = [3, 2, 0, 10, 3, 0, 10, 30, 10, 90, 1, 9]
+  native.discover("machine", "machine")
+  await session.register("machine", "PCM03SMAX")
+  await session.setTemperature("machine", 70, "celsius")
+  await session.setWorkParameters("machine", {
+    pressure: 5,
+    soaking: 4,
+    standstill: 6,
+    extraction: 50,
+  })
+  const writes = native.written.length
+  await session.savePreset("machine", "Morning", 70, "celsius")
+  expect(native.written).toHaveLength(writes)
+  const preset = {
+    id: expect.any(String),
+    createdAt: expect.any(String),
+    name: "Morning",
+    wire: 158,
+    unit: "celsius",
+    parameters: { pressure: 5, soaking: 4, standstill: 6, extraction: 50 },
+  }
+  expect((await session.getState()).devices[0].presets).toEqual([preset])
+  const restored = new EquipmentSession(native, store)
+  expect((await restored.getState()).devices[0].presets).toEqual([preset])
+  await session.setTemperature("machine", 80, "celsius")
+  await session.setWorkParameters("machine", {
+    pressure: 2,
+    soaking: 1,
+    standstill: 2,
+    extraction: 30,
+  })
+  await session.setTemperatureUnit("machine", "fahrenheit")
+  await session.applyPreset("machine", (await session.getState()).devices[0].presets![0].id)
+  expect((await session.getState()).devices[0]).toMatchObject({
+    temperatureUnit: "celsius",
+    temperatureSettings: { presetWire: 158 },
+    workParameters: {
+      pressure: { value: 5 },
+      soaking: { value: 4 },
+      standstill: { value: 6 },
+      extraction: { value: 50 },
+    },
+    presets: [preset],
+  })
+  await restored.dispose()
+  await session.dispose()
+})
+
+test("duplicate preset names retain independent IDs and snapshots in newest-first order", async () => {
+  const { native, store, session } = setup()
+  native.discover("machine", "machine")
+  await session.register("machine", "PCM03SMAX")
+  await session.savePreset("machine", "Morning", 70, "celsius")
+  const older = (await session.getState()).devices[0].presets![0]
+  await session.savePreset("machine", "Morning", 80, "celsius")
+  const [newer, previous] = (await session.getState()).devices[0].presets!
+  expect(newer.id).not.toBe(older.id)
+  expect(previous).toEqual(older)
+  expect(newer.name).toBe(older.name)
+  expect(Date.parse(newer.createdAt)).toBeGreaterThanOrEqual(Date.parse(older.createdAt))
+  await session.applyPreset("machine", older.id)
+  expect((await session.getState()).devices[0].temperatureSettings?.presetWire).toBe(158)
+  await session.applyPreset("machine", newer.id)
+  expect((await session.getState()).devices[0].temperatureSettings?.presetWire).toBe(176)
+  const restored = new EquipmentSession(native, store)
+  expect((await restored.getState()).devices[0].presets).toEqual([newer, older])
+  await session.removePreset("machine", older.id)
+  expect((await session.getState()).devices[0].presets).toEqual([newer])
+  await restored.dispose()
+  await session.dispose()
+})
+
+test("legacy full presets receive persistent IDs and retain reverse save order after restart", async () => {
+  const { native, store, session } = setup()
+  store.save(
+    JSON.parse(
+      JSON.stringify([
+        {
+          id: "machine",
+          name: "Machine",
+          model: "PCM03SMAX",
+          category: "machine",
+          presets: [70, 80].map((wire) => ({
+            name: "Morning",
+            wire,
+            unit: "celsius",
+            parameters: { pressure: 1, soaking: 2, standstill: 3 },
+          })),
+        },
+      ]),
+    ),
+  )
+  const migrated = new EquipmentSession(native, store)
+  const presets = (await migrated.getState()).devices[0].presets!
+  expect(presets.map((preset) => preset.wire)).toEqual([80, 70])
+  expect(new Set(presets.map((preset) => preset.id)).size).toBe(2)
+  expect(presets.every((preset) => Number.isFinite(Date.parse(preset.createdAt)))).toBe(true)
+  const restarted = new EquipmentSession(native, store)
+  expect((await restarted.getState()).devices[0].presets).toEqual(presets)
+  await migrated.dispose()
+  await restarted.dispose()
+  await session.dispose()
+})
+
+test("preset application checks every setting before writing any value to the machine", async () => {
+  const { native, session } = setup()
+  native.workParameters = [3, 2, 0, 10, 3, 0, 10, 30, 10, 90, 1, 9]
+  native.discover("machine", "machine")
+  await session.register("machine", "PCM03SMAX")
+  await session.savePreset("machine", "Morning", 70, "celsius")
+  native.workParameters[11] = 2
+  native.workParameters[0] = 2
+  await session.refreshSettings("machine")
+  const writes = native.written.length
+  await expect(
+    session.applyPreset("machine", (await session.getState()).devices[0].presets![0].id),
+  ).rejects.toMatchObject({
+    code: "invalidSetting",
+  })
+  expect(native.written).toHaveLength(writes)
+  await session.dispose()
+})
+
+test("preset application does not write extraction settings if the machine starts during temperature readback", async () => {
+  const { native, session } = setup()
+  native.discover("machine", "machine")
+  await session.register("machine", "PCM03SMAX")
+  await session.savePreset("machine", "Morning", 160, "fahrenheit")
+  const originalWrite = native.write.bind(native)
+  native.write = async (id, token, bytes) => {
+    await originalWrite(id, token, bytes)
+    if (bytes[0] === 127 && bytes[4] === 0x16)
+      native.data(id, [...encodeFrame(0, [0, 50, 0, 60, 3, 0], 126)])
+  }
+  await expect(
+    session.applyPreset("machine", (await session.getState()).devices[0].presets![0].id),
+  ).rejects.toMatchObject({
+    code: "operationActive",
+  })
+  expect(native.written.filter((bytes) => bytes[0] === 127 && bytes[4] === 0x18)).toHaveLength(0)
+  expect((await session.getState()).devices[0].temperatureUnit).not.toBe("fahrenheit")
+  await session.dispose()
+})
+
+test("old temperature-only presets are discarded when registered devices load", async () => {
+  const { native, store, session } = setup()
+  store.save(
+    JSON.parse(
+      '[{"id":"machine","name":"Machine","model":"PCM03SMAX","category":"machine","presets":[{"name":"Old","wire":195}]}]',
+    ),
+  )
+  const restored = new EquipmentSession(native, store)
+  expect((await restored.getState()).devices[0].presets).toEqual([])
   await restored.dispose()
   await session.dispose()
 })
@@ -502,7 +661,16 @@ test("temperature writes round Celsius bounds like the original app and allow 96
   expect(writes().at(-1)?.[5]).toBe(205)
   await expect(session.setTemperature("machine", 97, "celsius")).rejects.toThrow()
   await session.savePreset("machine", "Maximum", 96, "celsius")
-  expect((await session.getState()).devices[0].presets).toEqual([{ name: "Maximum", wire: 205 }])
+  expect((await session.getState()).devices[0].presets).toEqual([
+    {
+      id: expect.any(String),
+      createdAt: expect.any(String),
+      name: "Maximum",
+      wire: 205,
+      unit: "celsius",
+      parameters: { pressure: 1, soaking: 2, standstill: 3 },
+    },
+  ])
   await expect(session.savePreset("machine", "Too hot", 97, "celsius")).rejects.toThrow()
   await session.setTemperatureUnit("machine", "fahrenheit")
   await expect(session.setTemperature("machine", 205, "fahrenheit")).rejects.toThrow()
@@ -536,6 +704,66 @@ test("machine start and stop require reported state and block equipment changes 
   })
   await session.unregister("machine")
   expect((await session.getState()).devices).toEqual([])
+  await session.dispose()
+})
+
+test("preheat backs up the target, runs heated extraction, and restores it after completion", async () => {
+  const { native, store, session } = setup()
+  native.discover("machine", "machine")
+  await session.register("machine", "PCM03SMAX")
+  expect((await session.getState()).devices[0].temperatureSettings?.presetWire).toBe(140)
+  await session.startPreheat("machine", 80, "celsius")
+  expect((await session.getState()).devices[0]).toMatchObject({
+    operation: "running",
+    operationMode: "hotExtraction",
+    preheating: true,
+    preheatFailed: false,
+    preheatTemperature: { value: 80, unit: "celsius" },
+    temperatureSettings: { presetWire: 176 },
+  })
+  expect(native.machineState).toBe(1)
+  await expect(session.startOperation("machine", "hotWater")).rejects.toMatchObject({
+    code: "operationActive",
+  })
+  await expect(session.setTemperature("machine", 90, "celsius")).rejects.toMatchObject({
+    code: "operationActive",
+  })
+  native.machineState = 2
+  await session.refreshBattery("machine")
+  const deadline = Date.now() + 5000
+  let device = (await session.getState()).devices[0]
+  while (device.temperatureSettings?.presetWire !== 140 && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    device = (await session.getState()).devices[0]
+  }
+  expect(device).toMatchObject({
+    operation: "idle",
+    preheating: false,
+    preheatFailed: false,
+    temperatureSettings: { presetWire: 140 },
+  })
+  expect(store.load()[0].preheatTemperature).toEqual({ value: 80, unit: "celsius" })
+  await session.dispose()
+})
+
+test("stopping a preheat restores the backed-up target instead of leaving the preheat temperature", async () => {
+  const { native, session } = setup()
+  native.discover("machine", "machine")
+  await session.register("machine", "PCM03SMAX")
+  await session.startPreheat("machine", 85, "celsius")
+  expect((await session.getState()).devices[0].temperatureSettings?.presetWire).toBe(185)
+  await session.stopOperation("machine")
+  const deadline = Date.now() + 5000
+  let device = (await session.getState()).devices[0]
+  while (device.temperatureSettings?.presetWire !== 140 && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    device = (await session.getState()).devices[0]
+  }
+  expect(device).toMatchObject({
+    operation: "idle",
+    preheating: false,
+    temperatureSettings: { presetWire: 140 },
+  })
   await session.dispose()
 })
 

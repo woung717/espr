@@ -1,10 +1,9 @@
-import { useEffect, useRef, useState, type ReactNode } from "react"
-import { Modal, Pressable, ScrollView, StyleSheet, Switch, View } from "react-native"
-import { Feather, MaterialCommunityIcons } from "@expo/vector-icons"
-import { useSafeAreaInsets } from "react-native-safe-area-context"
+import { useCallback, useEffect, useRef, useState } from "react"
+import { Pressable, StyleSheet, Switch, View } from "react-native"
+import { MaterialCommunityIcons } from "@expo/vector-icons"
 
+import { AppSheet } from "@/components/AppSheet"
 import { Button } from "@/components/Button"
-import { SwipeDownPanel } from "@/components/SwipeDownSheet"
 import { Text } from "@/components/Text"
 import { sessionErrorCode } from "@/services/devices/SessionFailure"
 import { useAppTheme } from "@/theme/context"
@@ -12,88 +11,12 @@ import { useAppTheme } from "@/theme/context"
 import { AppointmentSettings } from "./equipment/AppointmentSettings"
 import { en, ko, Choices, shouldRefreshMachine, styles } from "./equipment/controls"
 import { ExtractionSettings } from "./equipment/ExtractionSettings"
+import { MachinePresetList } from "./equipment/MachinePresetList"
+import { PreheatSettings } from "./equipment/PreheatSettings"
+import { PresetNameDialog } from "./equipment/PresetNameDialog"
 import { TemperatureSettings } from "./equipment/TemperatureSettings"
 import { useSettingsAutoSave } from "./equipment/useSettingsAutoSave"
 import type { DeviceRecord, DeviceSession } from "../../../modules/device-session/types"
-
-function Sheet({
-  title,
-  closeLabel,
-  onClose,
-  error,
-  toast,
-  children,
-  headerActions,
-}: {
-  title: string
-  closeLabel: string
-  onClose: () => void
-  error?: string
-  toast?: string
-  children: ReactNode
-  headerActions?: ReactNode
-}) {
-  const { colors } = useAppTheme().theme
-  const insets = useSafeAreaInsets()
-  return (
-    <Modal visible transparent animationType="slide" onRequestClose={onClose}>
-      <View style={modalStyles.backdrop}>
-        <Pressable
-          accessible={false}
-          onPress={onClose}
-          style={[modalStyles.scrim, { backgroundColor: colors.scrim }]}
-        />
-        <SwipeDownPanel
-          onClose={onClose}
-          handleColor={colors.border}
-          style={[
-            modalStyles.panel,
-            {
-              backgroundColor: colors.background,
-              paddingBottom: Math.max(32, 24 + insets.bottom),
-            },
-          ]}
-        >
-          <View style={modalStyles.header}>
-            <Text text={title} preset="subheading" />
-            <View style={styles.row}>
-              {headerActions}
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={closeLabel}
-                hitSlop={8}
-                onPress={onClose}
-                style={[modalStyles.close, { borderColor: colors.border }]}
-              >
-                <Feather name="x" size={22} color={colors.text} />
-              </Pressable>
-            </View>
-          </View>
-          <ScrollView
-            contentContainerStyle={modalStyles.content}
-            keyboardShouldPersistTaps="handled"
-          >
-            {error && (
-              <Text text={error} accessibilityRole="alert" style={{ color: colors.error }} />
-            )}
-            {children}
-          </ScrollView>
-        </SwipeDownPanel>
-        {toast && (
-          <View
-            pointerEvents="none"
-            style={[
-              modalStyles.toast,
-              { backgroundColor: colors.tint, bottom: Math.max(40, 32 + insets.bottom) },
-            ]}
-          >
-            <Text text={toast} accessibilityRole="alert" style={{ color: colors.background }} />
-          </View>
-        )}
-      </View>
-    </Modal>
-  )
-}
 
 export function EquipmentControls({
   device,
@@ -104,6 +27,8 @@ export function EquipmentControls({
   temperatureOnly = false,
   settingsOnly = false,
   appointmentOpen,
+  presetsOpen = false,
+  onClosePresets,
   onCloseSettings,
   onCloseAppointment,
 }: {
@@ -115,6 +40,8 @@ export function EquipmentControls({
   temperatureOnly?: boolean
   settingsOnly?: boolean
   appointmentOpen: boolean
+  presetsOpen?: boolean
+  onClosePresets?: () => void
   onCloseSettings: () => void
   onCloseAppointment: () => void
 }) {
@@ -122,21 +49,32 @@ export function EquipmentControls({
   const { colors } = useAppTheme().theme
   const [pending, setPending] = useState(false)
   const [resettingTimer, setResettingTimer] = useState(false)
-  const [presetsOpen, setPresetsOpen] = useState(false)
+  const [preheatOpen, setPreheatOpen] = useState(false)
+  const [presetDraft, setPresetDraft] = useState<{
+    value: number
+    unit: "celsius" | "fahrenheit"
+  }>()
+  const [presetName, setPresetName] = useState("")
   const [error, setError] = useState<string>()
   const [toast, setToast] = useState<string>()
+  const [notice, setNotice] = useState<string>()
   const toastTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const noticeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   useEffect(
     () => () => {
       if (toastTimer.current) clearTimeout(toastTimer.current)
+      if (noticeTimer.current) clearTimeout(noticeTimer.current)
     },
     [],
   )
   useEffect(() => {
-    if (!settingsOpen) setPresetsOpen(false)
-    if (settingsOpen || appointmentOpen) setError(undefined)
+    if (!settingsOpen) setPresetDraft(undefined)
+    if (settingsOpen || appointmentOpen || presetsOpen || preheatOpen) setError(undefined)
     else setToast(undefined)
-  }, [settingsOpen, appointmentOpen])
+  }, [settingsOpen, appointmentOpen, presetsOpen, preheatOpen])
+  useEffect(() => {
+    if (device.state !== "ready") setPreheatOpen(false)
+  }, [device.state])
   const unavailable =
     pending || device.initializing || device.commandPending || device.state !== "ready"
   async function act(action: () => Promise<void>) {
@@ -155,11 +93,26 @@ export function EquipmentControls({
       setPending(false)
     }
   }
-  async function save(action: () => Promise<void>, detail?: string) {
-    if (!(await act(action))) return false
-    setToast(detail ? `${t.saved} · ${detail}` : t.saved)
+  function notify(message: string) {
+    setToast(message)
     if (toastTimer.current) clearTimeout(toastTimer.current)
     toastTimer.current = setTimeout(() => setToast(undefined), 2200)
+  }
+  const notifyNotice = useCallback((message: string) => {
+    setNotice(message)
+    if (noticeTimer.current) clearTimeout(noticeTimer.current)
+    noticeTimer.current = setTimeout(() => setNotice(undefined), 3200)
+  }, [])
+  const wasPreheating = useRef(device.preheating === true)
+  useEffect(() => {
+    if (wasPreheating.current && !device.preheating) {
+      notifyNotice(device.preheatFailed ? t.preheatFailed : t.preheatDone)
+    }
+    wasPreheating.current = device.preheating === true
+  }, [device.preheatFailed, device.preheating, notifyNotice, t.preheatDone, t.preheatFailed])
+  async function save(action: () => Promise<void>, detail?: string) {
+    if (!(await act(action))) return false
+    notify(detail ? `${t.saved} · ${detail}` : t.saved)
     return true
   }
   const { autoSave, isSaving } = useSettingsAutoSave(save)
@@ -174,6 +127,33 @@ export function EquipmentControls({
           ? "hotWater"
           : null
   const machineRunning = runningMode != null
+  const preheatWire = device.preheatTemperature
+    ? device.preheatTemperature.unit === "fahrenheit"
+      ? device.preheatTemperature.value
+      : Math.round(device.preheatTemperature.value * 1.8 + 32)
+    : device.temperatureSettings?.presetWire
+  const preheatValue =
+    preheatWire == null
+      ? null
+      : device.temperatureUnit === "fahrenheit"
+        ? preheatWire
+        : Math.round((preheatWire - 32) / 1.8)
+  const temperatureSymbol = device.temperatureUnit === "fahrenheit" ? "F" : "C"
+  const preheatRunning = device.preheating === true && runningMode === "hotExtraction"
+  const preheatRestoring = device.preheating === true && !preheatRunning
+  const preheatDisabled = preheatRunning
+    ? !!unavailable
+    : preheatRestoring ||
+      !!unavailable ||
+      machineRunning ||
+      operationActive ||
+      locked ||
+      !device.temperatureSettings
+  const preheatLabel = preheatRunning
+    ? t.stopPreheat
+    : preheatRestoring
+      ? t.preheatRestoring
+      : t.preheat
   const timerActive =
     !machine &&
     !resettingTimer &&
@@ -216,141 +196,274 @@ export function EquipmentControls({
       {machine && device.state === "ready" && (
         <>
           {!settingsOnly && (
-            <View style={machineStyles.actions}>
-              {(
-                [
-                  ["hotExtraction", t.start, "coffee-maker"],
-                  ["hotWater", t.water, "thermometer"],
-                  ["onlyExtraction", t.extract, "coffee-maker"],
-                ] as const
-              ).map(([mode, label, icon]) => {
-                const active = runningMode === mode
-                const actionColor = active
-                  ? colors.error
-                  : mode === "hotExtraction"
-                    ? colors.tint
-                    : mode === "hotWater"
-                      ? colors.heat
-                      : colors.success
-                const actionBackground = active
-                  ? colors.errorBackground
-                  : mode === "hotExtraction"
-                    ? colors.tintInactive
-                    : mode === "hotWater"
-                      ? colors.heatBackground
-                      : colors.successBackground
-                const disabled =
-                  !!unavailable || (!active && (machineRunning || operationActive || locked))
-                return (
-                  <Pressable
-                    key={mode}
-                    accessibilityRole="button"
-                    accessibilityLabel={active ? t.stop : label}
-                    accessibilityState={{ disabled }}
-                    disabled={disabled}
-                    onPress={() => {
-                      void act(() =>
-                        active
-                          ? session.stopOperation(device.id)
-                          : session.startOperation(device.id, mode),
-                      )
-                    }}
-                    style={[
-                      machineStyles.action,
-                      {
-                        borderColor: active ? colors.error : `${actionColor}55`,
-                        backgroundColor: actionBackground,
-                      },
-                      disabled && machineStyles.disabled,
-                    ]}
-                  >
-                    <View style={machineStyles.icon}>
-                      <MaterialCommunityIcons
-                        name={active ? "stop-circle-outline" : icon}
-                        size={!active && mode === "hotWater" ? 28 : 25}
-                        color={actionColor}
-                      />
-                      {mode === "hotExtraction" && !active && (
-                        <MaterialCommunityIcons
-                          name="thermometer"
-                          size={16}
-                          color={actionColor}
-                          style={machineStyles.heat}
-                        />
-                      )}
-                    </View>
-                    <Text
-                      text={active ? t.stop : t.actionLabels[mode]}
-                      size="xs"
-                      style={[
-                        { color: actionColor },
-                        !korean && mode === "hotExtraction" && machineStyles.compactLabel,
-                      ]}
+            <>
+              <View style={machineStyles.actions}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={
+                    preheatRunning
+                      ? t.stopPreheat
+                      : preheatRestoring
+                        ? t.preheatRestoring
+                        : notice
+                          ? `${t.preheat}: ${notice}`
+                          : `${t.preheat}: ${t.preheatTemperature} ${preheatValue ?? "—"} °${temperatureSymbol}`
+                  }
+                  accessibilityState={{ disabled: preheatDisabled }}
+                  disabled={preheatDisabled}
+                  onPress={() => {
+                    if (preheatRunning) {
+                      void act(() => session.stopOperation(device.id))
+                    } else if (!preheatRestoring) setPreheatOpen(true)
+                  }}
+                  style={[
+                    machineStyles.action,
+                    preheatRunning
+                      ? { backgroundColor: colors.errorBackground, borderColor: colors.error }
+                      : { backgroundColor: colors.surfaceMuted, borderColor: colors.border },
+                    preheatDisabled && machineStyles.disabled,
+                  ]}
+                >
+                  <View style={machineStyles.preheatIcon}>
+                    <MaterialCommunityIcons
+                      name={preheatRunning ? "stop-circle-outline" : "fire"}
+                      size={20}
+                      color={preheatRunning ? colors.error : colors.textDim}
                     />
-                  </Pressable>
-                )
-              })}
-            </View>
+                  </View>
+                  <Text
+                    text={preheatLabel}
+                    size="xxs"
+                    style={[
+                      machineStyles.actionLabel,
+                      { color: preheatRunning ? colors.error : colors.text },
+                    ]}
+                  />
+                  {notice && !preheatRunning && !preheatRestoring && (
+                    <Text
+                      text={notice}
+                      size="xxs"
+                      style={[machineStyles.preheatValue, { color: colors.success }]}
+                    />
+                  )}
+                </Pressable>
+                {(
+                  [
+                    ["hotWater", t.water, "thermometer"],
+                    ["onlyExtraction", t.extract, "coffee-maker"],
+                    ["hotExtraction", t.start, "coffee-maker"],
+                  ] as const
+                ).map(([mode, label, icon]) => {
+                  const active =
+                    runningMode === mode && !(preheatRunning && mode === "hotExtraction")
+                  const actionColor = active
+                    ? colors.error
+                    : mode === "hotExtraction"
+                      ? colors.tint
+                      : mode === "hotWater"
+                        ? colors.heat
+                        : colors.success
+                  const actionBackground = active
+                    ? colors.errorBackground
+                    : mode === "hotExtraction"
+                      ? colors.tintInactive
+                      : mode === "hotWater"
+                        ? colors.heatBackground
+                        : colors.successBackground
+                  const disabled =
+                    !!unavailable || (!active && (machineRunning || operationActive || locked))
+                  return (
+                    <Pressable
+                      key={mode}
+                      accessibilityRole="button"
+                      accessibilityLabel={active ? t.stop : label}
+                      accessibilityState={{ disabled }}
+                      disabled={disabled}
+                      onPress={() => {
+                        void act(() =>
+                          active
+                            ? session.stopOperation(device.id)
+                            : session.startOperation(device.id, mode),
+                        )
+                      }}
+                      style={[
+                        machineStyles.action,
+                        {
+                          borderColor: active ? colors.error : `${actionColor}55`,
+                          backgroundColor: actionBackground,
+                        },
+                        disabled && machineStyles.disabled,
+                      ]}
+                    >
+                      <View style={machineStyles.icon}>
+                        <MaterialCommunityIcons
+                          name={active ? "stop-circle-outline" : icon}
+                          size={!active && mode === "hotWater" ? 24 : 22}
+                          color={actionColor}
+                        />
+                        {mode === "hotExtraction" && !active && (
+                          <MaterialCommunityIcons
+                            name="thermometer"
+                            size={16}
+                            color={actionColor}
+                            style={machineStyles.heat}
+                          />
+                        )}
+                      </View>
+                      <Text
+                        text={active ? t.stop : t.actionLabels[mode]}
+                        size="xxs"
+                        style={[machineStyles.actionLabel, { color: actionColor }]}
+                      />
+                    </Pressable>
+                  )
+                })}
+              </View>
+            </>
           )}
           {settingsOpen && (
-            <Sheet
+            <AppSheet
               title={temperatureOnly ? t.temperature : t.machineSettings}
-              headerActions={
-                !temperatureOnly && (
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={t.loadPreset}
-                    accessibilityState={{ expanded: presetsOpen, disabled: pending }}
-                    disabled={pending}
-                    hitSlop={8}
-                    onPress={() => setPresetsOpen((open) => !open)}
-                    style={[modalStyles.close, { borderColor: colors.border }]}
-                  >
-                    <Feather name="folder" size={22} color={colors.text} />
-                  </Pressable>
+              onClose={() => {
+                if (presetDraft) {
+                  if (!pending) setPresetDraft(undefined)
+                } else onCloseSettings()
+              }}
+              overlay={
+                presetDraft && (
+                  <PresetNameDialog
+                    t={t}
+                    error={error}
+                    name={presetName}
+                    pending={pending || isSaving}
+                    onChange={setPresetName}
+                    onCancel={() => {
+                      if (!pending) setPresetDraft(undefined)
+                    }}
+                    onSave={() => {
+                      void save(
+                        () =>
+                          session.savePreset(
+                            device.id,
+                            presetName.trim(),
+                            presetDraft.value,
+                            presetDraft.unit,
+                          ),
+                        `${t.savePreset}: ${presetName.trim()}`,
+                      ).then((saved) => {
+                        if (saved) {
+                          setPresetDraft(undefined)
+                          setPresetName("")
+                        }
+                      })
+                    }}
+                  />
                 )
               }
-              closeLabel={t.close}
-              onClose={onCloseSettings}
-              error={error}
+              error={presetDraft ? undefined : error}
               toast={toast}
             >
               <TemperatureSettings
                 {...formProps}
                 presetsEnabled={!temperatureOnly}
-                presetsOpen={presetsOpen}
-                onClosePresets={() => setPresetsOpen(false)}
+                onSavePreset={(value, unit) => {
+                  setPresetName("")
+                  setPresetDraft({ value, unit })
+                }}
               >
                 {!temperatureOnly && (
                   <>
                     <ExtractionSettings {...formProps} />
-                    <Button
-                      text={t.sync}
-                      disabled={unavailable}
-                      onPress={() => {
-                        void act(() => session.syncClock(device.id))
-                      }}
-                    />
-                    {device.clockSyncedAt && (
-                      <Text
-                        text={`${t.synced} · ${new Date(device.clockSyncedAt).toLocaleString(korean ? "ko-KR" : "en-US")}`}
-                      />
-                    )}
                   </>
                 )}
               </TemperatureSettings>
-            </Sheet>
+            </AppSheet>
+          )}
+          {preheatOpen && (
+            <AppSheet
+              title={t.preheat}
+              onClose={() => {
+                if (!pending) setPreheatOpen(false)
+              }}
+              disabled={pending}
+              error={error}
+              toast={toast}
+            >
+              <PreheatSettings
+                device={device}
+                t={t}
+                pending={pending}
+                unavailable={unavailable}
+                locked={locked}
+                onStart={(value, unit) => {
+                  void act(() => session.startPreheat(device.id, value, unit)).then((started) => {
+                    if (!started) return
+                    setNotice(undefined)
+                    setPreheatOpen(false)
+                  })
+                }}
+              />
+            </AppSheet>
+          )}
+          {presetsOpen && (
+            <AppSheet
+              title={t.loadPreset}
+              onClose={() => {
+                if (!pending) onClosePresets?.()
+              }}
+              disabled={pending}
+              error={error}
+              toast={toast}
+            >
+              <MachinePresetList
+                presets={device.presets ?? []}
+                t={t}
+                disabled={!!unavailable || locked || isSaving || operationActive || machineRunning}
+                onApply={(presetId) => {
+                  const name = device.presets?.find((preset) => preset.id === presetId)?.name ?? ""
+                  void save(
+                    () => session.applyPreset(device.id, presetId),
+                    `${t.loadPreset}: ${name}`,
+                  ).then((applied) => {
+                    if (applied) onClosePresets?.()
+                  })
+                }}
+                onRemove={(presetId) => {
+                  void act(() => session.removePreset(device.id, presetId))
+                }}
+              />
+            </AppSheet>
           )}
           {appointmentOpen && (
-            <Sheet
+            <AppSheet
               title={t.appointment}
-              closeLabel={t.close}
+              headerActions={
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={t.sync}
+                  accessibilityState={{ disabled: unavailable }}
+                  disabled={unavailable}
+                  hitSlop={8}
+                  onPress={() => {
+                    void act(async () => {
+                      const synchronizedAt = new Date()
+                      await session.syncClock(device.id, synchronizedAt)
+                      notify(
+                        `${t.synced} · ${synchronizedAt.toLocaleString(korean ? "ko-KR" : "en-US")}`,
+                      )
+                    })
+                  }}
+                  style={[modalStyles.headerAction, { borderColor: colors.border }]}
+                >
+                  <MaterialCommunityIcons name="update" size={24} color={colors.text} />
+                </Pressable>
+              }
               onClose={onCloseAppointment}
               error={error}
               toast={toast}
             >
               <AppointmentSettings {...formProps} />
-            </Sheet>
+            </AppSheet>
           )}
         </>
       )}
@@ -477,19 +590,26 @@ export function EquipmentControls({
 const machineStyles = StyleSheet.create({
   action: {
     alignItems: "center",
+    aspectRatio: 1,
     borderRadius: 16,
     borderWidth: 1,
     flex: 1,
-    gap: 2,
-    height: 88,
+    gap: 1,
     justifyContent: "center",
-    minWidth: 68,
+    minWidth: 0,
   },
+  actionLabel: { lineHeight: 15, textAlign: "center" },
   actions: { flexDirection: "row", gap: 8, justifyContent: "space-evenly" },
-  compactLabel: { fontSize: 11 },
   disabled: { opacity: 0.4 },
   heat: { bottom: 0, position: "absolute", right: 0 },
-  icon: { alignItems: "center", borderRadius: 12, height: 38, justifyContent: "center", width: 38 },
+  icon: { alignItems: "center", borderRadius: 10, height: 32, justifyContent: "center", width: 32 },
+  preheatIcon: {
+    alignItems: "center",
+    height: 24,
+    justifyContent: "center",
+    width: 24,
+  },
+  preheatValue: { fontSize: 10, lineHeight: 12 },
 })
 
 const scaleStyles = StyleSheet.create({
@@ -508,40 +628,12 @@ const scaleStyles = StyleSheet.create({
 })
 
 const modalStyles = StyleSheet.create({
-  backdrop: {
-    flex: 1,
-    justifyContent: "flex-end",
-  },
-  close: {
+  headerAction: {
     alignItems: "center",
     borderRadius: 8,
     borderWidth: 1,
     height: 40,
     justifyContent: "center",
     width: 40,
-  },
-  content: { gap: 16, paddingBottom: 32 },
-  header: {
-    alignItems: "center",
-    flexDirection: "row",
-    justifyContent: "space-between",
-    marginBottom: 16,
-  },
-  panel: {
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    maxHeight: "88%",
-    paddingHorizontal: 24,
-    paddingTop: 20,
-  },
-  scrim: { flex: 1, opacity: 0.45 },
-  toast: {
-    alignItems: "center",
-    borderRadius: 12,
-    left: 24,
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    position: "absolute",
-    right: 24,
   },
 })

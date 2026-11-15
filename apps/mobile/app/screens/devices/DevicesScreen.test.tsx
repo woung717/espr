@@ -1,10 +1,18 @@
-import { AppState, Modal, RefreshControl, StyleSheet, type AppStateStatus } from "react-native"
+import {
+  AppState,
+  Modal,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  type AppStateStatus,
+} from "react-native"
 import { MaterialCommunityIcons } from "@expo/vector-icons"
 import { act, fireEvent, render, waitFor } from "@testing-library/react-native"
 import { SafeAreaInsetsContext } from "react-native-safe-area-context"
 
 import { exampleExtraction } from "@/services/extraction/exampleExtraction"
 import type { ExtractionSummary } from "@/services/extraction/types"
+import { colors } from "@/theme/colors"
 import { ThemeProvider } from "@/theme/context"
 
 import { DevicesScreen } from "./DevicesScreen"
@@ -104,8 +112,43 @@ function nativeSession(initial?: Partial<SessionSnapshot>) {
       )
       listener?.({ ...state })
     }),
+    startPreheat: jest.fn(async () => {}),
     setTemperatureUnit: jest.fn(async () => {}),
     savePreset: jest.fn(async () => {}),
+    applyPreset: jest.fn(async (id, presetId) => {
+      state.devices = state.devices.map((device) => {
+        if (device.id !== id) return device
+        const preset = device.presets?.find((item) => item.id === presetId)
+        if (!preset) return device
+        return {
+          ...device,
+          temperatureUnit: preset.unit,
+          temperatureSettings: device.temperatureSettings
+            ? { ...device.temperatureSettings, presetWire: preset.wire }
+            : null,
+          workParameters: device.workParameters
+            ? {
+                ...device.workParameters,
+                pressure: { ...device.workParameters.pressure, value: preset.parameters.pressure },
+                soaking: { ...device.workParameters.soaking, value: preset.parameters.soaking },
+                standstill: {
+                  ...device.workParameters.standstill,
+                  value: preset.parameters.standstill,
+                },
+                ...(device.workParameters.extraction
+                  ? {
+                      extraction: {
+                        ...device.workParameters.extraction,
+                        value: preset.parameters.extraction!,
+                      },
+                    }
+                  : {}),
+              }
+            : null,
+        }
+      })
+      listener?.({ ...state })
+    }),
     removePreset: jest.fn(async () => {}),
     selectDevice: jest.fn(async () => {}),
     disconnectDevice: jest.fn(async () => {}),
@@ -144,6 +187,7 @@ test("an empty registration screen searches through the native session", async (
   const view = show(bridge.session)
   await waitFor(() => expect(bridge.session.getState).toHaveBeenCalled())
   expect(view.getByText("Connect your equipment")).toBeTruthy()
+  expect(view.queryByText("Your coffee, connected.")).toBeNull()
   expect(view.queryByText("Find nearby devices")).toBeNull()
   fireEvent.press(view.getByText("Add Espresso Machine"))
   await act(async () => {})
@@ -272,13 +316,80 @@ test("the home controls start an operation and save a device-bounded temperature
     expect(bridge.session.startOperation).toHaveBeenCalledWith("machine", "onlyExtraction"),
   )
   fireEvent.press(view.getByLabelText("Device menu: Espresso machine"))
-  fireEvent.press(view.getByLabelText("Machine settings"))
+  fireEvent.press(view.getByLabelText("Extraction settings"))
   fireEvent.press(view.getByLabelText("Target temperature 70"))
   expect(view.queryByText("Set temperature")).toBeNull()
   await waitFor(() =>
     expect(bridge.session.setTemperature).toHaveBeenCalledWith("machine", 70, "celsius"),
   )
   expect(await view.findByText("Settings saved · Target temperature: 70 °C")).toBeTruthy()
+})
+
+test("the preheat sheet starts a backed-up heated extraction at the chosen temperature", async () => {
+  const bridge = nativeSession({
+    devices: [
+      {
+        id: "machine",
+        name: "Machine",
+        model: "PCM03SMAX",
+        category: "machine",
+        registered: true,
+        state: "ready",
+        operation: "idle",
+        temperatureSettings: {
+          kind: "temperatureSettings",
+          minWire: 100,
+          maxWire: 204,
+          presetWire: 197,
+          raw: new Uint8Array(),
+        },
+      },
+    ],
+  })
+  const view = show(bridge.session)
+  await view.findByText("Your brew station")
+  fireEvent.press(view.getByRole("button", { name: /^Preheat:/ }))
+  expect(view.getByText("Preheat temperature")).toBeTruthy()
+  expect(view.getByText("Target temperature: 92 °C")).toBeTruthy()
+  expect(view.getByLabelText("Preheat temperature 96").props.accessibilityState).toMatchObject({
+    selected: true,
+  })
+  fireEvent.press(view.getByLabelText("Preheat temperature 96"))
+  fireEvent.press(view.getByText("Start preheat"))
+  await waitFor(() =>
+    expect(bridge.session.startPreheat).toHaveBeenCalledWith("machine", 96, "celsius"),
+  )
+  await waitFor(() => expect(view.queryByText("Start preheat")).toBeNull())
+})
+
+test("the preheat sheet reloads the last started temperature", async () => {
+  const bridge = nativeSession({
+    devices: [
+      {
+        id: "machine",
+        name: "Machine",
+        model: "PCM03SMAX",
+        category: "machine",
+        registered: true,
+        state: "ready",
+        operation: "idle",
+        preheatTemperature: { value: 94, unit: "celsius" },
+        temperatureSettings: {
+          kind: "temperatureSettings",
+          minWire: 100,
+          maxWire: 204,
+          presetWire: 197,
+          raw: new Uint8Array(),
+        },
+      },
+    ],
+  })
+  const view = show(bridge.session)
+  await view.findByText("Your brew station")
+  fireEvent.press(view.getByRole("button", { name: /^Preheat:/ }))
+  expect(view.getByLabelText("Preheat temperature 94").props.accessibilityState).toMatchObject({
+    selected: true,
+  })
 })
 
 test("the temperature picker rounds device bounds to a 96 C maximum", async () => {
@@ -347,12 +458,17 @@ test("temperature unit choices split the available row in half", async () => {
   const view = show(bridge.session)
   await view.findByText("Your brew station")
   fireEvent.press(view.getByLabelText("Device menu: Espresso machine"))
-  fireEvent.press(view.getByLabelText("Machine settings"))
+  fireEvent.press(view.getByLabelText("Extraction settings"))
   const celsius = view.getByRole("radio", { name: "°C" })
   const fahrenheit = view.getByRole("radio", { name: "°F" })
   for (const choice of [celsius, fahrenheit]) {
     expect(StyleSheet.flatten(choice.props.style)).toMatchObject({ flex: 1, alignItems: "center" })
   }
+  expect(StyleSheet.flatten(view.getByText("°C").props.style)).toMatchObject({
+    color: colors.tint,
+    fontFamily: "dmSansBold",
+  })
+  expect(StyleSheet.flatten(view.getByText("°F").props.style).color).toBe(colors.text)
 })
 
 test("machine polling only runs when pushed status is stale and the machine is idle", () => {
@@ -372,12 +488,12 @@ test("machine polling only runs when pushed status is stale and the machine is i
   expect(shouldRefreshMachine({ ...machine, operation: "running" }, 6000)).toBe(false)
 })
 
-test("extraction settings use sliders and time presets live in a separate sheet", async () => {
+test("extraction settings use sliders and extraction schedules live in a separate sheet", async () => {
   const appointment = {
     mode: 0,
     hour: 7,
     minute: 30,
-    tip: "silent" as const,
+    tip: "alarm" as const,
     beepIndex: 0,
     enabled: true,
   }
@@ -407,8 +523,9 @@ test("extraction settings use sliders and time presets live in a separate sheet"
   const view = show(bridge.session)
   await view.findByText("Your brew station")
   fireEvent.press(view.getByLabelText("Device menu: Espresso machine"))
-  fireEvent.press(view.getByLabelText("Machine settings"))
-  expect(view.queryByText("Save time preset")).toBeNull()
+  fireEvent.press(view.getByLabelText("Extraction settings"))
+  expect(view.queryByText("Save extraction schedule")).toBeNull()
+  expect(view.queryByText("Synchronize clock")).toBeNull()
   fireEvent(view.getByLabelText("Extraction pressure"), "accessibilityAction", {
     nativeEvent: { actionName: "increment" },
   })
@@ -421,13 +538,84 @@ test("extraction settings use sliders and time presets live in a separate sheet"
       extraction: 20,
     }),
   )
-  fireEvent.press(view.getByLabelText("Close"))
+  fireEvent.press(view.getByTestId("sheet-scrim"))
   fireEvent.press(view.getByLabelText("Device menu: Espresso machine"))
-  fireEvent.press(view.getByLabelText("Time preset"))
-  expect(view.getByText("Save time preset")).toBeTruthy()
-  fireEvent.press(view.getByText("Save time preset"))
+  fireEvent.press(view.getByLabelText("Extraction schedule"))
+  expect(view.getByText("Save extraction schedule")).toBeTruthy()
+  for (const label of ["Extraction mode", "Scheduled time", "Notification mode", "Alarm sound"]) {
+    expect(view.getByText(label)).toBeTruthy()
+  }
+  const scheduleSwitch = view.getByRole("switch", { name: "Enable schedule" })
+  expect(scheduleSwitch.props.value).toBe(true)
+  expect(view.queryByRole("radio", { name: "Enabled" })).toBeNull()
+  expect(view.queryByRole("radio", { name: "Disabled" })).toBeNull()
+  fireEvent(scheduleSwitch, "valueChange", false)
+  expect(view.getByRole("switch", { name: "Enable schedule" }).props.value).toBe(false)
+  const dependentControls = [
+    "Heated extraction",
+    "Hot water",
+    "Extraction",
+    "Silent",
+    "Alarm",
+    "Ding dong",
+    "Di di",
+    "Bu gu",
+    "Bi bi",
+  ]
+  for (const name of dependentControls) {
+    expect(view.getByRole("radio", { name }).props.accessibilityState.disabled).toBe(true)
+  }
+  for (const name of ["Hour", "Minute"]) {
+    const wheel = view.getByRole("adjustable", { name })
+    const before = wheel.props.accessibilityValue.now
+    expect(wheel.props.accessibilityState.disabled).toBe(true)
+    fireEvent(wheel, "accessibilityAction", { nativeEvent: { actionName: "increment" } })
+    expect(view.getByRole("adjustable", { name }).props.accessibilityValue.now).toBe(before)
+  }
+  expect(view.getByRole("switch", { name: "Enable schedule" }).props.disabled).toBe(false)
+  expect(
+    view.getByRole("button", { name: "Save extraction schedule" }).props.accessibilityState
+      .disabled,
+  ).toBe(false)
+  fireEvent(scheduleSwitch, "valueChange", true)
+  for (const name of dependentControls) {
+    expect(view.getByRole("radio", { name }).props.accessibilityState.disabled).toBe(false)
+  }
+  fireEvent(scheduleSwitch, "valueChange", false)
+
+  for (const name of ["Heated extraction", "Hot water", "Extraction"]) {
+    expect(StyleSheet.flatten(view.getByRole("radio", { name }).props.style)).toMatchObject({
+      flex: 1,
+      minWidth: 0,
+    })
+  }
+  expect(
+    StyleSheet.flatten(view.getByRole("radio", { name: "Heated extraction" }).props.style),
+  ).toMatchObject({ backgroundColor: colors.tintInactive, borderColor: colors.tint })
+  expect(
+    StyleSheet.flatten(view.getByRole("radio", { name: "Hot water" }).props.style),
+  ).toMatchObject({ backgroundColor: colors.heatBackground, borderColor: colors.transparent })
+  expect(
+    StyleSheet.flatten(view.getByRole("radio", { name: "Extraction" }).props.style),
+  ).toMatchObject({ backgroundColor: colors.successBackground, borderColor: colors.transparent })
+  fireEvent.press(view.getByLabelText("Synchronize clock"))
   await waitFor(() =>
-    expect(bridge.session.setAppointment).toHaveBeenCalledWith("machine", appointment),
+    expect(bridge.session.syncClock).toHaveBeenCalledWith("machine", expect.any(Date)),
+  )
+  const synchronizedAt = jest.mocked(bridge.session.syncClock).mock.calls[0][1]!
+  const message = `Clock synchronized · ${synchronizedAt.toLocaleString("en-US")}`
+  await view.findByText(message)
+  expect(view.getAllByText(message)).toHaveLength(1)
+  await act(async () => {})
+  expect(
+    StyleSheet.flatten(view.getByRole("button", { name: "Save extraction schedule" }).props.style),
+  ).toMatchObject({ backgroundColor: colors.tint })
+  fireEvent.press(view.getByText("Save extraction schedule"))
+  await waitFor(() =>
+    expect(bridge.session.setAppointment).toHaveBeenCalledWith("machine", {
+      ...appointment,
+      enabled: false,
+    }),
   )
 })
 
@@ -497,7 +685,7 @@ test("a scale card tares and shows timer controls once the timer is active", asy
   ])
 })
 
-test("temperature presets load from a header icon and ask for a name only after save is pressed", async () => {
+test("machine presets load from the device menu and settings only offer saving", async () => {
   const bridge = nativeSession({
     devices: [
       {
@@ -515,29 +703,47 @@ test("temperature presets load from a header icon and ask for a name only after 
           presetWire: 197,
           raw: new Uint8Array(),
         },
-        presets: [{ name: "Morning", wire: 195 }],
+        workParameters: {
+          kind: "workParameters",
+          extended: true,
+          raw: new Uint8Array(),
+          pressure: { min: 1, max: 9, value: 5 },
+          soaking: { min: 0, max: 10, value: 2 },
+          standstill: { min: 0, max: 10, value: 3 },
+          extraction: { min: 10, max: 90, value: 30 },
+        },
+        presets: [
+          {
+            id: "morning-preset",
+            createdAt: "2026-11-15T00:00:00.000Z",
+            name: "Morning",
+            wire: 195,
+            unit: "celsius",
+            parameters: { pressure: 5, soaking: 2, standstill: 3, extraction: 30 },
+          },
+        ],
       },
     ],
   })
   const view = show(bridge.session)
   await view.findByText("Your brew station")
+  expect(view.UNSAFE_getAllByType(ScrollView)[0].props.keyboardShouldPersistTaps).toBe("handled")
   fireEvent.press(view.getByLabelText("Device menu: Espresso machine"))
-  fireEvent.press(view.getByLabelText("Machine settings"))
+  fireEvent.press(view.getByLabelText("Load preset"))
   expect(view.queryByLabelText("Preset name")).toBeNull()
-  expect(view.queryByText(/Morning/)).toBeNull()
-  const load = view.getByLabelText("Load preset")
-  expect(load.props.accessibilityRole).toBe("button")
-  fireEvent.press(load)
-  expect(view.getByText("Morning · 91 °C")).toBeTruthy()
-  fireEvent.press(view.getByText("Apply"))
-  expect(view.queryByText(/Morning/)).toBeNull()
-  expect(view.getAllByText("91 °C")).toBeTruthy()
+  expect(view.getByText("Morning")).toBeTruthy()
+  expect(view.getByText("91 °C · Extraction pressure 5")).toBeTruthy()
+  fireEvent.press(view.getByRole("button", { name: "Load preset: Morning" }))
   await waitFor(() =>
-    expect(bridge.session.setTemperature).toHaveBeenCalledWith("machine", 91, "celsius"),
+    expect(bridge.session.applyPreset).toHaveBeenCalledWith("machine", "morning-preset"),
   )
-  await view.findByText(/^Settings saved/)
+  await waitFor(() => expect(view.queryByText("Morning")).toBeNull())
+  fireEvent.press(view.getByLabelText("Device menu: Espresso machine"))
+  fireEvent.press(view.getByLabelText("Extraction settings"))
+  expect(view.queryByLabelText("Load preset")).toBeNull()
+  expect(view.queryByText("Morning")).toBeNull()
   fireEvent.press(view.getByText("Save preset"))
-  expect(view.UNSAFE_getAllByType(Modal).filter((modal) => modal.props.visible)).toHaveLength(2)
+  expect(view.UNSAFE_getAllByType(Modal).filter((modal) => modal.props.visible)).toHaveLength(1)
   fireEvent.changeText(view.getByLabelText("Preset name"), " Evening ")
   fireEvent.press(view.getByText("Save"))
   await waitFor(() =>
@@ -590,7 +796,7 @@ test("automatic settings writes preserve edit order even after closing the sheet
   const view = show(bridge.session)
   await view.findByText("Your brew station")
   fireEvent.press(view.getByLabelText("Device menu: Espresso machine"))
-  fireEvent.press(view.getByLabelText("Machine settings"))
+  fireEvent.press(view.getByLabelText("Extraction settings"))
   expect(bridge.session.setWorkParameters).not.toHaveBeenCalled()
   fireEvent.press(view.getByLabelText("Target temperature 93"))
   fireEvent.press(view.getByLabelText("Target temperature 94"))
@@ -600,7 +806,7 @@ test("automatic settings writes preserve edit order even after closing the sheet
   fireEvent(view.getByLabelText("Pre-infusion time"), "accessibilityAction", {
     nativeEvent: { actionName: "increment" },
   })
-  fireEvent.press(view.getByLabelText("Close"))
+  fireEvent.press(view.getByTestId("sheet-scrim"))
   await waitFor(() =>
     expect(bridge.session.setTemperature).toHaveBeenCalledWith("machine", 93, "celsius"),
   )
@@ -624,7 +830,7 @@ test("automatic settings writes preserve edit order even after closing the sheet
   })
   expect(bridge.session.setWorkParameters).toHaveBeenCalledTimes(2)
   fireEvent.press(view.getByLabelText("Device menu: Espresso machine"))
-  fireEvent.press(view.getByLabelText("Machine settings"))
+  fireEvent.press(view.getByLabelText("Extraction settings"))
   expect(await view.findByText("Settings saved · Pre-infusion time: 3")).toBeTruthy()
 })
 
@@ -742,7 +948,7 @@ test("one failed automatic write discards all queued settings and allows a fresh
   const view = show(bridge.session)
   await view.findByText("Your brew station")
   fireEvent.press(view.getByLabelText("Device menu: Espresso machine"))
-  fireEvent.press(view.getByLabelText("Machine settings"))
+  fireEvent.press(view.getByLabelText("Extraction settings"))
   fireEvent.press(view.getByLabelText("Target temperature 93"))
   fireEvent.press(view.getByLabelText("Target temperature 94"))
   fireEvent(view.getByLabelText("Extraction pressure"), "accessibilityAction", {
@@ -764,6 +970,55 @@ test("one failed automatic write discards all queued settings and allows a fresh
   await view.findByText(/^Settings saved/)
   expect(bridge.session.setTemperature).toHaveBeenNthCalledWith(2, "machine", 95, "celsius")
   expect(bridge.session.setWorkParameters).not.toHaveBeenCalled()
+})
+
+test("preheat uses its own stop control and blocks the other machine functions", async () => {
+  const machine = {
+    id: "machine",
+    name: "Machine",
+    model: "PCM03SMAX" as const,
+    category: "machine" as const,
+    registered: true,
+    state: "ready" as const,
+    operation: "running" as const,
+    operationMode: "hotExtraction" as const,
+    machineState: 1,
+    preheating: true,
+    preheatTemperature: { value: 96, unit: "celsius" as const },
+    temperatureSettings: {
+      kind: "temperatureSettings" as const,
+      minWire: 100,
+      maxWire: 204,
+      presetWire: 197,
+      raw: new Uint8Array(),
+    },
+  }
+  const bridge = nativeSession({ devices: [machine] })
+  const view = show(bridge.session)
+  await view.findByText("Your brew station")
+  const stop = view.getByRole("button", { name: "Stop preheat" })
+  expect(stop.props.accessibilityState.disabled).toBe(false)
+  expect(view.queryByRole("button", { name: "Stop machine" })).toBeNull()
+  for (const name of ["Start heated extraction", "Start hot water", "Start extraction"]) {
+    const button = view.getByRole("button", { name })
+    expect(button.props.accessibilityState.disabled).toBe(true)
+    fireEvent.press(button)
+  }
+  expect(bridge.session.startOperation).not.toHaveBeenCalled()
+  await act(async () => {
+    fireEvent.press(stop)
+  })
+  expect(bridge.session.stopOperation).toHaveBeenCalledWith("machine")
+  bridge.emit({
+    devices: [{ ...machine, machineState: 0, operation: "idle", preheating: true }],
+  })
+  expect(view.getByRole("button", { name: "Restoring" }).props.accessibilityState.disabled).toBe(
+    true,
+  )
+  bridge.emit({
+    devices: [{ ...machine, machineState: 0, operation: "idle", preheating: false }],
+  })
+  expect(await view.findByText("Restored")).toBeTruthy()
 })
 
 test("the active function becomes stop while the other functions stay disabled", async () => {
@@ -1099,7 +1354,7 @@ test("registration lives in a dismissible modal and closing stops discovery", as
   const visibleModal = view.UNSAFE_getAllByType(Modal).find((modal) => modal.props.visible)
   expect(visibleModal?.props.animationType).toBe("slide")
   expect(view.queryByText("Back to home")).toBeNull()
-  fireEvent.press(view.getByRole("button", { name: "Close" }))
+  fireEvent.press(view.getByTestId("sheet-scrim"))
   expect(bridge.session.stopScan).toHaveBeenCalledTimes(1)
   expect(view.queryByText("Nearby scale")).toBeNull()
   expect(view.getByText("Add Scale")).toBeTruthy()
@@ -1142,9 +1397,7 @@ test("registration can close while connecting so other screen actions remain ava
     await act(async () => {})
     await act(async () => {})
     fireEvent.press(view.getByText("Connect and register"))
-    const close = view.getByRole("button", { name: "Close" })
-    expect(close.props.accessibilityState.disabled).not.toBe(true)
-    fireEvent.press(close)
+    fireEvent.press(view.getByTestId("sheet-scrim"))
     expect(view.queryByText("Nearby scale")).toBeNull()
     fireEvent.press(view.getByRole("button", { name: "Language" }))
     expect(view.getByRole("radio", { name: "English" })).toBeTruthy()
@@ -1202,10 +1455,10 @@ test("card actions live in one menu and disconnect affects only the chosen devic
   const view = show(bridge.session)
   try {
     await act(async () => {})
-    expect(view.queryByRole("button", { name: "Machine settings" })).toBeNull()
+    expect(view.queryByRole("button", { name: "Extraction settings" })).toBeNull()
     expect(view.queryByRole("button", { name: "Unregister" })).toBeNull()
     fireEvent.press(view.getByLabelText("Device menu: Scale"))
-    expect(view.queryByRole("button", { name: "Machine settings" })).toBeNull()
+    expect(view.queryByRole("button", { name: "Extraction settings" })).toBeNull()
     fireEvent.press(view.getByRole("button", { name: "Disconnect" }))
     expect(bridge.session.disconnectDevice).toHaveBeenCalledWith("scale")
     expect(bridge.session.disconnectDevice).toHaveBeenCalledTimes(1)
@@ -1686,7 +1939,7 @@ test("extraction history opens from the header into a modal with a synthetic exa
   expect(view.getByLabelText("Excluded from learning")).toBeTruthy()
   fireEvent.press(view.getByRole("button", { name: "Back to history" }))
   await view.findByRole("button", { name: "Example extraction" })
-  fireEvent.press(view.getByRole("button", { name: "Close" }))
+  fireEvent.press(view.getByTestId("sheet-scrim"))
   expect(view.queryByText("Extraction history")).toBeNull()
   expect(view.getByText("Device connections required")).toBeTruthy()
   expect(bridge.session.startAutomaticExtraction).not.toHaveBeenCalled()

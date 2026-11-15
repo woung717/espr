@@ -19,6 +19,19 @@ import type {
 export const MACHINE_MODELS = ["PCM03", "PCM03S", "PCM03SPRO", "PCM03SMAX", "PCM03SMAXP"] as const
 export const SCALE_MODELS = ["OLD_DOUBLE", "DOT", "BASIC3", "ESPRO"] as const
 export type DeviceModel = (typeof MACHINE_MODELS)[number] | (typeof SCALE_MODELS)[number]
+export interface MachinePreset {
+  id: string
+  createdAt: string
+  name: string
+  wire: number
+  unit: TemperatureUnit
+  parameters: WorkParameters
+}
+export interface PreheatTemperature {
+  value: number
+  unit: TemperatureUnit
+}
+
 export interface DeviceRecord {
   id: string
   name: string
@@ -32,7 +45,10 @@ export interface DeviceRecord {
   workParameters?: WorkParameterSettings | null
   temperatureSettings?: TemperatureSettings | null
   temperatureUnit?: TemperatureUnit
-  presets?: { name: string; wire: number }[]
+  preheatTemperature?: PreheatTemperature | null
+  preheating?: boolean
+  preheatFailed?: boolean
+  presets?: MachinePreset[]
   operation?: "idle" | "starting" | "running" | "stopping" | "checkDevice"
   operationMode?: PcmMode
   initializing?: boolean
@@ -119,9 +135,11 @@ export interface DeviceSession {
   refreshMachine(id: string): Promise<void>
   refreshBattery(id: string): Promise<void>
   setTemperature(id: string, value: number, unit: TemperatureUnit): Promise<void>
+  startPreheat(id: string, value: number, unit: TemperatureUnit): Promise<void>
   setTemperatureUnit(id: string, unit: TemperatureUnit): Promise<void>
   savePreset(id: string, name: string, value: number, unit: TemperatureUnit): Promise<void>
-  removePreset(id: string, name: string): Promise<void>
+  applyPreset(id: string, presetId: string): Promise<void>
+  removePreset(id: string, presetId: string): Promise<void>
   selectDevice(id: string, model?: DeviceModel): Promise<void>
   disconnectDevice(id: string): Promise<void>
   unregister(id: string): Promise<void>

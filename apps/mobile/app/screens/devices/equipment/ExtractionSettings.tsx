@@ -53,11 +53,18 @@ export function ExtractionSettings({
         : {}),
     })
   }, [work, autoSaving])
-  function changeParameter(key: keyof WorkState, value: number) {
+  function previewParameter(key: keyof WorkState, value: number) {
     if (latest.current[key] === value) return
     const next = { ...latest.current, [key]: value }
     latest.current = next
     setParameters(next)
+  }
+  function commitParameter(key: keyof WorkState, value: number) {
+    if (latest.current[key] !== value) {
+      const next = { ...latest.current, [key]: value }
+      latest.current = next
+      setParameters(next)
+    }
     const labels = {
       pressure: t.pressure,
       soaking: t.soaking,
@@ -68,7 +75,8 @@ export function ExtractionSettings({
       key === "pressure" && work
         ? `${t.pressureLevels[pressureLevel(value, work.pressure)]}(${value})`
         : String(value)
-    autoSave(() => session.setWorkParameters(device.id, next), `${labels[key]}: ${displayed}`)
+    const snapshot = { ...latest.current, [key]: value }
+    autoSave(() => session.setWorkParameters(device.id, snapshot), `${labels[key]}: ${displayed}`)
   }
   return (
     <View style={styles.column}>
@@ -81,7 +89,8 @@ export function ExtractionSettings({
             max={work.pressure.max}
             disabled={unavailable || locked}
             valueText={`${t.pressureLevels[pressureLevel(parameters.pressure, work.pressure)]}(${parameters.pressure})`}
-            onChange={(value) => changeParameter("pressure", value)}
+            onChange={(value) => previewParameter("pressure", value)}
+            onCommit={(value) => commitParameter("pressure", value)}
           />
           <ValueSlider
             label={t.soaking}
@@ -89,7 +98,8 @@ export function ExtractionSettings({
             min={work.soaking.min}
             max={work.soaking.max}
             disabled={unavailable || locked}
-            onChange={(value) => changeParameter("soaking", value)}
+            onChange={(value) => previewParameter("soaking", value)}
+            onCommit={(value) => commitParameter("soaking", value)}
           />
           <ValueSlider
             label={t.standstill}
@@ -97,7 +107,8 @@ export function ExtractionSettings({
             min={work.standstill.min}
             max={work.standstill.max}
             disabled={unavailable || locked}
-            onChange={(value) => changeParameter("standstill", value)}
+            onChange={(value) => previewParameter("standstill", value)}
+            onCommit={(value) => commitParameter("standstill", value)}
           />
           {work.extraction && parameters.extraction != null && (
             <ValueSlider
@@ -107,7 +118,8 @@ export function ExtractionSettings({
               max={work.extraction.max}
               step={10}
               disabled={unavailable || locked}
-              onChange={(value) => changeParameter("extraction", value)}
+              onChange={(value) => previewParameter("extraction", value)}
+              onCommit={(value) => commitParameter("extraction", value)}
             />
           )}
         </>

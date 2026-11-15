@@ -56,6 +56,7 @@ export function AutomaticExtractionPanel({
   const [requesting, setRequesting] = useState(false)
   const [historyOpen, setHistoryOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [presetsOpen, setPresetsOpen] = useState(false)
   const [temperatureOnly, setTemperatureOnly] = useState(false)
   const [savedFailedId, setSavedFailedId] = useState<string>()
   const [record, setRecord] = useState<ExtractionRecord>()
@@ -94,7 +95,10 @@ export function AutomaticExtractionPanel({
     !requesting
   const settingsAvailable = !!session && machine?.state === "ready" && !active && !requesting
   useEffect(() => {
-    if (!settingsAvailable) setSettingsOpen(false)
+    if (!settingsAvailable) {
+      setSettingsOpen(false)
+      setPresetsOpen(false)
+    }
   }, [settingsAvailable])
   const connected =
     !!session &&
@@ -146,8 +150,10 @@ export function AutomaticExtractionPanel({
     <>
       <View
         style={[styles.panel, { backgroundColor: colors.surface, borderColor: colors.border }]}
-        accessibilityElementsHidden={historyOpen || settingsOpen}
-        importantForAccessibility={historyOpen || settingsOpen ? "no-hide-descendants" : "auto"}
+        accessibilityElementsHidden={historyOpen || settingsOpen || presetsOpen}
+        importantForAccessibility={
+          historyOpen || settingsOpen || presetsOpen ? "no-hide-descendants" : "auto"
+        }
       >
         <View style={styles.header}>
           <View style={styles.headerTitle}>
@@ -223,10 +229,20 @@ export function AutomaticExtractionPanel({
               label={t.menu}
               items={[
                 {
+                  label: t.loadPreset,
+                  icon: "folder",
+                  disabled: !settingsAvailable,
+                  onPress: () => {
+                    setSettingsOpen(false)
+                    setPresetsOpen(true)
+                  },
+                },
+                {
                   label: t.machineSettings,
                   icon: "settings",
                   disabled: !settingsAvailable,
                   onPress: () => {
+                    setPresetsOpen(false)
                     setTemperatureOnly(false)
                     setSettingsOpen(true)
                   },
@@ -473,6 +489,8 @@ export function AutomaticExtractionPanel({
           appointmentOpen={false}
           onCloseSettings={() => setSettingsOpen(false)}
           onCloseAppointment={() => {}}
+          presetsOpen={presetsOpen}
+          onClosePresets={() => setPresetsOpen(false)}
         />
       )}
       {historyOpen && (

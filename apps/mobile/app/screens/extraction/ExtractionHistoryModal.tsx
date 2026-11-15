@@ -3,7 +3,6 @@ import {
   ActivityIndicator,
   Alert,
   FlatList,
-  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -11,10 +10,9 @@ import {
 } from "react-native"
 import { Feather } from "@expo/vector-icons"
 import { useMMKVBoolean } from "react-native-mmkv"
-import { useSafeAreaInsets } from "react-native-safe-area-context"
 
+import { AppSheet } from "@/components/AppSheet"
 import { Button } from "@/components/Button"
-import { SwipeDownPanel } from "@/components/SwipeDownSheet"
 import { Text } from "@/components/Text"
 import { exampleExtraction } from "@/services/extraction/exampleExtraction"
 import { extractionTimeline } from "@/services/extraction/extractionTimeline"
@@ -42,7 +40,6 @@ export function ExtractionHistoryModal({
   onClose(): void
 }) {
   const { colors } = useAppTheme().theme
-  const insets = useSafeAreaInsets()
   const common = korean ? extractionLabels.ko : extractionLabels.en
   const [history, setHistory] = useState<ExtractionSummary[]>([])
   const [selected, setSelected] = useState<ExtractionSummary>()
@@ -67,7 +64,6 @@ export function ExtractionHistoryModal({
         mutationFailed: "작업을 완료하지 못했습니다. 다시 시도하세요.",
         updated: (shots: number, models: number) =>
           `모델 갱신 완료 · 기록 ${shots}개 · 모델 ${models}개`,
-        close: "닫기",
         back: "기록 목록으로",
         example: "예시 기록",
         loadFailed: "기록을 불러오지 못했습니다.",
@@ -96,7 +92,6 @@ export function ExtractionHistoryModal({
         mutationFailed: "Unable to complete the operation. Please try again.",
         updated: (shots: number, models: number) =>
           `Model updated · ${shots} records · ${models} models`,
-        close: "Close",
         back: "Back to history",
         example: "Example extraction",
         loadFailed: "Unable to load the record.",
@@ -202,333 +197,290 @@ export function ExtractionHistoryModal({
       : shot.source
         ? `${shot.source.app} · #${shot.source.recordId}`
         : `${new Date(shot.startedAt).toLocaleString()}${shot.correction ? ` · ${t.corrected}` : ""}`
-  return (
-    <Modal
-      visible
-      transparent
-      animationType="slide"
-      statusBarTranslucent
-      onRequestClose={() => {
-        if (!busy) {
-          if (selected) setSelected(undefined)
-          else onClose()
-        }
-      }}
+  const headerLeading = selected ? (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={t.back}
+      hitSlop={8}
+      disabled={!!busy}
+      onPress={() => setSelected(undefined)}
     >
-      <View
-        style={[styles.overlay, { paddingTop: insets.top + 12, paddingBottom: insets.bottom + 20 }]}
-      >
-        <Pressable
-          accessible={false}
-          onPress={close}
-          style={[styles.scrim, { backgroundColor: colors.scrim }]}
+      <Feather name="arrow-left" color={colors.text} size={22} />
+    </Pressable>
+  ) : undefined
+  const headerActions = selected ? (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={t.deleteRecord}
+      disabled={!!busy || extractionActive || loading || !record}
+      accessibilityState={{
+        disabled: !!busy || extractionActive || loading || !record,
+      }}
+      hitSlop={8}
+      style={busy || extractionActive || loading || !record ? styles.disabled : undefined}
+      onPress={() =>
+        Alert.alert(t.deleteTitle, t.deleteBody, [
+          { text: t.cancel, style: "cancel" },
+          {
+            text: t.deleteRecord,
+            style: "destructive",
+            onPress: () => {
+              void remove()
+            },
+          },
+        ])
+      }
+    >
+      {busy === "delete" ? (
+        <ActivityIndicator color={colors.tint} />
+      ) : (
+        <Feather name="trash-2" size={21} color={colors.error} />
+      )}
+    </Pressable>
+  ) : (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={t.train}
+      disabled={!session || !!busy || extractionActive || loading || failed}
+      accessibilityState={{
+        disabled: !session || !!busy || extractionActive || loading || failed,
+      }}
+      onPress={() => {
+        void retrain()
+      }}
+      style={[
+        styles.trainingButton,
+        !session || busy || extractionActive || loading || failed ? styles.disabled : undefined,
+      ]}
+    >
+      {busy === "train" ? (
+        <ActivityIndicator size="small" color={colors.tint} />
+      ) : (
+        <Feather name="refresh-cw" size={18} color={colors.tint} />
+      )}
+      <Text
+        text={busy === "train" ? t.training : t.train}
+        size="xs"
+        style={{ color: colors.tint }}
+      />
+    </Pressable>
+  )
+  return (
+    <AppSheet
+      title={selected?.isExample ? t.example : t.title}
+      onClose={close}
+      disabled={!!busy}
+      scroll={false}
+      panelStyle={styles.panel}
+      headerLeading={headerLeading}
+      headerActions={headerActions}
+    >
+      {feedback && (
+        <Text
+          text={feedback}
+          accessibilityRole="alert"
+          style={[styles.notice, { color: colors.tint }]}
         />
-        <SwipeDownPanel
-          onClose={close}
-          disabled={!!busy}
-          handleColor={colors.border}
-          accessibilityViewIsModal
-          style={[styles.panel, { backgroundColor: colors.background }]}
-        >
-          <View style={styles.header}>
-            {selected && (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={t.back}
-                hitSlop={8}
-                disabled={!!busy}
-                onPress={() => setSelected(undefined)}
-              >
-                <Feather name="arrow-left" color={colors.text} size={22} />
-              </Pressable>
-            )}
-            <Text
-              text={selected?.isExample ? t.example : t.title}
-              preset="subheading"
-              style={styles.title}
-            />
-            {selected ? (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={t.deleteRecord}
-                disabled={!!busy || extractionActive || loading || !record}
-                accessibilityState={{ disabled: !!busy || extractionActive || loading || !record }}
-                hitSlop={8}
-                style={busy || extractionActive || loading || !record ? styles.disabled : undefined}
-                onPress={() =>
-                  Alert.alert(t.deleteTitle, t.deleteBody, [
-                    { text: t.cancel, style: "cancel" },
-                    {
-                      text: t.deleteRecord,
-                      style: "destructive",
-                      onPress: () => {
-                        void remove()
-                      },
-                    },
-                  ])
-                }
-              >
-                {busy === "delete" ? (
-                  <ActivityIndicator color={colors.tint} />
-                ) : (
-                  <Feather name="trash-2" size={21} color={colors.error} />
-                )}
-              </Pressable>
-            ) : (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={t.train}
-                disabled={!session || !!busy || extractionActive || loading || failed}
-                accessibilityState={{
-                  disabled: !session || !!busy || extractionActive || loading || failed,
-                }}
-                onPress={() => {
-                  void retrain()
-                }}
-                style={[
-                  styles.trainingButton,
-                  !session || busy || extractionActive || loading || failed
-                    ? styles.disabled
-                    : undefined,
-                ]}
-              >
-                {busy === "train" ? (
-                  <ActivityIndicator size="small" color={colors.tint} />
-                ) : (
-                  <Feather name="refresh-cw" size={18} color={colors.tint} />
-                )}
-                <Text
-                  text={busy === "train" ? t.training : t.train}
-                  size="xs"
-                  style={{ color: colors.tint }}
+      )}
+      {mutationFailed && (
+        <Text
+          text={t.mutationFailed}
+          accessibilityRole="alert"
+          style={[styles.notice, { color: colors.error }]}
+        />
+      )}
+      {loading && (
+        <ActivityIndicator
+          accessibilityLabel={korean ? "기록 불러오는 중" : "Loading history"}
+          color={colors.tint}
+        />
+      )}
+      {failed && (
+        <View style={styles.failure}>
+          <Text text={t.loadFailed} accessibilityRole="alert" />
+          <Button text={t.retry} onPress={() => setRetry((n) => n + 1)} />
+        </View>
+      )}
+      {selected ? (
+        record && (
+          <ScrollView style={styles.fill} contentContainerStyle={styles.content}>
+            <View
+              style={[
+                styles.detailGroup,
+                { borderColor: colors.border, backgroundColor: colors.surface },
+              ]}
+            >
+              <View style={styles.row}>
+                <View style={styles.timestamp}>
+                  <Text
+                    text={new Date(record.summary.startedAt).toLocaleString()}
+                    preset="bold"
+                    size="xs"
+                    style={[styles.timestampText, { color: colors.textDim }]}
+                  />
+                  <View
+                    accessible
+                    accessibilityRole="image"
+                    accessibilityLabel={learned ? t.trained : t.excluded}
+                  >
+                    <Feather
+                      name={learned ? "check-circle" : "minus-circle"}
+                      size={14}
+                      color={learned ? colors.tint : colors.textDim}
+                    />
+                  </View>
+                </View>
+                <View style={[styles.badge, { backgroundColor: colors.tintInactive }]}>
+                  <Text
+                    text={phase(record.summary)}
+                    size="xs"
+                    preset="bold"
+                    style={{
+                      color: record.summary.phase === "fault" ? colors.error : colors.text,
+                    }}
+                  />
+                </View>
+              </View>
+              <View style={styles.metrics}>
+                <DetailMetric
+                  label={t.final}
+                  value={`${(record.summary.finalGrams ?? record.summary.weightGrams).toFixed(1)} g`}
+                  prominent
                 />
-              </Pressable>
-            )}
+                <DetailMetric
+                  label={t.time}
+                  value={chartTime(timeline?.durationMs ?? 0)}
+                  prominent
+                />
+              </View>
+              {record.summary.errorGrams != null && (
+                <Text
+                  text={`${t.error} ${record.summary.errorGrams >= 0 ? "+" : ""}${record.summary.errorGrams.toFixed(1)} g`}
+                  size="xs"
+                  style={{ color: colors.textDim }}
+                />
+              )}
+              {record.summary.reason && record.summary.reason !== "target" && (
+                <Text
+                  text={common.reasons[record.summary.reason]}
+                  size="xs"
+                  style={{
+                    color: record.summary.phase === "fault" ? colors.error : colors.textDim,
+                  }}
+                />
+              )}
+            </View>
+            <BrewingCurve
+              samples={record.samples}
+              stopElapsedMs={record.summary.stopElapsedMs}
+              timeOriginMs={timeline?.originMs}
+            />
+            <View
+              style={[
+                styles.detailGroup,
+                { borderColor: colors.border, backgroundColor: colors.surface },
+              ]}
+            >
+              <Text text={korean ? "추출 설정" : "Extraction settings"} preset="bold" size="sm" />
+              <View style={styles.metrics}>
+                <DetailMetric
+                  label={t.dose}
+                  value={`${record.summary.doseGrams?.toFixed(1) ?? "—"} g`}
+                />
+                <DetailMetric
+                  label={t.target}
+                  value={`${record.summary.targetGrams?.toFixed(1) ?? "—"} g`}
+                />
+              </View>
+              {(machine?.temperatureC != null || machine?.targetTemperatureC != null) && (
+                <View
+                  style={[
+                    styles.metrics,
+                    styles.divider,
+                    { borderColor: colors.border, backgroundColor: colors.surface },
+                  ]}
+                >
+                  <DetailMetric
+                    label={korean ? "측정 온도" : "Measured temperature"}
+                    value={`${machine.temperatureC ?? "—"} °C`}
+                  />
+                  <DetailMetric
+                    label={korean ? "목표 온도" : "Target temperature"}
+                    value={`${machine.targetTemperatureC ?? "—"} °C`}
+                  />
+                </View>
+              )}
+              {record.summary.source?.temperatureC != null && (
+                <DetailMetric
+                  label={korean ? "기록 온도" : "Recorded temperature"}
+                  value={`${record.summary.source.temperatureC} °C`}
+                />
+              )}
+              {(machine?.pressureSetting != null || record.summary.mode != null) && (
+                <View
+                  style={[
+                    styles.metrics,
+                    styles.divider,
+                    { borderColor: colors.border, backgroundColor: colors.surface },
+                  ]}
+                >
+                  {machine?.pressureSetting != null && (
+                    <DetailMetric
+                      label={korean ? "압력 설정" : "Pressure setting"}
+                      value={String(machine.pressureSetting)}
+                    />
+                  )}
+                  {record.summary.mode != null && (
+                    <DetailMetric
+                      label={korean ? "추출 모드" : "Extraction mode"}
+                      value={record.summary.mode === "hotExtraction" ? common.heated : common.brew}
+                    />
+                  )}
+                </View>
+              )}
+            </View>
+          </ScrollView>
+        )
+      ) : (
+        <FlatList
+          data={history}
+          style={styles.fill}
+          ListEmptyComponent={!loading && !failed ? <Text text={common.empty} /> : null}
+          keyExtractor={(shot) => shot.id}
+          contentContainerStyle={styles.content}
+          renderItem={({ item }) => (
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={t.close}
-              disabled={!!busy}
-              hitSlop={8}
-              onPress={close}
+              accessibilityLabel={
+                item.correction
+                  ? shotTitle(item)
+                  : item.isExample
+                    ? t.example
+                    : item.source
+                      ? `${item.source.app} · #${item.source.recordId}`
+                      : `${new Date(item.startedAt).toLocaleString()} · ${item.targetGrams?.toFixed(1) ?? "—"} g`
+              }
+              onPress={() => setSelected(item)}
+              style={[styles.item, { borderColor: colors.border, backgroundColor: colors.surface }]}
             >
-              <Feather name="x" size={22} color={colors.text} />
+              <View style={styles.row}>
+                <Text text={shotTitle(item)} preset="bold" />
+                <Feather name="chevron-right" size={18} color={colors.textDim} />
+              </View>
+              <Text
+                text={`${t.dose} ${item.doseGrams?.toFixed(1) ?? "—"} g · ${t.target} ${item.targetGrams?.toFixed(1) ?? "—"} g · ${t.final} ${(item.finalGrams ?? item.weightGrams).toFixed(1)} g`}
+                size="xs"
+              />
+              <Text
+                text={`${phase(item)} · ${item.isExample ? t.excluded : item.learningApplied ? t.trained : t.excluded}`}
+                size="xs"
+                style={{ color: colors.textDim }}
+              />
             </Pressable>
-          </View>
-          {feedback && (
-            <Text
-              text={feedback}
-              accessibilityRole="alert"
-              style={[styles.notice, { color: colors.tint }]}
-            />
           )}
-          {mutationFailed && (
-            <Text
-              text={t.mutationFailed}
-              accessibilityRole="alert"
-              style={[styles.notice, { color: colors.error }]}
-            />
-          )}
-          {loading && (
-            <ActivityIndicator
-              accessibilityLabel={korean ? "기록 불러오는 중" : "Loading history"}
-              color={colors.tint}
-            />
-          )}
-          {failed && (
-            <View style={styles.failure}>
-              <Text text={t.loadFailed} accessibilityRole="alert" />
-              <Button text={t.retry} onPress={() => setRetry((n) => n + 1)} />
-            </View>
-          )}
-          {selected ? (
-            record && (
-              <ScrollView contentContainerStyle={styles.content}>
-                <View
-                  style={[
-                    styles.detailGroup,
-                    { borderColor: colors.border, backgroundColor: colors.surface },
-                  ]}
-                >
-                  <View style={styles.row}>
-                    <View style={styles.timestamp}>
-                      <Text
-                        text={new Date(record.summary.startedAt).toLocaleString()}
-                        size="xs"
-                        style={[styles.timestampText, { color: colors.textDim }]}
-                      />
-                      <View
-                        accessible
-                        accessibilityRole="image"
-                        accessibilityLabel={learned ? t.trained : t.excluded}
-                      >
-                        <Feather
-                          name={learned ? "check-circle" : "minus-circle"}
-                          size={14}
-                          color={learned ? colors.tint : colors.textDim}
-                        />
-                      </View>
-                    </View>
-                    <View style={[styles.badge, { backgroundColor: colors.tintInactive }]}>
-                      <Text
-                        text={phase(record.summary)}
-                        size="xs"
-                        preset="bold"
-                        style={{
-                          color: record.summary.phase === "fault" ? colors.error : colors.text,
-                        }}
-                      />
-                    </View>
-                  </View>
-                  <View style={styles.metrics}>
-                    <DetailMetric
-                      label={t.final}
-                      value={`${(record.summary.finalGrams ?? record.summary.weightGrams).toFixed(1)} g`}
-                      prominent
-                    />
-                    <DetailMetric
-                      label={t.time}
-                      value={chartTime(timeline?.durationMs ?? 0)}
-                      prominent
-                    />
-                  </View>
-                  {record.summary.errorGrams != null && (
-                    <Text
-                      text={`${t.error} ${record.summary.errorGrams >= 0 ? "+" : ""}${record.summary.errorGrams.toFixed(1)} g`}
-                      size="xs"
-                      style={{ color: colors.textDim }}
-                    />
-                  )}
-                  {record.summary.reason && (
-                    <Text
-                      text={common.reasons[record.summary.reason]}
-                      size="xs"
-                      style={{
-                        color: record.summary.phase === "fault" ? colors.error : colors.textDim,
-                      }}
-                    />
-                  )}
-                </View>
-                <BrewingCurve
-                  samples={record.samples}
-                  stopElapsedMs={record.summary.stopElapsedMs}
-                  timeOriginMs={timeline?.originMs}
-                />
-                <View
-                  style={[
-                    styles.detailGroup,
-                    { borderColor: colors.border, backgroundColor: colors.surface },
-                  ]}
-                >
-                  <Text
-                    text={korean ? "추출 설정" : "Extraction settings"}
-                    preset="bold"
-                    size="sm"
-                  />
-                  <View style={styles.metrics}>
-                    <DetailMetric
-                      label={t.dose}
-                      value={`${record.summary.doseGrams?.toFixed(1) ?? "—"} g`}
-                    />
-                    <DetailMetric
-                      label={t.target}
-                      value={`${record.summary.targetGrams?.toFixed(1) ?? "—"} g`}
-                    />
-                  </View>
-                  {(machine?.temperatureC != null || machine?.targetTemperatureC != null) && (
-                    <View
-                      style={[
-                        styles.metrics,
-                        styles.divider,
-                        { borderColor: colors.border, backgroundColor: colors.surface },
-                      ]}
-                    >
-                      <DetailMetric
-                        label={korean ? "측정 온도" : "Measured temperature"}
-                        value={`${machine.temperatureC ?? "—"} °C`}
-                      />
-                      <DetailMetric
-                        label={korean ? "목표 온도" : "Target temperature"}
-                        value={`${machine.targetTemperatureC ?? "—"} °C`}
-                      />
-                    </View>
-                  )}
-                  {record.summary.source?.temperatureC != null && (
-                    <DetailMetric
-                      label={korean ? "기록 온도" : "Recorded temperature"}
-                      value={`${record.summary.source.temperatureC} °C`}
-                    />
-                  )}
-                  {(machine?.pressureSetting != null || record.summary.mode != null) && (
-                    <View
-                      style={[
-                        styles.metrics,
-                        styles.divider,
-                        { borderColor: colors.border, backgroundColor: colors.surface },
-                      ]}
-                    >
-                      {machine?.pressureSetting != null && (
-                        <DetailMetric
-                          label={korean ? "압력 설정" : "Pressure setting"}
-                          value={String(machine.pressureSetting)}
-                        />
-                      )}
-                      {record.summary.mode != null && (
-                        <DetailMetric
-                          label={korean ? "추출 모드" : "Extraction mode"}
-                          value={
-                            record.summary.mode === "hotExtraction" ? common.heated : common.brew
-                          }
-                        />
-                      )}
-                    </View>
-                  )}
-                </View>
-              </ScrollView>
-            )
-          ) : (
-            <FlatList
-              data={history}
-              ListEmptyComponent={!loading && !failed ? <Text text={common.empty} /> : null}
-              keyExtractor={(shot) => shot.id}
-              contentContainerStyle={styles.content}
-              renderItem={({ item }) => (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={
-                    item.correction
-                      ? shotTitle(item)
-                      : item.isExample
-                        ? t.example
-                        : item.source
-                          ? `${item.source.app} · #${item.source.recordId}`
-                          : `${new Date(item.startedAt).toLocaleString()} · ${item.targetGrams?.toFixed(1) ?? "—"} g`
-                  }
-                  onPress={() => setSelected(item)}
-                  style={[
-                    styles.item,
-                    { borderColor: colors.border, backgroundColor: colors.surface },
-                  ]}
-                >
-                  <View style={styles.row}>
-                    <Text text={shotTitle(item)} preset="bold" />
-                    <Feather name="chevron-right" size={18} color={colors.textDim} />
-                  </View>
-                  <Text
-                    text={`${t.dose} ${item.doseGrams?.toFixed(1) ?? "—"} g · ${t.target} ${item.targetGrams?.toFixed(1) ?? "—"} g · ${t.final} ${(item.finalGrams ?? item.weightGrams).toFixed(1)} g`}
-                    size="xs"
-                  />
-                  <Text
-                    text={`${phase(item)} · ${item.isExample ? t.excluded : item.learningApplied ? t.trained : t.excluded}`}
-                    size="xs"
-                    style={{ color: colors.textDim }}
-                  />
-                </Pressable>
-              )}
-            />
-          )}
-        </SwipeDownPanel>
-      </View>
-    </Modal>
+        />
+      )}
+    </AppSheet>
   )
 }
 function DetailMetric({
@@ -543,29 +495,26 @@ function DetailMetric({
   const { colors } = useAppTheme().theme
   return (
     <View accessible accessibilityLabel={`${label} ${value}`} style={styles.metric}>
-      <Text text={label} size="xs" style={{ color: colors.textDim }} />
+      <Text text={label} preset="bold" size="xs" style={{ color: colors.textDim }} />
       <Text text={value} preset={prominent ? "heading" : "bold"} size={prominent ? "xl" : "sm"} />
     </View>
   )
 }
 const styles = StyleSheet.create({
   badge: { borderRadius: 8, paddingHorizontal: 10, paddingVertical: 4 },
-  content: { gap: 12, padding: 16, paddingBottom: 32 },
+  content: { gap: 12, paddingBottom: 32 },
   detailGroup: { borderRadius: 20, borderWidth: 1, gap: 14, padding: 16 },
   disabled: { opacity: 0.4 },
   divider: { borderTopWidth: 1, paddingTop: 14 },
-  failure: { gap: 8, padding: 16 },
-  header: { alignItems: "center", flexDirection: "row", gap: 12, padding: 16 },
+  failure: { gap: 8 },
+  fill: { flex: 1 },
   item: { borderRadius: 20, borderWidth: 1, gap: 8, padding: 14 },
   metric: { flex: 1, gap: 4 },
   metrics: { flexDirection: "row", gap: 16 },
-  notice: { paddingBottom: 12, paddingHorizontal: 16 },
-  overlay: { flex: 1, justifyContent: "flex-end", paddingHorizontal: 12 },
-  panel: { borderRadius: 28, height: "90%", overflow: "hidden" },
+  notice: { paddingBottom: 12 },
+  panel: { height: "90%" },
   row: { alignItems: "center", flexDirection: "row", justifyContent: "space-between" },
-  scrim: { ...StyleSheet.absoluteFillObject, opacity: 0.5 },
   timestamp: { alignItems: "center", flex: 1, flexDirection: "row", gap: 6 },
   timestampText: { flexShrink: 1 },
-  title: { flex: 1 },
   trainingButton: { alignItems: "center", flexDirection: "row", gap: 6 },
 })

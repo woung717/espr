@@ -31,6 +31,7 @@ import type {
   DeviceModel,
   DeviceRecord,
   DeviceSession,
+  MachinePreset,
   SessionSnapshot,
 } from "../../../modules/device-session/types"
 import { MACHINE_MODELS, SCALE_MODELS } from "../../../modules/device-session/types"
@@ -53,6 +54,7 @@ export type SavedDevice = Pick<
   | "category"
   | "presets"
   | "temperatureUnit"
+  | "preheatTemperature"
   | "selected"
   | "sensor"
   | "operation"
@@ -108,6 +110,44 @@ const emptyTelemetry = Object.freeze({
   unit: null,
 })
 
+function isMachinePreset(value: unknown): value is MachinePreset {
+  if (!value || typeof value !== "object") return false
+  const preset = value as Partial<MachinePreset>
+  const work = preset.parameters
+  return (
+    typeof preset.name === "string" &&
+    !!preset.name.trim() &&
+    typeof preset.wire === "number" &&
+    Number.isInteger(preset.wire) &&
+    preset.wire >= 0 &&
+    preset.wire <= 255 &&
+    (preset.unit === "celsius" || preset.unit === "fahrenheit") &&
+    !!work &&
+    [work.pressure, work.soaking, work.standstill].every(Number.isInteger) &&
+    (work.extraction === undefined || Number.isInteger(work.extraction))
+  )
+}
+
+function validatePresetParameters(device: DeviceRecord, parameters: WorkParameters) {
+  const work = device.workParameters
+  if (!work || (parameters.extraction !== undefined && !work.extraction))
+    throw new SessionFailure("invalidSetting")
+  const keys: (keyof WorkParameters)[] = ["pressure", "soaking", "standstill"]
+  if (work.extraction) keys.push("extraction")
+  for (const key of keys) {
+    const value = parameters[key]
+    const bounds = work[key]!
+    if (
+      value == null ||
+      !Number.isInteger(value) ||
+      value < bounds.min ||
+      value > bounds.max ||
+      (key === "extraction" && (value - bounds.min) % 10 !== 0)
+    )
+      throw new SessionFailure("invalidSetting")
+  }
+}
+
 /** Identity verification publishes a registered connection; remaining queries hydrate its display. */
 export class EquipmentSession implements DeviceSession {
   private foreground = true
@@ -125,6 +165,11 @@ export class EquipmentSession implements DeviceSession {
   private readonly scaleTimerEdges = new Map<string, { weight: number | null; starting: boolean }>()
   private readonly pendingCommands = new Set<string>()
   private readonly backgroundReads = new Map<string, Promise<void>>()
+  private readonly preheats = new Map<
+    string,
+    { wire: number; phase: "starting" | "running"; attempts: number }
+  >()
+  private readonly preheatTimers = new Map<string, ReturnType<typeof setTimeout>>()
   private readonly changingCategories = new Set<DeviceRecord["category"]>()
   private get changingEquipment() {
     return this.changingCategories.size > 0
@@ -150,8 +195,8 @@ export class EquipmentSession implements DeviceSession {
     private readonly extractionStore?: ExtractionStore,
   ) {
     try {
-      this.state.devices = store
-        .load()
+      const savedDevices = store.load()
+      this.state.devices = savedDevices
         .filter(
           (record) =>
             models.includes(record.model) &&
@@ -160,6 +205,16 @@ export class EquipmentSession implements DeviceSession {
         )
         .map((record) => ({
           ...record,
+          presets: (Array.isArray(record.presets) ? record.presets.filter(isMachinePreset) : [])
+            .map((preset, index) => ({
+              ...preset,
+              id: preset.id || `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`,
+              // Older snapshots were appended in save order without timestamps.
+              createdAt: Number.isFinite(Date.parse(preset.createdAt))
+                ? preset.createdAt
+                : new Date(index).toISOString(),
+            }))
+            .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)),
           operation:
             record.operation && record.operation !== "idle"
               ? ("checkDevice" as const)
@@ -169,6 +224,15 @@ export class EquipmentSession implements DeviceSession {
           registered: true,
           state: "disconnected",
         }))
+      if (
+        this.state.devices.some(
+          (device) =>
+            JSON.stringify(device.presets) !==
+            JSON.stringify(savedDevices.find((saved) => saved.id === device.id)?.presets),
+        )
+      ) {
+        store.save(this.state.devices.map((device) => this.saved(device)))
+      }
     } catch {
       this.state.error = "storageFailed"
     }
@@ -713,9 +777,14 @@ export class EquipmentSession implements DeviceSession {
           const activeMode = (Object.keys(runningStates) as PcmMode[]).find(
             (mode) => runningStates[mode] === status.stateCode,
           )
-          if (activeMode) this.rememberOperation(id, "running", activeMode)
-          else if (stoppedStates.has(status.stateCode)) this.rememberOperation(id, "idle")
-          else this.rememberOperation(id, "checkDevice")
+          if (activeMode) {
+            this.rememberOperation(id, "running", activeMode)
+            const preheat = this.preheats.get(id)
+            if (preheat) preheat.phase = "running"
+          } else if (stoppedStates.has(status.stateCode)) {
+            this.rememberOperation(id, "idle")
+            this.queuePreheatRestore(id)
+          } else this.rememberOperation(id, "checkDevice")
           this.patch(id, {
             temperature: status.temperature.value,
             battery: status.batteryPercent,
@@ -1089,6 +1158,7 @@ export class EquipmentSession implements DeviceSession {
     category,
     presets,
     temperatureUnit,
+    preheatTemperature,
     selected,
     sensor,
     operation,
@@ -1103,6 +1173,7 @@ export class EquipmentSession implements DeviceSession {
       category,
       presets,
       temperatureUnit,
+      preheatTemperature,
       selected,
       sensor,
       operation,
@@ -1144,6 +1215,96 @@ export class EquipmentSession implements DeviceSession {
         throw new SessionFailure("invalidData")
     })
   }
+  /**
+   * Backs up the current target, runs one heated-extraction cycle at the chosen
+   * preheat temperature, then restores the exact backed-up target from the
+   * completion (or manual stop) status.
+   */
+  async startPreheat(id: string, value: number, unit: TemperatureUnit) {
+    if (this.activeOperation() || this.automatic?.active)
+      throw new SessionFailure("operationActive")
+    const device = this.device(id)
+    const bounds = device?.temperatureSettings
+    if (
+      !device ||
+      device.category !== "machine" ||
+      !device.registered ||
+      device.state !== "ready" ||
+      !bounds
+    )
+      throw new SessionFailure("deviceUnavailable")
+    const range = temperatureRange(bounds.minWire, bounds.maxWire, unit)
+    if (!Number.isFinite(value) || value < range.min || value > range.max)
+      throw new SessionFailure("invalidSetting")
+    if (this.preheats.has(id)) throw new SessionFailure("operationActive")
+    const backup: { attempts: number; phase: "starting" | "running"; wire: number } = {
+      attempts: 0,
+      phase: "starting",
+      wire: bounds.presetWire,
+    }
+    this.preheats.set(id, backup)
+    try {
+      await this.setTemperature(id, value, unit)
+      this.savePatch(id, {
+        preheatFailed: false,
+        preheatTemperature: { value, unit },
+        preheating: true,
+      })
+      await this.startOperation(id, "hotExtraction")
+      backup.phase = "running"
+      const machineState = this.device(id)?.machineState
+      if (machineState != null && stoppedStates.has(machineState)) this.queuePreheatRestore(id)
+    } catch (error) {
+      // A start may have reached the machine even when confirmation failed, so
+      // only restore immediately when no operation is still in progress.
+      if (this.activeOperation()) {
+        backup.phase = "running"
+        this.queuePreheatRestore(id)
+      } else await this.restorePreheat(id)
+      throw error
+    }
+  }
+  private queuePreheatRestore(id: string, delay = 250) {
+    const backup = this.preheats.get(id)
+    if (!backup || backup.phase !== "running" || this.preheatTimers.has(id)) return
+    const timer = setTimeout(() => {
+      this.preheatTimers.delete(id)
+      void this.restorePreheat(id)
+    }, delay)
+    this.preheatTimers.set(id, timer)
+  }
+  private async restorePreheat(id: string) {
+    const backup = this.preheats.get(id)
+    if (!backup) return
+    const device = this.device(id)
+    if (!device || device.state !== "ready") return
+    if (device.operation !== "idle") return
+    if (this.activeOperation()) {
+      this.queuePreheatRestore(id, 1000)
+      return
+    }
+    if (this.pendingCommands.has(id)) {
+      this.queuePreheatRestore(id)
+      return
+    }
+    this.preheats.delete(id)
+    try {
+      // The original wire value is always Fahrenheit, so this restores the
+      // exact target the machine reported before the preheat temperature.
+      await this.setTemperature(id, backup.wire, "fahrenheit")
+      this.patch(id, { preheating: false, preheatFailed: false })
+    } catch (error) {
+      backup.attempts += 1
+      if (backup.attempts < 3) {
+        this.preheats.set(id, backup)
+        this.queuePreheatRestore(id, 1000)
+      } else {
+        this.patch(id, { preheating: false, preheatFailed: true })
+        this.state.error = sessionErrorCode(error)
+        this.emit()
+      }
+    }
+  }
   async setTemperatureUnit(id: string, unit: TemperatureUnit) {
     if (!this.device(id)?.registered || !["celsius", "fahrenheit"].includes(unit))
       throw new SessionFailure("invalidData")
@@ -1163,17 +1324,75 @@ export class EquipmentSession implements DeviceSession {
       value > range.max
     )
       throw new SessionFailure("invalidData")
+    const work = device.workParameters
+    if (!work || device.initializing || device.commandPending)
+      throw new SessionFailure("deviceUnavailable")
+    const parameters: WorkParameters = {
+      pressure: work.pressure.value,
+      soaking: work.soaking.value,
+      standstill: work.standstill.value,
+      ...(work.extraction ? { extraction: work.extraction.value } : {}),
+    }
+    validatePresetParameters(device, parameters)
     this.savePatch(id, {
       presets: [
-        ...(device.presets ?? []).filter((preset) => preset.name !== name.trim()),
-        { name: name.trim(), wire },
+        {
+          id: `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`,
+          createdAt: new Date().toISOString(),
+          name: name.trim(),
+          wire,
+          unit,
+          parameters,
+        },
+        ...(device.presets ?? []),
       ],
     })
   }
-  async removePreset(id: string, name: string) {
+  async applyPreset(id: string, presetId: string) {
+    if (this.activeOperation() || this.automatic?.active)
+      throw new SessionFailure("operationActive")
+    const preset = this.device(id)?.presets?.find((item) => item.id === presetId)
+    if (!isMachinePreset(preset)) throw new SessionFailure("invalidSetting")
+    const snapshot = { ...preset, parameters: { ...preset.parameters } }
+    await this.machineCommand(id, async (driver) => {
+      if (this.activeOperation() || this.automatic?.active)
+        throw new SessionFailure("operationActive")
+      const device = this.device(id)!
+      const bounds = device.temperatureSettings
+      if (!bounds || device.initializing) throw new SessionFailure("deviceUnavailable")
+      const value =
+        snapshot.unit === "fahrenheit" ? snapshot.wire : Math.round((snapshot.wire - 32) / 1.8)
+      const range = temperatureRange(bounds.minWire, bounds.maxWire, snapshot.unit)
+      // Validate the complete snapshot before sending the first machine mutation.
+      if (value < range.min || value > range.max) throw new SessionFailure("invalidSetting")
+      validatePresetParameters(device, snapshot.parameters)
+      const receipt = await driver.setTemperature(value, snapshot.unit)
+      if (receipt.response.kind !== "temperatureSettings") await driver.getTemperatureSettings()
+      const actualTemperature = this.device(id)?.temperatureSettings?.presetWire
+      if (
+        actualTemperature == null ||
+        !temperatureMatchesWire(actualTemperature, value, snapshot.unit)
+      )
+        throw new SessionFailure("invalidData")
+      if (this.activeOperation() || this.automatic?.active)
+        throw new SessionFailure("operationActive")
+      validatePresetParameters(this.device(id)!, snapshot.parameters)
+      await driver.setWorkParameters(snapshot.parameters)
+      const actual = this.device(id)?.workParameters
+      if (
+        !actual ||
+        (Object.keys(snapshot.parameters) as (keyof WorkParameters)[]).some(
+          (key) => actual[key]?.value !== snapshot.parameters[key],
+        )
+      )
+        throw new SessionFailure("invalidData")
+      this.savePatch(id, { temperatureUnit: snapshot.unit })
+    })
+  }
+  async removePreset(id: string, presetId: string) {
     if (!this.device(id)?.registered) throw new SessionFailure("deviceUnavailable")
     this.savePatch(id, {
-      presets: (this.device(id)?.presets ?? []).filter((preset) => preset.name !== name),
+      presets: (this.device(id)?.presets ?? []).filter((preset) => preset.id !== presetId),
     })
   }
   private async disconnect(id: string, selected = false) {
@@ -1255,6 +1474,7 @@ export class EquipmentSession implements DeviceSession {
       }
       this.manuallyDisconnected.delete(id)
       this.state.devices = remaining
+      this.clearPreheat(id)
       this.emit()
     } finally {
       this.changingCategories.delete(category)
@@ -1360,12 +1580,21 @@ export class EquipmentSession implements DeviceSession {
         edge.starting = false
       })
   }
+  private clearPreheat(id: string) {
+    const timer = this.preheatTimers.get(id)
+    if (timer) clearTimeout(timer)
+    this.preheatTimers.delete(id)
+    this.preheats.delete(id)
+  }
   async dispose() {
     await this.automatic?.stop("background")
     this.persistDisplayCache()
     this.disposed = true
     for (const timer of this.reconnectTimers.values()) clearTimeout(timer)
     this.reconnectTimers.clear()
+    for (const timer of this.preheatTimers.values()) clearTimeout(timer)
+    this.preheatTimers.clear()
+    this.preheats.clear()
     for (const id of this.legacyTimers.keys()) this.clearLegacyTimer(id)
     this.scaleTimerEdges.clear()
     this.nativeSubscription.remove()

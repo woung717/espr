@@ -3,7 +3,6 @@ import {
   Alert,
   AppState,
   Linking,
-  Modal,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -15,8 +14,10 @@ import { Feather, MaterialCommunityIcons } from "@expo/vector-icons"
 import { useMMKVString } from "react-native-mmkv"
 import { SafeAreaView } from "react-native-safe-area-context"
 
+import { AppSheet } from "@/components/AppSheet"
 import { Button } from "@/components/Button"
 import { DeviceImage } from "@/components/DeviceImage"
+import { TemperatureGauge } from "@/components/TemperatureGauge"
 import { Text } from "@/components/Text"
 import { sessionErrorCode } from "@/services/devices/SessionFailure"
 import { useAppTheme } from "@/theme/context"
@@ -68,7 +69,6 @@ function batteryIcon(percent: number | null | undefined, charging: boolean) {
 }
 
 const en = {
-  title: "Your coffee, connected.",
   register: "Connect your equipment",
   home: "Your brew station",
   intro: "Register an espresso machine or scale to get started.",
@@ -93,15 +93,15 @@ const en = {
   missing: "No device registered",
   notReady: "Bluetooth is not ready",
   settings: "Open settings",
-  machineSettings: "Machine settings",
-  appointment: "Time preset",
+  machineSettings: "Extraction settings",
+  loadPreset: "Load preset",
+  appointment: "Extraction schedule",
   menu: "Device menu",
   collapse: "Collapse card",
   expand: "Expand card",
   disconnect: "Disconnect",
   remove: "Unregister",
   cancel: "Cancel",
-  close: "Close",
   native: "Install the iOS or Android development build to use Bluetooth.",
   back: "Back to home",
   language: "Language",
@@ -154,7 +154,6 @@ const en = {
   },
 }
 const ko: typeof en = {
-  title: "하나로 연결하는 커피 시간",
   register: "기기를 연결하세요",
   home: "나의 추출 공간",
   intro: "에스프레소 머신이나 저울을 등록하고 시작하세요.",
@@ -179,15 +178,15 @@ const ko: typeof en = {
   missing: "등록된 기기 없음",
   notReady: "Bluetooth가 준비되지 않았습니다",
   settings: "설정 열기",
-  machineSettings: "머신 설정",
-  appointment: "예약",
+  machineSettings: "추출 설정",
+  loadPreset: "프리셋 불러오기",
+  appointment: "추출 예약",
   menu: "기기 메뉴",
   collapse: "카드 접기",
   expand: "카드 펼치기",
   disconnect: "연결 끊기",
   remove: "등록 해제",
   cancel: "취소",
-  close: "닫기",
   native: "Bluetooth를 사용하려면 iOS 또는 Android 개발 빌드를 설치하세요.",
   back: "홈으로 돌아가기",
   language: "언어",
@@ -272,6 +271,7 @@ const RegisteredCard = memo(function RegisteredCard({
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [temperatureOnly, setTemperatureOnly] = useState(false)
   const [appointmentOpen, setAppointmentOpen] = useState(false)
+  const [presetsOpen, setPresetsOpen] = useState(false)
   const targetWire = device.temperatureSettings?.presetWire
   const targetTemperature =
     targetWire == null
@@ -293,6 +293,7 @@ const RegisteredCard = memo(function RegisteredCard({
     if (!settingsAvailable) {
       setSettingsOpen(false)
       setAppointmentOpen(false)
+      setPresetsOpen(false)
     }
   }, [settingsAvailable])
   return (
@@ -362,20 +363,32 @@ const RegisteredCard = memo(function RegisteredCard({
               ...(settingsAvailable
                 ? [
                     {
-                      label: t.appointment,
-                      icon: "calendar" as const,
-                      onPress: () => {
-                        setSettingsOpen(false)
-                        setAppointmentOpen(true)
-                      },
-                    },
-                    {
                       label: t.machineSettings,
                       icon: "settings" as const,
                       onPress: () => {
                         setAppointmentOpen(false)
+                        setPresetsOpen(false)
                         setTemperatureOnly(false)
                         setSettingsOpen(true)
+                      },
+                    },
+                    {
+                      label: t.loadPreset,
+                      icon: "folder" as const,
+                      disabled: locked || busy || !!device.initializing || !!device.commandPending,
+                      onPress: () => {
+                        setSettingsOpen(false)
+                        setAppointmentOpen(false)
+                        setPresetsOpen(true)
+                      },
+                    },
+                    {
+                      label: t.appointment,
+                      icon: "calendar" as const,
+                      onPress: () => {
+                        setSettingsOpen(false)
+                        setPresetsOpen(false)
+                        setAppointmentOpen(true)
                       },
                     },
                   ]
@@ -429,18 +442,7 @@ const RegisteredCard = memo(function RegisteredCard({
                 ]}
               >
                 <View style={styles.currentTemperature}>
-                  <View
-                    style={[
-                      styles.temperatureVisual,
-                      { borderColor: colors.machineBorder, borderTopColor: colors.chartYield },
-                    ]}
-                  >
-                    <MaterialCommunityIcons
-                      name="thermometer"
-                      size={22}
-                      color={colors.chartYield}
-                    />
-                  </View>
+                  <TemperatureGauge celsius={device.temperature} label={t.currentTemperature} />
                   <View style={styles.temperatureCopy}>
                     <Text
                       text={t.currentTemperature}
@@ -519,6 +521,8 @@ const RegisteredCard = memo(function RegisteredCard({
             appointmentOpen={appointmentOpen}
             onCloseSettings={() => setSettingsOpen(false)}
             onCloseAppointment={() => setAppointmentOpen(false)}
+            presetsOpen={presetsOpen}
+            onClosePresets={() => setPresetsOpen(false)}
           />
         )}
       </View>
@@ -656,6 +660,7 @@ export function DevicesScreen({ session = deviceSession }: { session?: DeviceSes
   return (
     <SafeAreaView style={[styles.fill, { backgroundColor: colors.background }]}>
       <ScrollView
+        keyboardShouldPersistTaps="handled"
         contentContainerStyle={styles.content}
         accessibilityElementsHidden={adding != null}
         importantForAccessibility={adding ? "no-hide-descendants" : "auto"}
@@ -740,12 +745,6 @@ export function DevicesScreen({ session = deviceSession }: { session?: DeviceSes
         ) : (
           <>
             <View style={styles.welcome}>
-              <Text
-                text={t.title}
-                size="xxs"
-                weight="bold"
-                style={[styles.eyebrow, { color: colors.tint }]}
-              />
               <Text
                 text={registerPage ? t.register : t.home}
                 style={[styles.screenTitle, textStyle]}
@@ -887,64 +886,30 @@ export function DevicesScreen({ session = deviceSession }: { session?: DeviceSes
           onRegister={(id) => void act(() => session.selectDevice(id))}
         />
       )}
-      <Modal
-        visible={languageOpen}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setLanguageOpen(false)}
-      >
-        <View style={styles.modalBackdrop}>
-          <Pressable
-            accessible={false}
-            onPress={() => setLanguageOpen(false)}
-            style={[styles.modalScrim, { backgroundColor: colors.scrim }]}
-          />
-          <View
-            style={[
-              styles.modalPanel,
-              { backgroundColor: colors.background, borderColor: colors.border },
-            ]}
-          >
-            <View style={styles.modalHeader}>
-              <Text text={t.language} preset="subheading" />
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={t.close}
-                hitSlop={8}
-                onPress={() => setLanguageOpen(false)}
-                style={[styles.modalClose, { borderColor: colors.border }]}
-              >
-                <Feather name="x" size={22} color={colors.text} />
-              </Pressable>
-            </View>
-            {[
-              { value: undefined, label: t.system },
-              { value: "ko", label: "한국어" },
-              { value: "en", label: "English" },
-            ].map((option) => {
-              const selected = language === option.value
-              return (
-                <Pressable
-                  key={option.label}
-                  accessibilityRole="radio"
-                  accessibilityState={{ checked: selected }}
-                  onPress={() => {
-                    setLanguage(option.value)
-                    setLanguageOpen(false)
-                  }}
-                  style={[
-                    styles.modalOption,
-                    { borderColor: selected ? colors.tint : colors.border },
-                  ]}
-                >
-                  <Text text={option.label} />
-                  {selected && <Feather name="check" size={18} color={colors.tint} />}
-                </Pressable>
-              )
-            })}
-          </View>
-        </View>
-      </Modal>
+      <AppSheet visible={languageOpen} title={t.language} onClose={() => setLanguageOpen(false)}>
+        {[
+          { value: undefined, label: t.system },
+          { value: "ko", label: "한국어" },
+          { value: "en", label: "English" },
+        ].map((option) => {
+          const selected = language === option.value
+          return (
+            <Pressable
+              key={option.label}
+              accessibilityRole="radio"
+              accessibilityState={{ checked: selected }}
+              onPress={() => {
+                setLanguage(option.value)
+                setLanguageOpen(false)
+              }}
+              style={[styles.modalOption, { borderColor: selected ? colors.tint : colors.border }]}
+            >
+              <Text text={option.label} preset="bold" />
+              {selected && <Feather name="check" size={18} color={colors.tint} />}
+            </Pressable>
+          )
+        })}
+      </AppSheet>
     </SafeAreaView>
   )
 }
@@ -991,11 +956,10 @@ const styles = StyleSheet.create({
     maxWidth: 600,
     paddingBottom: 28,
     paddingHorizontal: 20,
-    paddingTop: 12,
+    paddingTop: 8,
     width: "100%",
   },
   currentTemperature: { alignItems: "center", flex: 1, flexDirection: "row", gap: 10, minWidth: 0 },
-  eyebrow: { letterSpacing: 1 },
   fill: { flex: 1 },
   header: { alignItems: "center", flexDirection: "row", flexShrink: 1, gap: 9 },
   headerActions: { alignItems: "center", flexDirection: "row", gap: 8 },
@@ -1013,20 +977,6 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     width: 40,
   },
-  modalBackdrop: { flex: 1, justifyContent: "center", padding: 24 },
-  modalClose: {
-    alignItems: "center",
-    borderRadius: 8,
-    borderWidth: 1,
-    height: 40,
-    justifyContent: "center",
-    width: 40,
-  },
-  modalHeader: {
-    alignItems: "center",
-    flexDirection: "row",
-    justifyContent: "space-between",
-  },
   modalOption: {
     alignItems: "center",
     borderRadius: 12,
@@ -1036,8 +986,6 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     padding: 16,
   },
-  modalPanel: { borderRadius: 18, borderWidth: 1, gap: 12, padding: 20 },
-  modalScrim: { ...StyleSheet.absoluteFillObject, opacity: 0.45 },
   reading: { alignItems: "center", flexDirection: "row", gap: 8 },
   screenTitle: { fontSize: 28, letterSpacing: -1, lineHeight: 38 },
   section: { borderRadius: 20, borderStyle: "dashed", borderWidth: 1, gap: 14, padding: 18 },
@@ -1063,13 +1011,5 @@ const styles = StyleSheet.create({
     padding: 16,
   },
   temperatureValue: { fontSize: 30, letterSpacing: -1, lineHeight: 38 },
-  temperatureVisual: {
-    alignItems: "center",
-    borderRadius: 20,
-    borderWidth: 2,
-    height: 38,
-    justifyContent: "center",
-    width: 38,
-  },
-  welcome: { gap: 7, paddingTop: 8 },
+  welcome: { paddingTop: 0 },
 })

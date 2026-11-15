@@ -4,6 +4,8 @@ import { useFonts } from "expo-font"
 import * as SplashScreen from "expo-splash-screen"
 import { initialWindowMetrics, SafeAreaProvider } from "react-native-safe-area-context"
 
+import { GestureRoot } from "./components/GestureRoot"
+import { ModalBackdropProvider } from "./components/ModalBackdrop"
 import { DevicesScreen } from "./screens/devices/DevicesScreen"
 import { ThemeProvider } from "./theme/context"
 import { customFontsToLoad } from "./theme/typography"
@@ -15,10 +17,14 @@ export function App() {
   }, [loaded, error])
   if (!loaded && !error) return null
   return (
-    <SafeAreaProvider initialMetrics={initialWindowMetrics}>
-      <ThemeProvider>
-        <DevicesScreen />
-      </ThemeProvider>
-    </SafeAreaProvider>
+    <GestureRoot>
+      <SafeAreaProvider initialMetrics={initialWindowMetrics}>
+        <ThemeProvider>
+          <ModalBackdropProvider>
+            <DevicesScreen />
+          </ModalBackdropProvider>
+        </ThemeProvider>
+      </SafeAreaProvider>
+    </GestureRoot>
   )
 }

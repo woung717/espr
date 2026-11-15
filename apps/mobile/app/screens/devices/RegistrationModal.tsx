@@ -1,10 +1,9 @@
 import { useEffect, useRef, useState } from "react"
-import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, View } from "react-native"
+import { ActivityIndicator, StyleSheet, View } from "react-native"
 import { Feather } from "@expo/vector-icons"
-import { useSafeAreaInsets } from "react-native-safe-area-context"
 
+import { AppSheet } from "@/components/AppSheet"
 import { Button } from "@/components/Button"
-import { SwipeDownPanel } from "@/components/SwipeDownSheet"
 import { Text } from "@/components/Text"
 import { useAppTheme } from "@/theme/context"
 
@@ -13,7 +12,6 @@ import { MACHINE_MODELS, SCALE_MODELS, type SessionSnapshot } from "../../../mod
 type Labels = Record<
   | "addMachine"
   | "addScale"
-  | "close"
   | "scan"
   | "scanning"
   | "none"
@@ -44,7 +42,6 @@ export function RegistrationModal({
   onRegister: (id: string) => void
 }) {
   const { colors } = useAppTheme().theme
-  const insets = useSafeAreaInsets()
   const scan = useRef(onScan)
   scan.current = onScan
   const [startingScan, setStartingScan] = useState(true)
@@ -66,134 +63,84 @@ export function RegistrationModal({
       candidate.models.some((model) => models.includes(model)),
   )
   return (
-    <Modal visible transparent animationType="slide" onRequestClose={onClose}>
-      <View style={[styles.backdrop, { paddingBottom: Math.max(24, insets.bottom + 8) }]}>
-        <Pressable
-          accessible={false}
-          onPress={onClose}
-          style={[styles.scrim, { backgroundColor: colors.scrim }]}
-        />
-        <SwipeDownPanel
-          onClose={onClose}
-          handleColor={colors.border}
-          accessibilityViewIsModal
-          style={[styles.panel, { backgroundColor: colors.surface }]}
-        >
-          <View style={styles.header}>
-            <View style={styles.heading}>
-              <Feather name="bluetooth" size={22} color={colors.tint} />
-              <Text
-                text={category === "machine" ? t.addMachine : t.addScale}
-                preset="subheading"
-                style={styles.title}
+    <AppSheet
+      title={category === "machine" ? t.addMachine : t.addScale}
+      onClose={onClose}
+      contentContainerStyle={styles.list}
+      footer={
+        !searching && candidates.length === 0 ? (
+          <Button
+            text={t.scan}
+            disabled={busy}
+            onPress={() => {
+              setStartingScan(true)
+              void scan.current().finally(() => {
+                if (mounted.current) setStartingScan(false)
+              })
+            }}
+          />
+        ) : undefined
+      }
+    >
+      <Text text={t.select} preset="bold" size="sm" style={{ color: colors.textDim }} />
+      {candidates.map((candidate) => {
+        const device = state.devices.find((item) => item.id === candidate.id)
+        const joining = device && ["connecting", "pairing", "verifying"].includes(device.state)
+        return (
+          <View key={candidate.id} style={[styles.device, { borderColor: colors.border }]}>
+            <View style={styles.deviceHeading}>
+              <Feather
+                name={category === "machine" ? "coffee" : "bluetooth"}
+                size={22}
+                color={colors.textDim}
               />
+              <Text text={candidate.name} preset="bold" style={styles.title} />
+              {joining && <ActivityIndicator color={colors.tint} />}
             </View>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={t.close}
-              hitSlop={8}
-              onPress={onClose}
-              style={[styles.close, { borderColor: colors.border }]}
-            >
-              <Feather name="x" size={20} color={colors.textDim} />
-            </Pressable>
-          </View>
-          <Text text={t.select} size="sm" style={{ color: colors.textDim }} />
-          <ScrollView contentContainerStyle={styles.list} keyboardShouldPersistTaps="handled">
-            {candidates.map((candidate) => {
-              const device = state.devices.find((item) => item.id === candidate.id)
-              const joining =
-                device && ["connecting", "pairing", "verifying"].includes(device.state)
-              return (
-                <View key={candidate.id} style={[styles.device, { borderColor: colors.border }]}>
-                  <View style={styles.deviceHeading}>
-                    <Feather
-                      name={category === "machine" ? "coffee" : "bluetooth"}
-                      size={22}
-                      color={colors.textDim}
-                    />
-                    <Text text={candidate.name} preset="bold" style={styles.title} />
-                    {joining && <ActivityIndicator color={colors.tint} />}
-                  </View>
-                  {joining ? (
-                    <Text
-                      text={t[device.state as "connecting" | "pairing" | "verifying"]}
-                      accessibilityRole="progressbar"
-                      style={{ color: colors.textDim }}
-                    />
-                  ) : (
-                    <>
-                      {device?.state === "failed" && (
-                        <Text text={t.failed} size="sm" style={{ color: colors.textDim }} />
-                      )}
-                      <Button
-                        text={t.save}
-                        disabled={busy || startingScan}
-                        onPress={() => onRegister(candidate.id)}
-                      />
-                    </>
-                  )}
-                </View>
-              )
-            })}
-            {!candidates.length && (
-              <View style={styles.empty}>
-                {searching ? (
-                  <ActivityIndicator size="large" color={colors.tint} />
-                ) : (
-                  <Feather name="bluetooth" size={36} color={colors.textDim} />
+            {joining ? (
+              <Text
+                text={t[device.state as "connecting" | "pairing" | "verifying"]}
+                accessibilityRole="progressbar"
+                style={{ color: colors.textDim }}
+              />
+            ) : (
+              <>
+                {device?.state === "failed" && (
+                  <Text text={t.failed} size="sm" style={{ color: colors.textDim }} />
                 )}
-                <Text
-                  text={searching ? t.scanning : t.none}
-                  style={[styles.emptyText, { color: colors.textDim }]}
-                  accessibilityRole={searching ? "progressbar" : undefined}
+                <Button
+                  text={t.save}
+                  disabled={busy || startingScan}
+                  onPress={() => onRegister(candidate.id)}
                 />
-              </View>
+              </>
             )}
-          </ScrollView>
-          {!searching && candidates.length === 0 && (
-            <Button
-              text={t.scan}
-              disabled={busy}
-              onPress={() => {
-                setStartingScan(true)
-                void scan.current().finally(() => {
-                  if (mounted.current) setStartingScan(false)
-                })
-              }}
-            />
+          </View>
+        )
+      })}
+      {!candidates.length && (
+        <View style={styles.empty}>
+          {searching ? (
+            <ActivityIndicator size="large" color={colors.tint} />
+          ) : (
+            <Feather name="bluetooth" size={36} color={colors.textDim} />
           )}
-        </SwipeDownPanel>
-      </View>
-    </Modal>
+          <Text
+            text={searching ? t.scanning : t.none}
+            style={[styles.emptyText, { color: colors.textDim }]}
+            accessibilityRole={searching ? "progressbar" : undefined}
+          />
+        </View>
+      )}
+    </AppSheet>
   )
 }
 
 const styles = StyleSheet.create({
-  backdrop: { flex: 1, justifyContent: "flex-end", paddingHorizontal: 16, paddingTop: 48 },
-  close: {
-    alignItems: "center",
-    borderRadius: 20,
-    borderWidth: 1,
-    height: 36,
-    justifyContent: "center",
-    width: 36,
-  },
   device: { borderRadius: 16, borderWidth: 1, gap: 14, padding: 16 },
   deviceHeading: { alignItems: "center", flexDirection: "row", gap: 12 },
   empty: { alignItems: "center", gap: 20, paddingHorizontal: 16, paddingVertical: 36 },
   emptyText: { textAlign: "center" },
-  header: { alignItems: "center", flexDirection: "row", gap: 12, justifyContent: "space-between" },
-  heading: { alignItems: "center", flex: 1, flexDirection: "row", gap: 10 },
-  list: { gap: 12, paddingVertical: 8 },
-  panel: {
-    borderRadius: 24,
-    flexShrink: 1,
-    gap: 16,
-    maxHeight: "90%",
-    padding: 20,
-    paddingBottom: 24,
-  },
-  scrim: { ...StyleSheet.absoluteFillObject, opacity: 0.45 },
+  list: { gap: 12, paddingTop: 8 },
   title: { flexShrink: 1 },
 })

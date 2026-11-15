@@ -44,3 +44,28 @@ test("centers the configured temperature after scroll content is laid out", () =
   expect(mockScrollTo).toHaveBeenLastCalledWith({ x: (92 - 38) * 56, animated: false })
   expect(onChange).not.toHaveBeenCalled()
 })
+
+test("recenters when the selected value changes after layout", () => {
+  const onChange = jest.fn()
+  const picker = (value: number) => (
+    <ThemeProvider>
+      <NumberPicker
+        label="Temperature"
+        value={value}
+        min={38}
+        max={96}
+        unit="°C"
+        decreaseLabel="Decrease"
+        increaseLabel="Increase"
+        onChange={onChange}
+      />
+    </ThemeProvider>
+  )
+  const view = render(picker(92))
+  const scroll = view.UNSAFE_getByType(ScrollView)
+  fireEvent(scroll, "layout", { nativeEvent: { layout: { width: 224, height: 46 } } })
+  fireEvent(scroll, "contentSizeChange", 3472, 46)
+  mockScrollTo.mockClear()
+  view.rerender(picker(90))
+  expect(mockScrollTo).toHaveBeenLastCalledWith({ x: (90 - 38) * 56, animated: false })
+})

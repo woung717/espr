@@ -1,4 +1,4 @@
-import { KeyboardAvoidingView, Modal, Platform, Pressable, StyleSheet, View } from "react-native"
+import { KeyboardAvoidingView, Platform, Pressable, StyleSheet, View } from "react-native"
 
 import { Button } from "@/components/Button"
 import { Text } from "@/components/Text"
@@ -25,50 +25,56 @@ export function PresetNameDialog({
 }) {
   const { colors } = useAppTheme().theme
   return (
-    <Modal
-      transparent
-      visible
-      animationType="fade"
-      onRequestClose={() => {
-        if (!pending) onCancel()
-      }}
+    <KeyboardAvoidingView
+      behavior={Platform.OS === "ios" ? "padding" : "height"}
+      style={dialogStyles.backdrop}
     >
-      <KeyboardAvoidingView
-        behavior={Platform.OS === "ios" ? "padding" : "height"}
-        style={dialogStyles.backdrop}
+      <Pressable
+        accessible={false}
+        disabled={pending}
+        onPress={onCancel}
+        style={StyleSheet.absoluteFill}
+      />
+      <View
+        accessibilityViewIsModal
+        style={[
+          dialogStyles.panel,
+          { backgroundColor: colors.background, borderColor: colors.border },
+        ]}
       >
-        <Pressable
-          accessible={false}
+        <Text text={t.savePreset} preset="bold" size="lg" />
+        {error && <Text text={error} accessibilityRole="alert" style={{ color: colors.error }} />}
+        <Field
+          label={t.presetName}
+          value={name}
+          onChange={onChange}
+          numericInput={false}
           disabled={pending}
-          onPress={onCancel}
-          style={[StyleSheet.absoluteFill, dialogStyles.scrim, { backgroundColor: colors.scrim }]}
+          autoFocus
         />
-        <View
-          accessibilityViewIsModal
-          style={[dialogStyles.panel, { backgroundColor: colors.background }]}
-        >
-          <Text text={t.savePreset} preset="subheading" />
-          {error && <Text text={error} accessibilityRole="alert" style={{ color: colors.error }} />}
-          <Field
-            label={t.presetName}
-            value={name}
-            onChange={onChange}
-            numericInput={false}
-            disabled={pending}
-            autoFocus
-          />
-          <View style={styles.row}>
-            <Button text={t.cancel} disabled={pending} onPress={onCancel} />
-            <Button text={t.confirmSave} disabled={pending || !name.trim()} onPress={onSave} />
-          </View>
+        <View style={styles.row}>
+          <Button text={t.cancel} disabled={pending} onPress={onCancel} />
+          <Button text={t.confirmSave} disabled={pending || !name.trim()} onPress={onSave} />
         </View>
-      </KeyboardAvoidingView>
-    </Modal>
+      </View>
+    </KeyboardAvoidingView>
   )
 }
 
 const dialogStyles = StyleSheet.create({
-  backdrop: { alignItems: "center", flex: 1, justifyContent: "center", padding: 24 },
-  panel: { borderRadius: 20, gap: 16, maxWidth: 420, padding: 24, width: "100%" },
-  scrim: { opacity: 0.45 },
+  backdrop: {
+    ...StyleSheet.absoluteFillObject,
+    alignItems: "center",
+    justifyContent: "center",
+    padding: 24,
+  },
+  panel: {
+    borderRadius: 20,
+    borderWidth: 1,
+    gap: 16,
+    maxWidth: 420,
+    overflow: "hidden",
+    padding: 24,
+    width: "100%",
+  },
 })

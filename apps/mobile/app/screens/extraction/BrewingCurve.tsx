@@ -42,7 +42,7 @@ interface Props {
 
 /** Dual-axis brewing plot with touch inspection and a responsive fullscreen layout. */
 export const BrewingCurve = memo(function BrewingCurve(props: Props) {
-  const { ink, styles } = useChartStyle()
+  const { styles } = useChartStyle()
   const [expanded, setExpanded] = useState(false)
   const origin = props.timeOriginMs === undefined ? 0 : props.timeOriginMs
   const plotProps = {
@@ -69,14 +69,14 @@ export const BrewingCurve = memo(function BrewingCurve(props: Props) {
       >
         <SafeAreaView style={styles.fullscreen}>
           <View style={styles.fullscreenHeader}>
-            <Text text="Brewing Data" style={styles.heading} />
+            <Text text="Brewing Data" preset="bold" style={styles.heading} />
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Close graph"
               onPress={() => setExpanded(false)}
               style={styles.close}
             >
-              <Feather name="x" color={ink.text} size={24} />
+              <Text text="Close" size="xs" style={styles.closeText} />
             </Pressable>
           </View>
           <Plot {...plotProps} tall />
@@ -132,7 +132,7 @@ function Plot({
     })
   return (
     <View style={[styles.card, tall && styles.fullscreenCard]}>
-      {!tall && <Text text="Brewing Data" style={styles.heading} />}
+      {!tall && <Text text="Brewing Data" preset="bold" style={styles.heading} />}
       <View style={styles.legend}>
         {(["yield", "flow"] as const).map((kind) => {
           const visible = kind === "yield" ? showYield : showFlow
@@ -384,6 +384,7 @@ const createStyles = (
     canvas: { ...StyleSheet.absoluteFillObject },
     card: { backgroundColor: ink.background, borderRadius: 16, gap: 12, padding: 12 },
     close: { alignSelf: "flex-end", padding: 16 },
+    closeText: { color: ink.text },
     cursor: {
       borderColor: ink.text,
       borderLeftWidth: 1,
