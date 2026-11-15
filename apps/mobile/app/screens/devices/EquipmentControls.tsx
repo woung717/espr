@@ -206,6 +206,20 @@ export function EquipmentControls({
                 ] as const
               ).map(([mode, label, icon]) => {
                 const active = runningMode === mode
+                const actionColor = active
+                  ? colors.error
+                  : mode === "hotExtraction"
+                    ? colors.tint
+                    : mode === "hotWater"
+                      ? colors.heat
+                      : colors.success
+                const actionBackground = active
+                  ? colors.errorBackground
+                  : mode === "hotExtraction"
+                    ? colors.tintInactive
+                    : mode === "hotWater"
+                      ? colors.heatBackground
+                      : colors.successBackground
                 const disabled =
                   !!unavailable || (!active && (machineRunning || operationActive || locked))
                 return (
@@ -225,8 +239,8 @@ export function EquipmentControls({
                     style={[
                       machineStyles.action,
                       {
-                        borderColor: active ? colors.tint : colors.border,
-                        backgroundColor: active ? colors.tintInactive : colors.surfaceMuted,
+                        borderColor: active ? colors.error : actionBackground,
+                        backgroundColor: actionBackground,
                       },
                       disabled && machineStyles.disabled,
                     ]}
@@ -235,22 +249,22 @@ export function EquipmentControls({
                       <MaterialCommunityIcons
                         name={active ? "stop-circle-outline" : icon}
                         size={!active && mode === "hotWater" ? 28 : 25}
-                        color={active ? colors.error : colors.text}
+                        color={actionColor}
                       />
                       {mode === "hotExtraction" && !active && (
                         <MaterialCommunityIcons
                           name="thermometer"
                           size={16}
-                          color={colors.text}
+                          color={actionColor}
                           style={machineStyles.heat}
                         />
                       )}
                     </View>
                     <Text
-                      text={t.actionLabels[mode]}
+                      text={active ? t.stop : t.actionLabels[mode]}
                       size="xs"
                       style={[
-                        { color: colors.textDim },
+                        { color: actionColor },
                         !korean && mode === "hotExtraction" && machineStyles.compactLabel,
                       ]}
                     />
@@ -447,8 +461,8 @@ const machineStyles = StyleSheet.create({
     borderRadius: 16,
     borderWidth: 1,
     flex: 1,
-    gap: 4,
-    height: 68,
+    gap: 8,
+    height: 88,
     justifyContent: "center",
     minWidth: 68,
   },
@@ -456,7 +470,7 @@ const machineStyles = StyleSheet.create({
   compactLabel: { fontSize: 11 },
   disabled: { opacity: 0.4 },
   heat: { bottom: 0, position: "absolute", right: 0 },
-  icon: { alignItems: "center", height: 30, justifyContent: "center", width: 36 },
+  icon: { alignItems: "center", borderRadius: 12, height: 38, justifyContent: "center", width: 38 },
 })
 
 const scaleStyles = StyleSheet.create({

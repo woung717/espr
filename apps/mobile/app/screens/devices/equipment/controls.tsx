@@ -149,22 +149,21 @@ export function Field({
   numericInput?: boolean
   autoFocus?: boolean
 }) {
-  const { colors } = useAppTheme().theme
   return (
-    <View style={styles.column}>
-      <Text text={label} />
-      <TextField
-        accessibilityLabel={label}
-        autoFocus={autoFocus}
-        value={value}
-        onChangeText={onChange}
-        editable={!disabled}
-        keyboardType={numericInput ? "decimal-pad" : "default"}
-        style={[styles.input, { color: colors.text, borderColor: colors.border }]}
-      />
-    </View>
+    <TextField
+      containerStyle={styles.field}
+      label={label}
+      accessibilityLabel={label}
+      autoFocus={autoFocus}
+      value={value}
+      onChangeText={onChange}
+      editable={!disabled}
+      keyboardType={numericInput ? "decimal-pad" : "default"}
+      style={numericInput ? styles.numericInput : undefined}
+    />
   )
 }
+
 export function Choices({
   label,
   values,
@@ -210,7 +209,8 @@ export function Choices({
 export const styles = StyleSheet.create({
   choice: { borderRadius: 12, borderWidth: 1, padding: 12 },
   column: { gap: 12 },
-  input: { borderRadius: 8, borderWidth: 1, minHeight: 48, padding: 12 },
+  field: { minWidth: 100, width: "100%" },
+  numericInput: { fontSize: 20, textAlign: "center" },
   row: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
 })
 

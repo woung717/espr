@@ -242,6 +242,8 @@ export function AutomaticExtractionPanel({
                 <View style={styles.inputRow}>
                   <TextField
                     containerStyle={styles.inputColumn}
+                    LabelTextProps={{ style: styles.setupLabel }}
+                    style={styles.setupInput}
                     label={korean ? "원두 투입량 (g)" : "Dose (g)"}
                     value={dose}
                     onChangeText={changeDose}
@@ -251,6 +253,8 @@ export function AutomaticExtractionPanel({
                   <Text text=":" size="md" style={styles.colon} />
                   <TextField
                     containerStyle={styles.inputColumn}
+                    LabelTextProps={{ style: styles.setupLabel }}
+                    style={styles.setupInput}
                     label={t.target}
                     value={target}
                     onChangeText={(value) => setTarget(value.replace(",", "."))}
@@ -365,6 +369,10 @@ export function AutomaticExtractionPanel({
                       testID="automatic-yield"
                       text={`${(shot.finalGrams ?? shot.weightGrams).toFixed(1)} g`}
                       preset="heading"
+                      numberOfLines={1}
+                      adjustsFontSizeToFit
+                      minimumFontScale={0.7}
+                      style={styles.liveValue}
                     />
                   </View>
                   <View style={styles.metric}>
@@ -373,6 +381,10 @@ export function AutomaticExtractionPanel({
                       testID="automatic-flow"
                       text={`${(active ? (scale?.flowGramsPerSecond ?? shot.controlFlow) : shot.controlFlow)?.toFixed(1) ?? "—"} g/s`}
                       preset="heading"
+                      numberOfLines={1}
+                      adjustsFontSizeToFit
+                      minimumFontScale={0.7}
+                      style={styles.liveValue}
                     />
                   </View>
                 </View>
@@ -477,7 +489,7 @@ export function AutomaticExtractionPanel({
 }
 const styles = StyleSheet.create({
   centered: { textAlign: "center" },
-  colon: { paddingTop: 28 },
+  colon: { alignSelf: "flex-end", height: 48, lineHeight: 48 },
   connectionPlaceholder: {
     alignItems: "center",
     borderRadius: 22,
@@ -496,9 +508,10 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   historyButton: { alignItems: "center", height: 40, justifyContent: "center", width: 40 },
-  inputColumn: { flex: 1 },
+  inputColumn: { flex: 1, minWidth: 0 },
   inputRow: { alignItems: "center", flexDirection: "row", gap: 10 },
   liveNumbers: { flexDirection: "row", gap: 16 },
+  liveValue: { fontSize: 28, letterSpacing: -1, lineHeight: 36 },
   metric: { flex: 1, gap: 4 },
   mode: { alignItems: "center", borderRadius: 12, borderWidth: 1, flex: 1, padding: 12 },
   modes: { flexDirection: "row", gap: 8 },
@@ -511,5 +524,7 @@ const styles = StyleSheet.create({
     gap: 8,
     justifyContent: "space-between",
   },
+  setupInput: { fontSize: 22, textAlign: "center" },
+  setupLabel: { fontSize: 12, lineHeight: 18, minHeight: 18 },
   status: { flex: 1 },
 })

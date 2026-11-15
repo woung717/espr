@@ -110,6 +110,7 @@ const en = {
   light: "Light",
   dark: "Dark",
   temperature: "Temperature",
+  currentTemperature: "Current temperature",
   targetTemperature: "Target temperature",
   weight: "Weight",
   timer: "Scale timer",
@@ -205,6 +206,7 @@ const ko: typeof en = {
   light: "라이트",
   dark: "다크",
   temperature: "온도",
+  currentTemperature: "현재 온도",
   targetTemperature: "목표 온도",
   weight: "무게",
   timer: "저울 타이머",
@@ -443,12 +445,33 @@ const RegisteredCard = memo(function RegisteredCard({
                 ]}
               >
                 <View style={styles.currentTemperature}>
-                  <MaterialCommunityIcons name="thermometer" size={24} color={colors.chartYield} />
-                  <Text
-                    text={`${currentTemperature} °${temperatureUnit}`}
-                    preset="heading"
-                    style={[styles.temperatureValue, { color: colors.machineText }]}
-                  />
+                  <View
+                    style={[
+                      styles.temperatureVisual,
+                      { borderColor: colors.machineBorder, borderTopColor: colors.chartYield },
+                    ]}
+                  >
+                    <MaterialCommunityIcons
+                      name="thermometer"
+                      size={22}
+                      color={colors.chartYield}
+                    />
+                  </View>
+                  <View style={styles.temperatureCopy}>
+                    <Text
+                      text={t.currentTemperature}
+                      size="xxs"
+                      style={{ color: colors.machineTextDim }}
+                    />
+                    <Text
+                      text={`${currentTemperature} °${temperatureUnit}`}
+                      preset="heading"
+                      numberOfLines={1}
+                      adjustsFontSizeToFit
+                      minimumFontScale={0.75}
+                      style={[styles.temperatureValue, { color: colors.machineText }]}
+                    />
+                  </View>
                 </View>
                 {displayedTarget != null && (
                   <View style={styles.targetTemperature}>
@@ -468,23 +491,21 @@ const RegisteredCard = memo(function RegisteredCard({
                         setTemperatureOnly(true)
                         setSettingsOpen(true)
                       }}
-                      style={styles.reading}
+                      style={[
+                        styles.targetTemperatureButton,
+                        {
+                          backgroundColor: colors.machineControl,
+                          borderColor: colors.machineBorder,
+                        },
+                      ]}
                     >
-                      <MaterialCommunityIcons
-                        name="thermometer-check"
-                        size={22}
-                        color={colors.machineTextDim}
-                      />
                       <Text
                         text={`${displayedTarget} °${temperatureUnit}`}
-                        size="lg"
+                        size="sm"
                         weight="medium"
-                        style={[
-                          { color: colors.machineText },
-                          styles.editableTemperature,
-                          { borderBottomColor: colors.textDim },
-                        ]}
+                        style={{ color: colors.machineText }}
                       />
+                      <Feather name="edit-3" size={12} color={colors.machineTextDim} />
                     </Pressable>
                   </View>
                 )}
@@ -995,8 +1016,7 @@ const styles = StyleSheet.create({
     paddingTop: 12,
     width: "100%",
   },
-  currentTemperature: { alignItems: "center", flexDirection: "row", gap: 6 },
-  editableTemperature: { borderBottomWidth: 1, borderStyle: "dotted", paddingBottom: 2 },
+  currentTemperature: { alignItems: "center", flex: 1, flexDirection: "row", gap: 10, minWidth: 0 },
   eyebrow: { letterSpacing: 1 },
   fill: { flex: 1 },
   header: { alignItems: "center", flexDirection: "row", flexShrink: 1, gap: 9 },
@@ -1047,12 +1067,30 @@ const styles = StyleSheet.create({
   tab: { alignItems: "center", borderTopWidth: 2, flex: 1, gap: 2, paddingVertical: 5 },
   tabs: { borderTopWidth: 1, flexDirection: "row", paddingHorizontal: 20 },
   targetTemperature: { alignItems: "flex-end", gap: 2 },
+  targetTemperatureButton: {
+    alignItems: "center",
+    borderRadius: 10,
+    borderWidth: 1,
+    flexDirection: "row",
+    gap: 6,
+    minHeight: 36,
+    paddingHorizontal: 10,
+  },
+  temperatureCopy: { flexShrink: 1, gap: 2 },
   temperaturePanel: {
     borderRadius: 18,
-    flexWrap: "wrap",
+    gap: 12,
     justifyContent: "space-between",
-    padding: 14,
+    padding: 16,
   },
-  temperatureValue: { fontSize: 30, lineHeight: 40 },
+  temperatureValue: { fontSize: 30, letterSpacing: -1, lineHeight: 38 },
+  temperatureVisual: {
+    alignItems: "center",
+    borderRadius: 20,
+    borderWidth: 2,
+    height: 38,
+    justifyContent: "center",
+    width: 38,
+  },
   welcome: { gap: 7, paddingTop: 8 },
 })
