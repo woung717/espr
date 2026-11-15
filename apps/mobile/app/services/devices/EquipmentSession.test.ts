@@ -1697,3 +1697,35 @@ test("model rebuilding forwards legacy records to Rust and requires native suppo
     await session.dispose()
   }
 })
+
+test("explicit failure save delegates to native and preserves failures in the history list", async () => {
+  const { native, session } = setup()
+  const save = jest.fn(async () => {})
+  const summary = {
+    ...exampleExtraction().summary,
+    id: "failed-save",
+    phase: "fault",
+    reason: "invalidSample",
+    manuallySaved: true,
+  }
+  Object.assign(native, {
+    saveFailedExtractionRecord: save,
+    getExtractionHistory: async () => JSON.stringify([summary]),
+  })
+  try {
+    await session.saveFailedExtractionRecord("failed-save")
+    expect(save).toHaveBeenCalledWith("failed-save")
+    expect(await session.getExtractionHistory()).toContainEqual(summary)
+    native.emit({
+      type: "extraction",
+      snapshot: JSON.stringify({ state: { ...summary, phase: "extracting" }, samples: [] }),
+    })
+    await expect(session.saveFailedExtractionRecord("failed-save")).rejects.toMatchObject({
+      code: "operationActive",
+    })
+    expect(save).toHaveBeenCalledTimes(1)
+  } finally {
+    native.emit({ type: "extraction", snapshot: JSON.stringify({ state: summary, samples: [] }) })
+    await session.dispose()
+  }
+})

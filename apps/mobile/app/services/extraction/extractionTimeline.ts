@@ -17,6 +17,7 @@ export function extractionTimeline(shot: ExtractionSummary) {
 
 /** Legacy display guard; native persistence/retraining use the matching Rust policy. */
 export function shouldRetainExtraction(shot: ExtractionSummary) {
+  if (shot.manuallySaved && shot.phase === "fault") return true
   if (shot.phase !== "completed") return false
   if (!shot.source && (!shot.stopConfirmed || !["target", "manual"].includes(shot.reason ?? "")))
     return false

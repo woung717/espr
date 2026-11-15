@@ -47,6 +47,13 @@ final class DeviceCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
         )
     }
 
+    func saveFailedExtractionRecord(
+        _ id: String,
+        completion: @escaping (String?, String?) -> Void
+    ) {
+        extraction.saveFailedRecord(id, completion: completion)
+    }
+
     func deleteExtractionRecord(
         _ id: String,
         legacyModels: String,

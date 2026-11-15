@@ -1,4 +1,7 @@
-use espr_extraction_core::{call, math::Model};
+use espr_extraction_core::{
+    call,
+    math::{Model, N},
+};
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -35,7 +38,7 @@ impl Drop for Store {
     }
 }
 fn shot(id: &str, key: &str, date: &str, stop: f64) -> Value {
-    let mut x = vec![0.0; 32];
+    let mut x = vec![0.0; N];
     x[0] = 1.0;
     x[1] = 2.0 / 3.0;
     json!({"summary":{"id":id,"modelKey":key,"startedAt":date,"phase":"completed","reason":"target","stopConfirmed":true,"durationMs":20000,"stopFlow":2,"stopWeightGrams":stop,"finalGrams":20,"targetGrams":20,"stopFeatures":x,"model":Model::default()},"samples":[],"events":[{"type":"zeroFlowHeld3000ms"}]})
@@ -189,7 +192,7 @@ fn deletion_preserves_current_model_until_explicit_rebuild() {
 fn empty_rebuild_resets_models_and_old_commits_cannot_resurrect_them() {
     let store = Store::new();
     let mut record = shot("one", "pair", "2026-01-01", 17.0);
-    let model = Model::default().learn(&vec![0.5; 32], 3.0);
+    let model = Model::default().learn(&vec![0.5; N], 3.0);
     record["trainedModel"] = json!(model);
     store.write("one.json", &record);
     store.request("historyRetrain", json!({"records":[]}));
@@ -220,6 +223,49 @@ fn new_verified_shot_updates_rebuilt_catalog_once() {
     store.request("historyCommitModel", json!({"record":record}));
     assert_eq!(store.model("pair"), json!(model));
 }
+
+#[test]
+fn schema_six_history_and_catalog_migrate_without_rewriting_original_records() {
+    let store = Store::new();
+    let mut record = shot("legacy", "pair", "2026-01-01", 17.0);
+    let current_x: Vec<f64> =
+        serde_json::from_value(record["summary"]["stopFeatures"].clone()).unwrap();
+    let expected = Model::default().learn(&current_x, 3.0);
+    let keep: Vec<_> = (0..32).filter(|i| ![13, 19].contains(i)).collect();
+    let mut old_x = vec![0.0; 32];
+    let mut old_coefficients = vec![0.0; 32];
+    let mut old_covariance = vec![vec![0.0; 32]; 32];
+    old_covariance[13][13] = 0.2;
+    old_covariance[19][19] = 0.2;
+    for (i, &old_i) in keep.iter().enumerate() {
+        old_x[old_i] = current_x[i];
+        old_coefficients[old_i] = expected.coefficients[i];
+        for (j, &old_j) in keep.iter().enumerate() {
+            old_covariance[old_i][old_j] = expected.covariance[i][j];
+        }
+    }
+    let legacy = json!({"version":6,"coefficients":old_coefficients,"covariance":old_covariance,"learnedShots":expected.learned_shots});
+    record["summary"]["model"] = legacy.clone();
+    record["summary"]["stopFeatures"] = json!(old_x);
+    record["trainedModel"] = legacy.clone();
+    store.write("legacy.json", &record);
+    let original = fs::read(store.0.join("legacy.json")).unwrap();
+    // Both the pre-catalog fallback and authoritative catalog return the same migrated model.
+    assert_eq!(store.model("pair"), json!(expected));
+    fs::create_dir_all(store.0.join("models")).unwrap();
+    fs::write(
+        store.0.join("models/state.json"),
+        json!({"version":1,"models":{"pair":legacy},"seenShotIds":["legacy"]}).to_string(),
+    )
+    .unwrap();
+    assert_eq!(store.model("pair"), json!(expected));
+    assert_eq!(
+        store.request("historyRetrain", json!({"records":[]}))["trainedShots"],
+        1
+    );
+    assert_eq!(store.model("pair"), json!(expected));
+    assert_eq!(fs::read(store.0.join("legacy.json")).unwrap(), original);
+}
 #[test]
 fn failed_atomic_rebuild_preserves_the_previous_catalog() {
     let store = Store::new();
@@ -230,4 +276,47 @@ fn failed_atomic_rebuild_preserves_the_previous_catalog() {
     let result = store.request("historyRetrain", json!({"records":[]}));
     assert_eq!(result["error"], "storageFailed");
     assert_eq!(store.model("pair"), before);
+}
+
+#[test]
+fn manually_saved_failure_survives_reload_without_training_or_model_changes() {
+    let store = Store::new();
+    let mut record = shot("failure", "pair", "2026-11-15", 17.0);
+    record["summary"]["phase"] = json!("fault");
+    record["summary"]["reason"] = json!("invalidSample");
+    record["summary"]["durationMs"] = json!(1000);
+    record["samples"] = json!([{"elapsedMs":1000,"weightGrams":10}]);
+    record["trainedModel"] = json!(Model::default());
+    let path = store.0.join("failure.json");
+    assert!(!path.exists());
+    let saved = store.request(
+        "historySaveFailed",
+        json!({"recordPath":path,"record":record}),
+    );
+    assert!(saved["error"].is_null(), "{saved}");
+    assert_eq!(saved["record"]["summary"]["manuallySaved"], true);
+    assert_eq!(saved["record"]["summary"]["learningApplied"], false);
+    assert!(saved["record"]["trainedModel"].is_null());
+    let persisted: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(persisted, saved["record"]);
+    assert_eq!(
+        store.request("historyList", json!({}))["records"][0]["id"],
+        "failure"
+    );
+    assert!(!store.0.join("models/state.json").exists());
+    let rebuilt = store.request("historyRetrain", json!({"records":[]}));
+    assert_eq!(rebuilt["trainedShots"], 0);
+    assert_eq!(rebuilt["excludedShots"], 1);
+    record["summary"]["phase"] = json!("extracting");
+    assert_eq!(
+        store.request(
+            "historySaveFailed",
+            json!({"recordPath":path,"record":record})
+        )["error"],
+        "invalidSetting"
+    );
+    assert_eq!(
+        serde_json::from_slice::<Value>(&fs::read(&path).unwrap()).unwrap(),
+        persisted
+    );
 }

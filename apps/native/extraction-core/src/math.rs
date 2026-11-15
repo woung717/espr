@@ -1,6 +1,30 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-pub const N: usize = 32;
+pub const N: usize = 30;
+pub const MODEL_VERSION: u32 = 7;
+const LEGACY_N: usize = 32;
+// Schema 6 slots 13 and 19 describe the stop response, which is unavailable at the decision.
+const RETAINED_FEATURES: [usize; N] = [
+    0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 15, 16, 17, 18, 20, 21, 22, 23, 24, 25, 26, 27,
+    28, 29, 30, 31,
+];
+
+/// Project frozen historical decision features without recomputing them from later observations.
+pub fn project_features(version: u32, features: &[f64]) -> Option<Vec<f64>> {
+    let size = match version {
+        MODEL_VERSION => N,
+        6 => LEGACY_N,
+        _ => return None,
+    };
+    if features.len() != size || features.iter().any(|v| !v.is_finite() || v.abs() > 3.0) {
+        return None;
+    }
+    Some(if version == 6 {
+        RETAINED_FEATURES.iter().map(|&i| features[i]).collect()
+    } else {
+        features.to_vec()
+    })
+}
 /// Observation-noise regularization in the RLS gain. Lower than the migration value: ten shots
 /// cannot support the previous conservative gain.
 const REGULARIZATION: f64 = 1.0;
@@ -25,7 +49,7 @@ pub struct Model {
 impl Default for Model {
     fn default() -> Self {
         Self {
-            version: 6,
+            version: MODEL_VERSION,
             coefficients: (0..N)
                 .map(|i| if i == 1 { PRIOR_FLOW_COEFFICIENT } else { 0.0 })
                 .collect(),
@@ -52,29 +76,49 @@ impl Default for Model {
 }
 impl Model {
     pub fn load(value: &Value) -> Self {
-        let Ok(m) = serde_json::from_value::<Self>(value.clone()) else {
+        let Ok(mut m) = serde_json::from_value::<Self>(value.clone()) else {
             return Self::default();
         };
-        if m.version != 6
-            || m.coefficients.len() != N
-            || m.covariance.len() != N
+        let size = match m.version {
+            MODEL_VERSION => N,
+            6 => LEGACY_N,
+            _ => return Self::default(),
+        };
+        if m.coefficients.len() != size
+            || m.covariance.len() != size
             || m.coefficients
                 .iter()
                 .any(|x| !x.is_finite() || x.abs() > 100.0)
             || m.covariance.iter().enumerate().any(|(i, row)| {
-                row.len() != N
+                row.len() != size
                     || row.iter().any(|x| !x.is_finite())
                     || row.get(i).copied().unwrap_or(0.0) <= 0.0
             })
         {
             return Self::default();
         }
-        for i in 0..N {
-            for j in 0..N {
+        for i in 0..size {
+            for j in 0..size {
                 if (m.covariance[i][j] - m.covariance[j][i]).abs() > 1e-5 {
                     return Self::default();
                 }
             }
+        }
+        if m.version == 6 {
+            m.coefficients = RETAINED_FEATURES
+                .iter()
+                .map(|&i| m.coefficients[i])
+                .collect();
+            m.covariance = RETAINED_FEATURES
+                .iter()
+                .map(|&i| {
+                    RETAINED_FEATURES
+                        .iter()
+                        .map(|&j| m.covariance[i][j])
+                        .collect()
+                })
+                .collect();
+            m.version = MODEL_VERSION;
         }
         m
     }
@@ -104,7 +148,7 @@ impl Model {
             .fold(1.0, f64::max);
         let coefficients = beta.to_owned() + gain * error;
         Self {
-            version: 6,
+            version: MODEL_VERSION,
             coefficients: coefficients.to_vec(),
             covariance: (0..N)
                 .map(|i| (0..N).map(|j| covariance[(i, j)] / scale).collect())
@@ -250,13 +294,11 @@ pub fn features(
         c(dose / 18.0),
         c(w / dose / 2.0),
         c(num(lat, "machineStartRttMs") / 1000.0),
-        c(num(lat, "machineStopRttMs") / 1000.0),
         c(num(lat, "machineStatusRttMs") / 1000.0),
         c(num(lat, "scaleQueryRttMs") / 1000.0),
         c(num(lat, "scaleIntervalMs") / 1000.0),
         c(num(lat, "scaleJitterMs") / 1000.0),
         c(num(lat, "observedAgeMs") / 1000.0),
-        known(lat, "machineStopRttMs"),
         known(lat, "scaleQueryRttMs"),
         if pre.is_object() { 1.0 } else { 0.0 },
         if pre["enabled"].as_bool() == Some(true) {

@@ -92,10 +92,10 @@ fn dose_preinfusion_temperature_pressure_and_latency_are_distinct_features() {
         ),
     );
     assert_eq!(base[..12], configured[..12]);
-    assert_eq!(&configured[12..16], &[0.1, 0.0, 0.0, 0.05]);
-    assert_eq!(&configured[21..25], &[1.0, 1.0, 0.5, 1.0]);
+    assert_eq!(&configured[12..19], &[0.1, 0.0, 0.05, 0.0, 0.0, 0.0, 1.0]);
+    assert_eq!(&configured[19..23], &[1.0, 1.0, 0.5, 1.0]);
     assert_eq!(
-        &configured[25..],
+        &configured[23..],
         &[0.93, 0.91, 0.7, 100.0 / 30000.0, 1.0, 1.0, 1.0]
     );
     assert_eq!(

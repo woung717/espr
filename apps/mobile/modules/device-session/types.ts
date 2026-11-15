@@ -94,6 +94,7 @@ export interface SessionSnapshot {
   error?: SessionErrorCode | null
 }
 export interface DeviceSession {
+  saveFailedExtractionRecord(id: string): Promise<void>
   deleteExtractionRecord(id: string): Promise<void>
   retrainExtractionModels(): Promise<ModelRebuildResult>
   startAutomaticExtraction(config: ExtractionConfig): Promise<void>

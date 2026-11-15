@@ -5,9 +5,9 @@ use espr_extraction_core::{
 use serde_json::Value;
 
 #[test]
-fn preserves_typescript_whole_shot_features_and_learning() {
-    // Features remain frozen from the TS reference. The model prediction/learning fixture was
-    // refreshed after the deliberate RLS prior/hyperparameter change; feature parity stays 1e-10.
+fn preserves_retained_typescript_features_and_schema_seven_learning() {
+    // The TS reference features omit schema-6 slots 13 and 19. Prediction/learning expectations
+    // were independently refreshed with NumPy for the unchanged RLS settings and 30 coordinates.
     let v: Value = serde_json::from_str(include_str!("parity.json")).unwrap();
     let samples: Vec<Sample> = serde_json::from_value(v["samples"].clone()).unwrap();
     let x = math::features(
@@ -19,6 +19,7 @@ fn preserves_typescript_whole_shot_features_and_learning() {
         &v["latency"],
         (&v["preinfusion"], &v["context"]),
     );
+    assert_eq!(x.len(), v["features"].as_array().unwrap().len());
     for (actual, expected) in x.iter().zip(v["features"].as_array().unwrap()) {
         assert!((actual - expected.as_f64().unwrap()).abs() < 1e-10);
     }

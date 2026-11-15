@@ -37,6 +37,7 @@ function nativeSession(initial?: Partial<SessionSnapshot>) {
     ...initial,
   }
   const session: DeviceSession = {
+    saveFailedExtractionRecord: jest.fn(async () => {}),
     deleteExtractionRecord: jest.fn(async () => {}),
     retrainExtractionModels: jest.fn(async () => ({
       trainedShots: 0,
@@ -1652,3 +1653,39 @@ test("extraction history opens from the header into a modal with a synthetic exa
   expect(bridge.session.startAutomaticExtraction).not.toHaveBeenCalled()
   expect(bridge.session.stopAutomaticExtraction).not.toHaveBeenCalled()
 })
+
+test.each([true, false])(
+  "failed extraction can be saved explicitly with connected=%s",
+  async (connected) => {
+    const record = exampleExtraction()
+    record.summary = {
+      ...record.summary,
+      id: "failed-save",
+      phase: "fault",
+      reason: "invalidSample",
+      isExample: false,
+    }
+    const bridge = nativeSession({
+      devices: connected ? connectedExtractionDevices : [],
+      automaticExtraction: record.summary,
+      automaticExtractionSamples: record.samples,
+    })
+    const view = show(bridge.session)
+    await act(async () => {})
+    fireEvent.press(view.getByRole("tab", { name: "Automatic extraction" }))
+    expect(view.getByText("Invalid measurement")).toBeTruthy()
+    expect(bridge.session.saveFailedExtractionRecord).not.toHaveBeenCalled()
+    jest
+      .mocked(bridge.session.saveFailedExtractionRecord)
+      .mockRejectedValueOnce(new Error("storageFailed"))
+    fireEvent.press(view.getByText("Save extraction"))
+    await view.findByText("Unable to save the extraction. Try again.")
+    expect(view.queryByText("Saved")).toBeNull()
+    fireEvent.press(view.getByText("Save extraction"))
+    await view.findByText("Saved")
+    expect(bridge.session.saveFailedExtractionRecord).toHaveBeenLastCalledWith("failed-save")
+    expect(bridge.session.saveFailedExtractionRecord).toHaveBeenCalledTimes(2)
+    expect(view.getByRole("button", { name: "Saved" }).props.accessibilityState.disabled).toBe(true)
+    view.unmount()
+  },
+)

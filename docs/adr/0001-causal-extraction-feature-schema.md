@@ -1,0 +1,3 @@
+# Remove unavailable stop-response features without discarding learned extraction models
+
+Schema 7 removes schema-6 indices 13 (stop-command RTT) and 19 (its availability flag), because the response cannot be known at the stop decision; RTT remains diagnostic telemetry. Rather than resetting valid learned models, loading projects coefficients and both covariance axes onto the retained 30 coordinates, preserves learned counts, and projects frozen historical features during full rebuilds without rewriting records. Initial models, live prediction and incremental learning use the same coordinates; this preserves existing decision predictions when the removed features are zero, as in the inspected records, while malformed and unknown schemas still fall back to the prior.

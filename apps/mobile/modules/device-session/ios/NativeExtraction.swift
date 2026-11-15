@@ -293,6 +293,23 @@ final class NativeExtraction {
         }
     }
 
+    func saveFailedRecord(_ id: String, completion: @escaping (String?, String?) -> Void) {
+        guard let record = lastRecord,
+              (record["summary"] as? [String: Any])?["id"] as? String == id
+        else { completion("invalidSetting", nil); return }
+        maintain(
+            ["op": "historySaveFailed", "record": record, "recordPath": file(id).path],
+            deletedID: nil
+        ) { [self] error, result in
+            if error == nil, let data = result?.data(using: .utf8),
+               let saved = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+            {
+                lastRecord = saved["record"] as? [String: Any]
+            }
+            completion(error, result)
+        }
+    }
+
     func deleteRecord(
         _ id: String,
         legacyModels: String,

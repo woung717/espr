@@ -336,6 +336,21 @@ internal class NativeExtraction(
             }
         }
     }
+    fun saveFailedRecord(id: String, completion: (String?, String?) -> Unit) {
+        val record = lastRecord?.takeIf { it.optJSONObject("summary")?.optString("id") == id }
+        if (record == null) {
+            completion("invalidSetting", null)
+            return
+        }
+        maintain(
+            JSONObject().put("op", "historySaveFailed").put("record", JSONObject(record.toString()))
+                .put("recordPath", file(id).absolutePath),
+            null
+        ) { error, result ->
+            if (error == null) lastRecord = JSONObject(result!!).getJSONObject("record")
+            completion(error, result)
+        }
+    }
     fun deleteRecord(id: String, legacyModels: String, completion: (String?, String?) -> Unit) {
         val seeds = try {
             JSONObject(legacyModels)

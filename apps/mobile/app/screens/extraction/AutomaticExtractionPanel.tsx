@@ -57,9 +57,11 @@ export function AutomaticExtractionPanel({
   const [historyOpen, setHistoryOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [temperatureOnly, setTemperatureOnly] = useState(false)
+  const [savedFailedId, setSavedFailedId] = useState<string>()
   const [record, setRecord] = useState<ExtractionRecord>()
   const [dismissedId, dismissResult] = useMMKVString("espr.extraction.dismissedResult.v1", storage)
   const shot = state.automaticExtraction
+  const currentRecord = record?.summary.id === shot?.id ? record : undefined
   const timeline = shot ? extractionTimeline(shot) : undefined
   const active = !!shot && !["completed", "fault"].includes(shot.phase)
   const showingShot = !!shot && (active || dismissedId !== shot.id)
@@ -233,7 +235,7 @@ export function AutomaticExtractionPanel({
             />
           </View>
         </View>
-        {connected ? (
+        {connected || showingShot ? (
           <>
             {showingSetup && (
               <>
@@ -386,6 +388,28 @@ export function AutomaticExtractionPanel({
                   size="xs"
                 />
                 <Text text={`${t.prediction} ${shot.predictedFinalGrams?.toFixed(1) ?? "—"} g`} />
+                {shot.phase === "fault" &&
+                (state.automaticExtractionSamples?.length || currentRecord?.samples.length) ? (
+                  <Button
+                    text={
+                      savedFailedId === shot.id || currentRecord?.summary.manuallySaved
+                        ? t.saved
+                        : t.saveFailed
+                    }
+                    disabled={
+                      requesting ||
+                      !session ||
+                      savedFailedId === shot.id ||
+                      currentRecord?.summary.manuallySaved
+                    }
+                    onPress={() =>
+                      void act(async () => {
+                        await session!.saveFailedExtractionRecord(shot.id)
+                        setSavedFailedId(shot.id)
+                      }, t.saveError)
+                    }
+                  />
+                ) : null}
                 <BrewingCurve
                   samples={
                     state.automaticExtractionSamples?.length

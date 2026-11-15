@@ -1,4 +1,5 @@
 /analysis/
+/demo_app/
 .DS_Store
 .venv/
 **/node_modules/

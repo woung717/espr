@@ -24,7 +24,7 @@ export type ExtractionReason =
   | "storageFailed"
   | "interrupted"
 export interface PredictionModel {
-  version: 6
+  version: 6 | 7
   coefficients: number[]
   covariance: number[][]
   learnedShots: number
@@ -102,6 +102,7 @@ export interface ExtractionSummary extends Omit<
     machineStatusRttMs: number
     scaleQueryRttMs: number | null
   }
+  manuallySaved?: boolean
   isExample?: boolean
   id: string
   startedAt: string

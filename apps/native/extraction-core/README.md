@@ -38,7 +38,11 @@ npm run test:rust                # Protocol, state machine, numerical parity reg
 
 ## Numerical implementation
 
-The 32-feature RLS update uses ndarray 0.17, without an external BLAS dependency. Both candidate
+The current 30-feature schema-7 RLS update uses ndarray 0.17, without an external BLAS dependency.
+Schema-6 models and frozen features migrate by removing stop RTT and its availability flag;
+post-stop RTT is retained only as diagnostic telemetry. Initial models, prediction, incremental
+learning, and full rebuilds all use the same retained coordinates. Existing history is not rewritten.
+The following implementation comparison used the former 32-feature schema. Both candidate
 implementations used the same regularization, forgetting factor, innovation bound and covariance
 normalization. The benchmark included conversion to/from the existing persisted Vec schema.
 
@@ -52,8 +56,10 @@ Only ndarray remains a production dependency. Android debug module/app builds pa
 default ABIs, and the packaged Kotlin/JNI/Rust entry point was called successfully on the connected
 Android device without actuating equipment. The temporary device harness was removed as well.
 
-The frozen migration fixture was generated from the former TypeScript implementation. All 32
-features, coefficients and covariance entries are checked at 1e-10 tolerance. The duplicate TypeScript
+The migration fixture retains the former TypeScript feature values except the two removed slots.
+Schema-7 learning expectations were independently regenerated with NumPy. Retained features,
+coefficients and covariance entries are checked at 1e-10 tolerance. Migration tests cover retained
+predictions, further learning, catalog fallback and full rebuilding without rewriting old records. The duplicate TypeScript
 controller, math, onset detection, model initialization/validation and RTT collector were removed.
 Rust is the sole implementation; TS retains the UI adapter, device-context mapping and legacy reads. Library context: [nalgebra fixed-size storage](https://www.nalgebra.rs/docs/user_guide/vectors_and_matrices/)
 and [ndarray arrays](https://docs.rs/ndarray/latest/ndarray/struct.ArrayBase.html).
@@ -78,8 +84,10 @@ preflight queries abort before tare/start. Raw five-sample sets and their median
 `summary.preflightRtt`. OLD_DOUBLE has no query command: its scale RTT remains unavailable while
 machine preflight and legacy automatic tare still run. The learned model is committed in the
 same atomic record as its training label. Only completed, stop-confirmed shots with at least
-five seconds between extraction start and stop are archived. Live snapshots remain in memory;
-failed, interrupted and shorter shots are not persisted or trained. Native history listing uses
+five seconds between extraction start and stop are archived automatically. Live snapshots remain
+in memory; failures with samples can be saved explicitly above the graph. These manually saved
+faults carry `manuallySaved: true` and never train. Other failed, interrupted and shorter shots
+are not persisted or trained. Native history listing uses
 the shared Rust retention policy, including for older files.
 
 Background entry currently requests a native stop. This removes reliance on JS for that request,

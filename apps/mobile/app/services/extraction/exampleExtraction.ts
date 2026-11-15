@@ -53,7 +53,7 @@ export function exampleExtraction(): ExtractionRecord {
       stopWeightGrams: 32.8,
       stopFlow: 2,
       // Display-only metadata; never construct or train a prediction model in JS.
-      model: { version: 6, coefficients: [], covariance: [], learnedShots: 0 },
+      model: { version: 7, coefficients: [], covariance: [], learnedShots: 0 },
       modelKey: "example-only",
       learningApplied: false,
       sampleCount: samples.length,

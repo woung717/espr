@@ -68,3 +68,10 @@ test.each(["hotExtraction", "onlyExtraction"] as const)(
     expect(extractionTimeline(shot)).toEqual({ originMs: 20000, durationMs: 10000 })
   },
 )
+
+test("only explicitly saved failures bypass automatic history retention", () => {
+  const shot = { ...exampleExtraction().summary, phase: "fault" as const, durationMs: 1000 }
+  expect(shouldRetainExtraction(shot)).toBe(false)
+  expect(shouldRetainExtraction({ ...shot, manuallySaved: true })).toBe(true)
+  expect(shouldRetainExtraction({ ...shot, phase: "extracting", manuallySaved: true })).toBe(false)
+})

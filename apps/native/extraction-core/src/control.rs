@@ -57,6 +57,7 @@ pub struct Control {
     scale_probes: Vec<f64>,
     start_deadline: f64,
     heat_poll_at: f64,
+    extraction_due_at: Option<f64>,
     unit: String,
     sensor: String,
     legacy: bool,
@@ -170,6 +171,7 @@ impl Control {
             machine_probes: vec![],
             scale_probes: vec![],
             start_deadline: 0.0,
+            extraction_due_at: None,
             heat_poll_at: 0.0,
             unit,
             legacy,
@@ -268,9 +270,20 @@ impl Control {
         }
         if data[4] == 1
             && data[3] as f64 >= math::num(&self.config["machineContext"], "targetTemperatureC")
+            && self.extraction_due_at.is_none()
         {
-            self.mark_extraction_start(received);
-            self.event("temperatureTargetReached:extractionAssumed");
+            self.extraction_due_at = Some(received + 2000.0);
+            self.event("temperatureTargetReached");
+        }
+    }
+    fn advance_heated_start(&mut self, observed: f64) {
+        if self.phase() == "heating"
+            && !self.stop_latched
+            && let Some(due) = self.extraction_due_at
+            && observed >= due
+        {
+            self.mark_extraction_start(due);
+            self.event("temperatureTargetDelayElapsed:extractionAssumed");
             self.set_phase("extracting");
         }
     }
@@ -561,6 +574,7 @@ impl Control {
         }
     }
     fn weight(&mut self, w: f64, q: Option<f64>, over: bool, received: f64) {
+        self.advance_heated_start(received);
         self.raw.push(json!({"receivedMonotonicMs":received,"processedMonotonicMs":self.now,"weightGrams":w,"reportedFlow":q,"overload":over}));
         if self.phase() == "measuring" {
             return;
@@ -623,10 +637,6 @@ impl Control {
             return;
         }
         let flow = math::flow(&self.samples[self.brew_sample_start..], t, w);
-        if flow.is_some_and(|v| v < -0.5) {
-            self.stop("invalidSample");
-            return;
-        }
         if flow.is_some_and(|v| v > 15.0) {
             self.exclude_learning("excessFlow");
         }
@@ -786,6 +796,7 @@ impl Control {
         if self.stop_latched && self.phase() == "stopping" && self.now > self.stop_deadline {
             self.fault("stopUnconfirmed")
         }
+        self.advance_heated_start(self.now);
         if self.phase() == "heating"
             && self.pending.is_none()
             && self.queue.is_empty()
@@ -972,7 +983,17 @@ mod tests {
         }
         let reached = c.now + 10.0;
         reply(&mut c, "machine", 0, &[0, 90, 0, 92, 1, 0], reached);
-        let started = reached - c.origin;
+        assert_eq!(c.phase(), "heating");
+        assert!(c.summary["extractionStartedAtMs"].is_null());
+        for i in 1..=20 {
+            c.now = reached + i as f64 * 100.0;
+            c.weight(0.0, Some(0.0), false, c.now);
+            if i < 20 {
+                assert_eq!(c.phase(), "heating");
+                assert!(c.summary["extractionStartedAtMs"].is_null());
+            }
+        }
+        let started = reached + 2000.0 - c.origin;
         assert_eq!(c.phase(), "extracting");
         assert_eq!(c.summary["extractionStartedAtMs"], started);
         assert_eq!(c.summary["timingSource"], "temperatureTarget");
@@ -1028,6 +1049,12 @@ mod tests {
         assert!(c.summary["extractionStartedAtMs"].is_null());
         send_next(&mut c);
         complete(&mut c, 30.0, 0, &[0, 90, 0, 93, 1, 0]);
+        assert_eq!(c.phase(), "heating");
+        let reached = c.now;
+        for i in 1..=20 {
+            c.now = reached + i as f64 * 100.0;
+            c.weight(0.0, Some(0.0), false, c.now);
+        }
         assert_eq!(c.phase(), "extracting");
         assert_eq!(c.summary["extractionStartedAtMs"], c.now - c.origin);
         assert!(c.queue.is_empty());
@@ -1551,6 +1578,62 @@ mod tests {
             assert_eq!(c.summary["learningApplied"], false);
             assert!(c.trained.is_none());
         }
+    }
+    #[test]
+    fn small_weight_declines_do_not_stop_on_negative_calculated_flow() {
+        let mut c = new();
+        c.config["targetGrams"] = json!(200);
+        startup(&mut c);
+        for w in [10.0_f64, 10.0, 10.0, 10.0, 10.0, 9.8, 9.6, 9.4, 9.2] {
+            let mut payload = Vec::from(((w * 10.0).round() as i32).to_be_bytes());
+            payload.extend(0_i16.to_be_bytes());
+            payload.extend([0, 0, 0]);
+            let now = c.now + 100.0;
+            c.apply(&json!({"op":"data","role":"scale","bytes":protocol::scale(1,1,&payload),"receivedMs":now,"nowMs":now}));
+            assert_eq!(
+                c.phase(),
+                "extracting",
+                "stopped at {w} g: {}",
+                c.summary["reason"]
+            );
+            assert!(!c.stop_latched);
+        }
+        assert!(c.samples.last().unwrap().control_flow.unwrap() < -0.5);
+    }
+    #[test]
+    fn cancelling_during_heated_start_delay_never_starts_clock() {
+        for reason in ["manual", "background", "connectionLost"] {
+            let mut c = heating();
+            let now = c.now + 10.0;
+            reply(&mut c, "machine", 0, &[0, 90, 0, 92, 1, 0], now);
+            assert!(c.extraction_due_at.is_some());
+            c.stop(reason);
+            for _ in 0..21 {
+                c.now += 100.0;
+                c.weight(0.0, Some(0.0), false, c.now);
+            }
+            assert!(c.summary["extractionStartedAtMs"].is_null());
+        }
+    }
+    #[test]
+    fn heated_start_watchdog_uses_fixed_delay_despite_later_temperature_drop() {
+        let mut c = heating();
+        let reached = c.now + 10.0;
+        reply(&mut c, "machine", 0, &[0, 90, 0, 92, 1, 0], reached);
+        for i in 1..=19 {
+            c.now = reached + i as f64 * 100.0;
+            c.weight(0.0, Some(0.0), false, c.now);
+        }
+        let now = c.now;
+        reply(&mut c, "machine", 0, &[0, 90, 0, 91, 1, 0], now);
+        assert!(c.summary["extractionStartedAtMs"].is_null());
+        at(&mut c, reached + 2000.0);
+        assert_eq!(c.phase(), "extracting");
+        assert_eq!(
+            c.summary["extractionStartedAtMs"],
+            reached + 2000.0 - c.origin
+        );
+        assert_eq!(c.brew_sample_start, c.samples.len());
     }
     #[test]
     fn cup_removal_requests_stop_and_excludes_learning() {

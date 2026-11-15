@@ -108,6 +108,13 @@ class DeviceSessionModule : Module() {
                 }
             }
         }
+        AsyncFunction("saveFailedExtractionRecord") { id: String, promise: Promise ->
+            operate(promise) {
+                it.saveFailedExtractionRecord(id) { error, _ ->
+                    if (error == null) promise.resolve() else promise.reject(error, error, null)
+                }
+            }
+        }
         AsyncFunction("deleteExtractionRecord") { id: String, legacyModels: String, promise: Promise ->
             operate(promise) {
                 it.deleteExtractionRecord(id, legacyModels) { error, _ ->

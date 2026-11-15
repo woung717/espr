@@ -1,4 +1,4 @@
-use crate::math::{Model, N};
+use crate::math::{Model, project_features};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
@@ -76,6 +76,9 @@ fn snapshot(records: &[Value], seeds: &Value) -> Value {
 /// Reuse exactly the live controller's eligibility/label rule; never reconstruct decision features
 /// from later samples or seed a rebuild from already-trained coefficients.
 pub fn retain_history(summary: &Value) -> bool {
+    if summary["manuallySaved"] == true && summary["phase"] == "fault" {
+        return true;
+    }
     if summary["phase"] != "completed" {
         return false;
     }
@@ -104,12 +107,12 @@ pub fn retain_history(summary: &Value) -> bool {
     duration.is_some_and(|ms| ms.is_finite() && ms >= 5000.0)
 }
 pub fn training_example(summary: &Value) -> Option<(Vec<f64>, f64)> {
-    if !retain_history(summary)
+    if summary["manuallySaved"] == true
+        || !retain_history(summary)
         || summary["reason"] != "target"
         || summary["stopConfirmed"] != true
         || summary["isExample"] == true
         || !summary["learningExclusionReason"].is_null()
-        || summary["model"]["version"] != 6
     {
         return None;
     }
@@ -131,9 +134,8 @@ pub fn training_example(summary: &Value) -> Option<(Vec<f64>, f64)> {
         .iter()
         .map(Value::as_f64)
         .collect::<Option<_>>()?;
-    if features.len() != N || features.iter().any(|v| !v.is_finite() || v.abs() > 3.0) {
-        return None;
-    }
+    let version = u32::try_from(summary["model"]["version"].as_u64()?).ok()?;
+    let features = project_features(version, &features)?;
     Some((features, residual))
 }
 fn rebuild(directory: &Path, legacy: &Value) -> Result<Value, String> {
@@ -195,8 +197,32 @@ fn execute(input: &Value) -> Result<Value, String> {
                 .iter()
                 .rev()
                 .find(|r| r["summary"]["modelKey"] == key && r["trainedModel"].is_object())
-                .map(|r| r["trainedModel"].clone());
+                .map(|r| json!(Model::load(&r["trainedModel"])));
             Ok(json!({"model":model}))
+        }
+        "historySaveFailed" => {
+            let mut record = input["record"].clone();
+            if record["summary"]["phase"] != "fault"
+                || record["summary"]["id"].as_str().is_none_or(str::is_empty)
+                || record["samples"].as_array().is_none_or(Vec::is_empty)
+            {
+                return Err("invalidSetting".into());
+            }
+            let path = Path::new(input["recordPath"].as_str().ok_or("invalidSetting")?);
+            if path.parent() != Some(directory) || path.extension().is_none_or(|v| v != "json") {
+                return Err("invalidSetting".into());
+            }
+            record["summary"]["manuallySaved"] = json!(true);
+            record["summary"]["learningApplied"] = json!(false);
+            record.as_object_mut().unwrap().remove("trainedModel");
+            fs::create_dir_all(directory).map_err(|_| "storageFailed")?;
+            let temporary = path.with_extension("tmp");
+            let mut file = fs::File::create(&temporary).map_err(|_| "storageFailed")?;
+            file.write_all(record.to_string().as_bytes())
+                .map_err(|_| "storageFailed")?;
+            file.sync_all().map_err(|_| "storageFailed")?;
+            fs::rename(temporary, path).map_err(|_| "storageFailed")?;
+            Ok(json!({"record":record}))
         }
         "historyRetrain" => rebuild(directory, &input["records"]),
         "historyDelete" => {

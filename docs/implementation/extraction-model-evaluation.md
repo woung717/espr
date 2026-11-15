@@ -1,17 +1,24 @@
 # Extraction model evaluation plan
 
-Status: deferred until roughly ten valid learned shots are available. No feature-set, model-class or
-schema change is planned before that data exists. This document preserves the diagnosis, synthetic
+Status: broader model comparison is deferred until roughly ten valid learned shots are available.
+Schema 7 removes the unavailable stop-RTT feature and its availability flag from schema 6; no other
+feature or hyperparameter changes accompany that removal. This document preserves the diagnosis, synthetic
 comparison and evaluation protocol so the next decision can be made from real records instead of
 repeating the analysis.
 
 ## Current model and settings
 
-Schema 6 still uses 32 features, normalized to roughly ±3, and predicts:
+Schema 7 uses 30 features, normalized to roughly ±3, and predicts:
 
 ```text
 referenceWeight + clamp(coefficients · features, 0, 15 g)
 ```
+
+Schema-6 models and historical decision vectors migrate by dropping old indices 13 and 19.
+Retained coefficients, covariance entries, and learned counts are preserved; record files remain
+immutable. Initial learning, incremental learning, prediction and rebuilding share schema 7. See
+[ADR 0001](../adr/0001-causal-extraction-feature-schema.md) and the
+[two-shot feature contribution audit](extraction-feature-influence.md).
 
 As of 2026-11-14 the deployed RLS update uses regularization `λ = 1`, forgetting factor `0.99`,
 innovation clamp `±8 g`, and covariance normalization when a diagonal entry exceeds 10. The prior
@@ -131,7 +138,7 @@ Avoid for now:
 | Prior flow coefficient | `7.5` (2.5 s) | Use a population or hierarchical prior of 2.5–3.5 s; apply it to new keys without resetting stored models. |
 | Intercept penalty | Included | Exclude the intercept from penalization or center the features. |
 | Output clamp | `0–15 g` | Monitor saturation; consider 0–25 g or a dose-dependent bound only if real residuals require it. |
-| Feature count | 32 | Reduce to 3–6; remove constant, duplicate and highly correlated flags. |
+| Feature count | 30 | Compare with 3–6; distinguish constant/duplicate flags from independently observed effects. |
 
 ## Evaluation protocol
 
@@ -143,7 +150,7 @@ Avoid for now:
    hyperparameters inside each fold rather than on the full set.
 4. Report MAE, RMSE, P90 absolute error, bias, target-overshoot rate, stop-time error and 80%
    interval coverage. Accuracy alone can hide the overshoot behavior that users notice.
-5. Compare the current RLS, tuned 32-feature RLS, 3–6-feature ridge/Bayesian regression, physics
+5. Compare the current RLS, tuned 30-feature RLS, 3–6-feature ridge/Bayesian regression, physics
    tail, hierarchical model and EMA baseline.
 6. Validate on real physical shots. Replay verifies feature calculation, not closed-loop stop
    accuracy.
@@ -153,7 +160,7 @@ Avoid for now:
 
 ## Decision
 
-No v7 feature set or model class is chosen now. After roughly ten valid shots:
+No further feature reduction or replacement model class is chosen now. After roughly ten valid shots:
 
 - Build the offline comparison harness in Rust or Python against exported history and model state.
 - Select the model class and hyperparameters from forward-chaining and nested LOOCV results.

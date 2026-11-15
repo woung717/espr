@@ -32,6 +32,9 @@ export const extractionLabels = {
     recorded: "Samples",
     close: "Back to history",
     back: "Back to setup",
+    saveFailed: "Save extraction",
+    saved: "Saved",
+    saveError: "Unable to save the extraction. Try again.",
     phases: {
       measuring: "Measuring communication response…",
       preparing: "Taring scale and checking zero…",
@@ -92,6 +95,9 @@ export const extractionLabels = {
     recorded: "표본 수",
     close: "기록 목록으로",
     back: "돌아가기",
+    saveFailed: "추출 기록 저장",
+    saved: "저장됨",
+    saveError: "추출 기록을 저장하지 못했습니다. 다시 시도하세요.",
     phases: {
       measuring: "통신 응답 측정 중…",
       preparing: "저울 영점 조정·확인 중…",

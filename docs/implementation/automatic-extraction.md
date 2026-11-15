@@ -61,15 +61,16 @@ Sustained outflow requires three increases of at least 0.05 g, at least 0.3 g ne
 reset the detector. Outflow during pre-infusion is outflow; it does not imply a pump stage. Ambiguous
 first-drop delay and total shot time are excluded from the predictor.
 
-The schema-6 model has 32 features, bounded to ±3 after normalization:
+The schema-7 model has 30 features, bounded to ±3 after normalization:
 
 - Intercept; recent flow; one-second flow trend; mean flow; whole-shot flow variation; sustained
   outflow duration; yield; sustained-outflow-known flag; first five seconds' mean flow; recent/mean ratio.
 - Dose and yield/dose ratio. Dose defaults to 18 g or the previous input; target defaults to twice
   the dose and remains editable. Bean/grind labels are not required: observed trajectories represent
   their effects without claiming that all hydraulic differences are identifiable.
-- Machine start/stop/status RTT, scale query RTT, scale interval/jitter, observed receive age, and
-  availability flags for stop/query timing. RTT is observed request/response time, not one-way radio latency.
+- Machine start/status RTT, scale query RTT, scale interval/jitter, observed receive age, and
+  a scale-query timing availability flag. RTT is observed request/response time, not one-way radio latency.
+  Stop RTT remains post-stop diagnostic telemetry and is never a prediction feature.
 - Pre-infusion availability, enabled state, duration and wait from actual machine readbacks.
 - Target and measured temperature, pressure setting code, temperature age, and their availability
   flags. Pressure is a protocol setting code, not measured pressure in bar.
@@ -81,8 +82,11 @@ ndarray performs the 32×32 regularized RLS update with regularization 1, forget
 innovation bounded to ±8 g. Starting coefficients/covariance stay frozen
 for a shot; learning changes the next shot only. The prior applies when a model key has no
 compatible catalog entry; existing stored models keep their coefficients and covariance.
-Incompatible schemas reset the model and preserve old records. The deferred plan for comparing the
-current 32-feature RLS with reduced feature sets, robust Bayesian regression and a physics-based
+Schema-6 models migrate by removing old slots 13 and 19 from coefficients and both covariance axes,
+preserving learned counts and retained parameters. Rebuilds project the same slots out of frozen
+schema-6 decision features; historical files remain unchanged. Unknown or malformed schemas reset
+to the prior. See [ADR 0001](../adr/0001-causal-extraction-feature-schema.md).
+The deferred plan for comparing the current 30-feature RLS with reduced feature sets, robust Bayesian regression and a physics-based
 tail model is in [extraction-model-evaluation.md](extraction-model-evaluation.md).
 
 The predictor estimates all weight from the decision reference to the final stable yield. A separate
@@ -158,9 +162,9 @@ after extraction, live/final yield, flow, prediction, graph, error and learning 
 Back to setup explicitly dismisses the result; switching tabs keeps it. The header list icon opens
 history in a modal with drill-down detail. One synthetic example is display-only and never trained.
 
-The automatic tab remains reachable while disconnected, but its controls, live metrics and graph
-are replaced by a connection placeholder until both selected registered devices are ready and
-Bluetooth is powered on. The connection button returns to Equipment. Draft inputs and shot state
+The automatic tab remains reachable while disconnected. Setup shows a connection placeholder
+until both selected registered devices are ready and Bluetooth is powered on. An undiscarded
+shot result and its graph remain visible so a failure can be inspected and saved offline. The connection button returns to Equipment. Draft inputs and shot state
 are retained across this display transition; the history modal remains available offline.
 
 The Blackmirror-style graph overlays blue (#60A5FA) yield and cyan (#22D3EE) flow on a dark
@@ -185,10 +189,13 @@ stops use `[01,00]` throughout.
 After combined operation is confirmed, the app shows heating and polls status approximately
 once per second when the queue is free. Fresh unsolicited status updates also count. The
 first running status (state 1, no machine error) at or above the configured target Celsius
-temperature latches `extractionStartedAtMs` and `timingSource: "temperatureTarget"`. At that
-point the controller changes only its internal phase/clock; it sends no extra work command.
-This explicitly assumes temperature reaching target marks extraction start, rather than
-claiming to observe pump activation. Repeated running states below target do not start the
+temperature schedules extraction start exactly 2000 ms after that observation. The native
+watchdog or first scale report at/after that deadline latches `extractionStartedAtMs` to the
+deadline and retains `timingSource: "temperatureTarget"`. Until then, the clock remains at zero
+and the phase remains heating. The controller changes only its internal phase/clock; it sends
+no extra work command. Later temperature reports cannot restart this delay.
+This assumes temperature reaching target plus the two-second machine delay marks extraction
+start, rather than claiming to observe pump activation. Repeated running states below target do not start the
 clock; later temperature drops do not reset it. Cancellation or disconnection prevents late
 status frames from starting the clock or advancing control.
 
@@ -392,8 +399,9 @@ trace is bundled into the repository for this correction.
 
 ## History retention policy
 
-Rust `retain_history` is the authoritative persistence/learning policy. Only completed,
-stop-confirmed target/user-stop shots with at least 5000 ms of extraction are archived.
+Rust `retain_history` is the authoritative history-retention policy. Automatic persistence accepts
+only completed, stop-confirmed target/user-stop shots with at least 5000 ms of extraction.
+Explicitly saved failures are a separate retention exception and always excluded from learning.
 When start/stop timestamps are available, the duration is `stopElapsedMs - extractionStartedAtMs`;
 heating, preflight, tare and the post-stop stabilization tail cannot make a short shot eligible.
 Exactly five seconds is accepted. Old records fall back to their existing extraction timeline.
@@ -406,3 +414,21 @@ fault removes the same record's file. No new unfinished checkpoint is left behin
 termination. Both native history readers call Rust `historyList`, and the legacy JS merge uses
 an equivalent display guard. Existing rejected files are excluded from history without silently
 resetting an already committed model. Explicit model rebuilding also rejects these records.
+
+
+## Manual retention of failed extractions
+
+Faulted shots remain in memory and are not saved automatically. When a failed shot has samples,
+the live result shows Save extraction immediately above the graph, including after a device
+disconnects. The button saves the current native record atomically with `manuallySaved: true`,
+preserving its fault reason, raw packets and samples. It then shows Saved; a write failure keeps
+retry available. Saving is rejected while automatic control or another history mutation is active.
+Manually saved failures remain visible after restart regardless of shot duration. They never train
+or commit a model, including during explicit rebuilding. Starting another shot replaces the
+in-memory result, so manual saving is available before leaving that result.
+
+Negative calculated flow no longer requests `invalidSample`: a small downward weight transient
+can continue through the existing estimator. The separate cup-removal, stale-scale, overload,
+protocol and machine-error guards remain. Regression tests replay 0.2 g steps downward, verify
+manual failure persistence/rebuild exclusion, and cover the heated two-second boundary and
+cancellation during that delay.
