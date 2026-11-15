@@ -1,4 +1,4 @@
-import { chartAxes, chartHitTest, chartSamples, chartTime } from "./chartGeometry"
+import { chartAxes, chartFocusAt, chartSamples, chartTime } from "./chartGeometry"
 import reference from "../../../test/fixtures/extraction/reference-shot.json"
 
 const samples = reference.samples.map(([elapsedMs, weightGrams, reportedFlow]) => ({
@@ -33,29 +33,33 @@ test("long curves retain extrema and both endpoints when reduced for display", (
   expect(reduced.filter((s) => s.reportedFlow === 9)).toHaveLength(24)
 })
 
-test("touch inspection anchors to the closest curve and includes both values at the same time", () => {
+test("touch inspection resolves both curves at the touched time", () => {
   const points = [
     { ...samples[0], elapsedMs: 0, weightGrams: 2, reportedFlow: 8 },
     { ...samples[0], elapsedMs: 1000, weightGrams: 4, reportedFlow: 6 },
   ]
   const axes = { durationMs: 1000, weightMax: 10, flowMax: 10 }
-  for (const [kind, y] of [
-    ["yield", 70],
-    ["flow", 30],
-  ] as const) {
-    const focus = chartHitTest(points, axes, 100, 100, { x: 50, y }, { yield: true, flow: true })!
-    expect(focus.kind).toBe(kind)
-    expect(focus.elapsedMs).toBeCloseTo(500)
-    expect(focus.weightGrams).toBeCloseTo(3)
-    expect(focus.flowGramsPerSecond).toBeCloseTo(7)
-  }
+  const focus = chartFocusAt(points, axes, 100, 50, { yield: true, flow: true })!
+  expect(focus.elapsedMs).toBeCloseTo(500)
+  expect(focus.weightGrams).toBeCloseTo(3)
+  expect(focus.flowGramsPerSecond).toBeCloseTo(7)
   expect(
-    chartHitTest(points, axes, 100, 100, { x: 50, y: 70 }, { yield: false, flow: true })?.kind,
-  ).toBe("flow")
-  expect(
-    chartHitTest(points, axes, 100, 100, { x: 50, y: 70 }, { yield: false, flow: false }),
-  ).toBeUndefined()
-  expect(
-    chartHitTest(points, axes, 0, 100, { x: 50, y: 70 }, { yield: true, flow: true }),
-  ).toBeUndefined()
+    chartFocusAt(points, axes, 100, 50, { yield: false, flow: true })?.weightGrams,
+  ).toBeCloseTo(3)
+  expect(chartFocusAt(points, axes, 100, 50, { yield: false, flow: false })).toBeUndefined()
+  expect(chartFocusAt(points, axes, 0, 50, { yield: true, flow: true })).toBeUndefined()
+  expect(chartFocusAt(points, axes, 100, -20, { yield: true, flow: true })?.elapsedMs).toBe(0)
+  expect(chartFocusAt(points, axes, 100, 140, { yield: true, flow: true })?.elapsedMs).toBe(1000)
+})
+test("touch inspection reports a missing flow instead of guessing one", () => {
+  const points = [
+    { ...samples[0], elapsedMs: 0, weightGrams: 2, reportedFlow: null, controlFlow: null },
+    { ...samples[0], elapsedMs: 1000, weightGrams: 4, reportedFlow: null, controlFlow: null },
+  ]
+  const focus = chartFocusAt(points, { durationMs: 1000, weightMax: 10, flowMax: 10 }, 100, 50, {
+    yield: true,
+    flow: true,
+  })!
+  expect(focus.weightGrams).toBeCloseTo(3)
+  expect(focus.flowGramsPerSecond).toBeNull()
 })

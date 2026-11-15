@@ -29,60 +29,43 @@ export function chartTimeline(samples: ExtractionSample[], originMs: number | nu
 }
 export type CurveKind = "yield" | "flow"
 export interface ChartFocus {
-  kind: CurveKind
   elapsedMs: number
   weightGrams: number
   flowGramsPerSecond: number | null
 }
-/** Project a touch onto the nearest visible rendered segment, using screen-space distances. */
-export function chartHitTest(
+/** Project a horizontal touch position onto every visible curve at the same elapsed time. */
+export function chartFocusAt(
   samples: ExtractionSample[],
   axes: ReturnType<typeof chartAxes>,
   width: number,
-  height: number,
-  touch: { x: number; y: number },
+  x: number,
   visible: { yield: boolean; flow: boolean },
 ): ChartFocus | undefined {
-  if (width <= 0 || height <= 0 || !Number.isFinite(touch.x) || !Number.isFinite(touch.y)) return
-  let closest: ChartFocus | undefined
-  let distance = Infinity
-  const flow = (p: ExtractionSample) => p.reportedFlow ?? p.controlFlow
-  for (const kind of ["yield", "flow"] as const) {
-    if (!visible[kind]) continue
-    const position = (p: ExtractionSample) => ({
-      x: (p.elapsedMs / axes.durationMs) * width,
-      y:
-        height *
-        (1 -
-          Math.max(0, kind === "yield" ? p.weightGrams : (flow(p) ?? 0)) /
-            (kind === "yield" ? axes.weightMax : axes.flowMax)),
-    })
-    for (let i = 0; i < samples.length; i++) {
-      const a = samples[Math.max(0, i - 1)],
-        b = samples[i]
-      const p = position(a),
-        q = position(b)
-      const dx = q.x - p.x,
-        dy = q.y - p.y
-      const lengthSquared = dx * dx + dy * dy
-      const fraction = lengthSquared
-        ? Math.max(0, Math.min(1, ((touch.x - p.x) * dx + (touch.y - p.y) * dy) / lengthSquared))
-        : 0
-      const candidate = Math.hypot(touch.x - p.x - fraction * dx, touch.y - p.y - fraction * dy)
-      if (candidate < distance) {
-        distance = candidate
-        const af = flow(a),
-          bf = flow(b)
-        closest = {
-          kind,
-          elapsedMs: a.elapsedMs + fraction * (b.elapsedMs - a.elapsedMs),
-          weightGrams: a.weightGrams + fraction * (b.weightGrams - a.weightGrams),
-          flowGramsPerSecond: af == null || bf == null ? null : af + fraction * (bf - af),
-        }
-      }
-    }
+  if (width <= 0 || !Number.isFinite(x) || !samples.length || axes.durationMs <= 0) return
+  if (!visible.yield && !visible.flow) return
+  const first = samples[0]
+  const last = samples.at(-1)!
+  const elapsedMs = Math.max(
+    first.elapsedMs,
+    Math.min(last.elapsedMs, (Math.max(0, Math.min(width, x)) / width) * axes.durationMs),
+  )
+  let index = 1
+  while (index < samples.length && samples[index].elapsedMs < elapsedMs) index++
+  const before = samples[Math.max(0, index - 1)]
+  const after = samples[Math.min(samples.length - 1, index)]
+  const span = after.elapsedMs - before.elapsedMs
+  const fraction = span > 0 ? Math.max(0, Math.min(1, (elapsedMs - before.elapsedMs) / span)) : 0
+  const flow = (point: ExtractionSample) => point.reportedFlow ?? point.controlFlow
+  const beforeFlow = flow(before)
+  const afterFlow = flow(after)
+  return {
+    elapsedMs,
+    weightGrams: before.weightGrams + fraction * (after.weightGrams - before.weightGrams),
+    flowGramsPerSecond:
+      beforeFlow == null && afterFlow == null
+        ? null
+        : (beforeFlow ?? 0) + fraction * ((afterFlow ?? 0) - (beforeFlow ?? 0)),
   }
-  return closest
 }
 /** Retain flow peaks when reducing long curves; raw stored measurements are never reduced. */
 export function chartSamples(samples: ExtractionSample[], limit = 600): ExtractionSample[] {

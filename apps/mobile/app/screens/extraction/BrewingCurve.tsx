@@ -9,11 +9,12 @@ import { useAppTheme } from "@/theme/context"
 
 import {
   chartAxes,
-  chartHitTest,
+  chartFocusAt,
   chartSamples,
   chartTime,
   chartTimeline,
   type ChartFocus,
+  type CurveKind,
 } from "./chartGeometry"
 
 function useChartStyle() {
@@ -96,32 +97,39 @@ function Plot({
   const [showFlow, setShowFlow] = useState(true)
   const [focus, setFocus] = useState<ChartFocus>()
   const [axesHeight, setAxesHeight] = useState(0)
-  const axes = chartAxes(samples)
-  const selected = chartSamples(samples)
+  const [bubbleHeight, setBubbleHeight] = useState(78)
+  const axes = useMemo(() => chartAxes(samples), [samples])
+  const selected = useMemo(() => chartSamples(samples), [samples])
   const height = tall ? Math.max(40, axesHeight - 40) : HEIGHT
-  const last = selected.at(-1)
-  const focused = focus && (focus.kind === "yield" ? showYield : showFlow) ? focus : undefined
-  const focusX = focused ? (focused.elapsedMs / axes.durationMs) * width : 0
-  const focusY = focused
-    ? height *
-      (1 -
-        Math.max(
-          0,
-          focused.kind === "yield" ? focused.weightGrams : (focused.flowGramsPerSecond ?? 0),
-        ) /
-          (focused.kind === "yield" ? axes.weightMax : axes.flowMax))
-    : 0
+  const focused = focus && (showYield || showFlow) ? focus : undefined
+  const focusX = focused ? Math.min(1, Math.max(0, focused.elapsedMs / axes.durationMs)) * width : 0
+  const focusY = (kind: CurveKind) =>
+    focused
+      ? height *
+        (1 -
+          Math.max(0, kind === "yield" ? focused.weightGrams : (focused.flowGramsPerSecond ?? 0)) /
+            (kind === "yield" ? axes.weightMax : axes.flowMax))
+      : 0
+  const focusedPoints = focused
+    ? (["yield", "flow"] as const)
+        .filter((kind) => (kind === "yield" ? showYield : showFlow))
+        .map((kind) => ({ kind, top: focusY(kind) }))
+    : []
+  const higherPoint = focusedPoints.length
+    ? focusedPoints.reduce((higher, point) => (point.top < higher.top ? point : higher))
+    : undefined
   const bubbleWidth = Math.min(142, width)
   const bubbleLeft = Math.max(0, Math.min(width - bubbleWidth, focusX - bubbleWidth / 2))
-  const bubbleBelow = focusY < 92
-  const bubbleTop = Math.max(2, Math.min(height - 78, bubbleBelow ? focusY + 12 : focusY - 90))
-  const colorFor = (kind: "yield" | "flow") => ink[kind]
-  const value = (point: ExtractionSample, kind: "yield" | "flow") =>
-    kind === "yield" ? point.weightGrams : (point.reportedFlow ?? point.controlFlow ?? 0)
-  const y = (point: ExtractionSample, kind: "yield" | "flow") =>
-    height *
-    (1 - Math.max(0, value(point, kind)) / (kind === "yield" ? axes.weightMax : axes.flowMax))
-  const x = (point: ExtractionSample) => (point.elapsedMs / axes.durationMs) * width
+  const bubbleTop = higherPoint ? Math.max(2 - bubbleHeight, higherPoint.top - bubbleHeight - 8) : 0
+  const colorFor = (kind: CurveKind) => ink[kind]
+  const inspect = (x: number) =>
+    setFocus((current) => {
+      const next = chartFocusAt(selected, axes, width, x, {
+        yield: showYield,
+        flow: showFlow,
+      })
+      return current && next && current.elapsedMs === next.elapsedMs ? current : next
+    })
   return (
     <View style={[styles.card, tall && styles.fullscreenCard]}>
       {!tall && <Text text="Brewing Data" style={styles.heading} />}
@@ -188,51 +196,14 @@ function Plot({
             ))}
             <View accessibilityLabel="yield curve" pointerEvents="none" />
             <View accessibilityLabel="flow curve" pointerEvents="none" />
-            {(["flow", "yield"] as const).map(
-              (kind) =>
-                (kind === "yield" ? showYield : showFlow) && (
-                  <View key={kind} pointerEvents="none" style={styles.canvas}>
-                    {width > 0 &&
-                      selected.slice(1).map((point, i) => {
-                        const prior = selected[i],
-                          x1 = x(prior),
-                          x2 = x(point),
-                          y1 = y(prior, kind),
-                          y2 = y(point, kind)
-                        const length = Math.hypot(x2 - x1, y2 - y1)
-                        return (
-                          <View
-                            key={i}
-                            style={[
-                              styles.line,
-                              {
-                                left: (x1 + x2 - length) / 2,
-                                top: (y1 + y2) / 2 - 0.5,
-                                width: length + 0.5,
-                                backgroundColor: colorFor(kind),
-                                transform: [{ rotate: `${Math.atan2(y2 - y1, x2 - x1)}rad` }],
-                              },
-                            ]}
-                          />
-                        )
-                      })}
-                    {last && width > 0 && (
-                      <View
-                        style={[
-                          styles.endpointGlow,
-                          {
-                            left: x(last) - 5,
-                            top: y(last, kind) - 5,
-                            backgroundColor: `${colorFor(kind)}44`,
-                          },
-                        ]}
-                      >
-                        <View style={[styles.endpoint, { backgroundColor: colorFor(kind) }]} />
-                      </View>
-                    )}
-                  </View>
-                ),
-            )}
+            <CurveLines
+              samples={selected}
+              width={width}
+              height={height}
+              axes={axes}
+              showYield={showYield}
+              showFlow={showFlow}
+            />
             {stopElapsedMs != null && (
               <View
                 pointerEvents="none"
@@ -242,40 +213,38 @@ function Plot({
                 ]}
               />
             )}
-            <Pressable
+            <View
+              accessible
               accessibilityLabel="Inspect graph"
-              onPress={(e) =>
-                setFocus(
-                  chartHitTest(
-                    selected,
-                    axes,
-                    width,
-                    height,
-                    { x: e.nativeEvent.locationX, y: e.nativeEvent.locationY },
-                    { yield: showYield, flow: showFlow },
-                  ),
-                )
-              }
+              onStartShouldSetResponder={() => true}
+              onResponderGrant={(e) => inspect(e.nativeEvent.locationX)}
+              onResponderMove={(e) => inspect(e.nativeEvent.locationX)}
+              onResponderTerminationRequest={() => false}
               style={styles.canvas}
             />
-            {focused && width > 0 && (
+            {focused && width > 0 && higherPoint && (
               <View pointerEvents="none" style={styles.canvas}>
                 <View style={[styles.cursor, { left: focusX }]} />
-                <View
-                  style={[
-                    styles.focusPoint,
-                    { left: focusX - 4, top: focusY - 4, backgroundColor: colorFor(focused.kind) },
-                  ]}
-                />
+                {focusedPoints.map(({ kind, top }) => (
+                  <View
+                    key={kind}
+                    testID={`chart-focus-${kind}`}
+                    style={[
+                      styles.focusPoint,
+                      { left: focusX - 4, top: top - 4, backgroundColor: colorFor(kind) },
+                    ]}
+                  />
+                ))}
                 <View
                   accessibilityLabel="Graph data tooltip"
+                  onLayout={(e) => setBubbleHeight(e.nativeEvent.layout.height)}
                   style={[
                     styles.tooltip,
                     {
                       width: bubbleWidth,
                       left: bubbleLeft,
                       top: bubbleTop,
-                      borderColor: colorFor(focused.kind),
+                      borderColor: ink.text,
                     },
                   ]}
                 >
@@ -293,10 +262,7 @@ function Plot({
                       styles.tooltipPointer,
                       {
                         left: Math.max(10, Math.min(bubbleWidth - 18, focusX - bubbleLeft - 4)),
-                        ...(bubbleBelow
-                          ? { top: -5, borderTopWidth: 1, borderLeftWidth: 1 }
-                          : { bottom: -5, borderBottomWidth: 1, borderRightWidth: 1 }),
-                        borderColor: colorFor(focused.kind),
+                        borderColor: ink.text,
                       },
                     ]}
                   />
@@ -324,6 +290,80 @@ function Plot({
     </View>
   )
 }
+const CurveLines = memo(function CurveLines({
+  samples,
+  width,
+  height,
+  axes,
+  showYield,
+  showFlow,
+}: {
+  samples: ExtractionSample[]
+  width: number
+  height: number
+  axes: ReturnType<typeof chartAxes>
+  showYield: boolean
+  showFlow: boolean
+}) {
+  const { ink, styles } = useChartStyle()
+  const last = samples.at(-1)
+  const colorFor = (kind: CurveKind) => ink[kind]
+  const value = (point: ExtractionSample, kind: CurveKind) =>
+    kind === "yield" ? point.weightGrams : (point.reportedFlow ?? point.controlFlow ?? 0)
+  const y = (point: ExtractionSample, kind: CurveKind) =>
+    height *
+    (1 - Math.max(0, value(point, kind)) / (kind === "yield" ? axes.weightMax : axes.flowMax))
+  const x = (point: ExtractionSample) => (point.elapsedMs / axes.durationMs) * width
+  return (
+    <>
+      {(["flow", "yield"] as const).map(
+        (kind) =>
+          (kind === "yield" ? showYield : showFlow) && (
+            <View key={kind} pointerEvents="none" style={styles.canvas}>
+              {width > 0 &&
+                samples.slice(1).map((point, i) => {
+                  const prior = samples[i],
+                    x1 = x(prior),
+                    x2 = x(point),
+                    y1 = y(prior, kind),
+                    y2 = y(point, kind)
+                  const length = Math.hypot(x2 - x1, y2 - y1)
+                  return (
+                    <View
+                      key={i}
+                      style={[
+                        styles.line,
+                        {
+                          left: (x1 + x2 - length) / 2,
+                          top: (y1 + y2) / 2 - 0.5,
+                          width: length + 0.5,
+                          backgroundColor: colorFor(kind),
+                          transform: [{ rotate: `${Math.atan2(y2 - y1, x2 - x1)}rad` }],
+                        },
+                      ]}
+                    />
+                  )
+                })}
+              {last && width > 0 && (
+                <View
+                  style={[
+                    styles.endpointGlow,
+                    {
+                      left: x(last) - 5,
+                      top: y(last, kind) - 5,
+                      backgroundColor: `${colorFor(kind)}44`,
+                    },
+                  ]}
+                >
+                  <View style={[styles.endpoint, { backgroundColor: colorFor(kind) }]} />
+                </View>
+              )}
+            </View>
+          ),
+      )}
+    </>
+  )
+})
 const createStyles = (
   ink: Record<
     "background" | "white" | "marker" | "grid" | "text" | "tooltip" | "yield" | "flow",
@@ -411,6 +451,9 @@ const createStyles = (
     },
     tooltipPointer: {
       backgroundColor: ink.tooltip,
+      borderBottomWidth: 1,
+      borderRightWidth: 1,
+      bottom: -5,
       height: 8,
       position: "absolute",
       transform: [{ rotate: "45deg" }],

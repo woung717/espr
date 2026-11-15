@@ -168,10 +168,12 @@ shot result and its graph remain visible so a failure can be inspected and saved
 are retained across this display transition; the history modal remains available offline.
 
 The Blackmirror-style graph overlays blue (#60A5FA) yield and cyan (#22D3EE) flow on a dark
-plot with left g/right g/s axes, mm:ss ticks, toggle pills and data dots. Touch inspection
-projects onto the nearest visible rendered segment in screen coordinates; a balloon anchored
-near that curve shows time, yield and flow at the same interpolated instant. Hidden curves
-cannot capture touches. Display downsampling never discards stored samples.
+plot with left g/right g/s axes, mm:ss ticks, toggle pills and data dots. Touch or drag
+inspection follows the touched horizontal position, interpolates both curves at that instant,
+and marks every visible curve. A balloon anchored above the higher visible curve shows time,
+yield and flow at the same interpolated instant; its border uses the fixed text color so it
+does not change with the curve under inspection. Hidden curves are neither drawn nor marked.
+Display downsampling never discards stored samples.
 
 Fullscreen uses the available safe-area height in either orientation and has a close action;
 its redundant expand/shrink icon is omitted. Expo configuration and Android/iPhone orientation
