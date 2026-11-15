@@ -4,6 +4,7 @@ import { Feather } from "@expo/vector-icons"
 import { useSafeAreaInsets } from "react-native-safe-area-context"
 
 import { Button } from "@/components/Button"
+import { SwipeDownPanel } from "@/components/SwipeDownSheet"
 import { Text } from "@/components/Text"
 import { useAppTheme } from "@/theme/context"
 
@@ -66,16 +67,18 @@ export function RegistrationModal({
   )
   return (
     <Modal visible transparent animationType="slide" onRequestClose={onClose}>
-      <View style={[styles.backdrop, { paddingBottom: Math.max(20, insets.bottom) }]}>
+      <View style={[styles.backdrop, { paddingBottom: Math.max(24, insets.bottom + 8) }]}>
         <Pressable
           accessible={false}
           onPress={onClose}
           style={[styles.scrim, { backgroundColor: colors.scrim }]}
         />
-        <View style={[styles.panel, { backgroundColor: colors.surface }]} accessibilityViewIsModal>
-          <View style={styles.handleRow}>
-            <View style={[styles.handle, { backgroundColor: colors.border }]} />
-          </View>
+        <SwipeDownPanel
+          onClose={onClose}
+          handleColor={colors.border}
+          accessibilityViewIsModal
+          style={[styles.panel, { backgroundColor: colors.surface }]}
+        >
           <View style={styles.header}>
             <View style={styles.heading}>
               <Feather name="bluetooth" size={22} color={colors.tint} />
@@ -160,7 +163,7 @@ export function RegistrationModal({
               }}
             />
           )}
-        </View>
+        </SwipeDownPanel>
       </View>
     </Modal>
   )
@@ -180,12 +183,17 @@ const styles = StyleSheet.create({
   deviceHeading: { alignItems: "center", flexDirection: "row", gap: 12 },
   empty: { alignItems: "center", gap: 20, paddingHorizontal: 16, paddingVertical: 36 },
   emptyText: { textAlign: "center" },
-  handle: { borderRadius: 2, height: 4, width: 36 },
-  handleRow: { alignItems: "center" },
   header: { alignItems: "center", flexDirection: "row", gap: 12, justifyContent: "space-between" },
   heading: { alignItems: "center", flex: 1, flexDirection: "row", gap: 10 },
   list: { gap: 12, paddingVertical: 8 },
-  panel: { borderRadius: 24, flexShrink: 1, gap: 16, maxHeight: "90%", padding: 20 },
+  panel: {
+    borderRadius: 24,
+    flexShrink: 1,
+    gap: 16,
+    maxHeight: "90%",
+    padding: 20,
+    paddingBottom: 24,
+  },
   scrim: { ...StyleSheet.absoluteFillObject, opacity: 0.45 },
   title: { flexShrink: 1 },
 })

@@ -14,6 +14,7 @@ import { useMMKVBoolean } from "react-native-mmkv"
 import { useSafeAreaInsets } from "react-native-safe-area-context"
 
 import { Button } from "@/components/Button"
+import { SwipeDownPanel } from "@/components/SwipeDownSheet"
 import { Text } from "@/components/Text"
 import { exampleExtraction } from "@/services/extraction/exampleExtraction"
 import { extractionTimeline } from "@/services/extraction/extractionTimeline"
@@ -215,14 +216,17 @@ export function ExtractionHistoryModal({
       }}
     >
       <View
-        style={[styles.overlay, { paddingTop: insets.top + 12, paddingBottom: insets.bottom + 12 }]}
+        style={[styles.overlay, { paddingTop: insets.top + 12, paddingBottom: insets.bottom + 20 }]}
       >
         <Pressable
           accessible={false}
           onPress={close}
           style={[styles.scrim, { backgroundColor: colors.scrim }]}
         />
-        <View
+        <SwipeDownPanel
+          onClose={close}
+          disabled={!!busy}
+          handleColor={colors.border}
           accessibilityViewIsModal
           style={[styles.panel, { backgroundColor: colors.background }]}
         >
@@ -522,7 +526,7 @@ export function ExtractionHistoryModal({
               )}
             />
           )}
-        </View>
+        </SwipeDownPanel>
       </View>
     </Modal>
   )
@@ -546,7 +550,7 @@ function DetailMetric({
 }
 const styles = StyleSheet.create({
   badge: { borderRadius: 8, paddingHorizontal: 10, paddingVertical: 4 },
-  content: { gap: 12, padding: 16, paddingBottom: 24 },
+  content: { gap: 12, padding: 16, paddingBottom: 32 },
   detailGroup: { borderRadius: 20, borderWidth: 1, gap: 14, padding: 16 },
   disabled: { opacity: 0.4 },
   divider: { borderTopWidth: 1, paddingTop: 14 },

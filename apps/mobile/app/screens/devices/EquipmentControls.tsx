@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState, type ReactNode } from "react"
 import { Modal, Pressable, ScrollView, StyleSheet, Switch, View } from "react-native"
 import { Feather, MaterialCommunityIcons } from "@expo/vector-icons"
+import { useSafeAreaInsets } from "react-native-safe-area-context"
 
 import { Button } from "@/components/Button"
+import { SwipeDownPanel } from "@/components/SwipeDownSheet"
 import { Text } from "@/components/Text"
 import { sessionErrorCode } from "@/services/devices/SessionFailure"
 import { useAppTheme } from "@/theme/context"
@@ -32,6 +34,7 @@ function Sheet({
   headerActions?: ReactNode
 }) {
   const { colors } = useAppTheme().theme
+  const insets = useSafeAreaInsets()
   return (
     <Modal visible transparent animationType="slide" onRequestClose={onClose}>
       <View style={modalStyles.backdrop}>
@@ -40,7 +43,17 @@ function Sheet({
           onPress={onClose}
           style={[modalStyles.scrim, { backgroundColor: colors.scrim }]}
         />
-        <View style={[modalStyles.panel, { backgroundColor: colors.background }]}>
+        <SwipeDownPanel
+          onClose={onClose}
+          handleColor={colors.border}
+          style={[
+            modalStyles.panel,
+            {
+              backgroundColor: colors.background,
+              paddingBottom: Math.max(32, 24 + insets.bottom),
+            },
+          ]}
+        >
           <View style={modalStyles.header}>
             <Text text={title} preset="subheading" />
             <View style={styles.row}>
@@ -65,9 +78,15 @@ function Sheet({
             )}
             {children}
           </ScrollView>
-        </View>
+        </SwipeDownPanel>
         {toast && (
-          <View pointerEvents="none" style={[modalStyles.toast, { backgroundColor: colors.tint }]}>
+          <View
+            pointerEvents="none"
+            style={[
+              modalStyles.toast,
+              { backgroundColor: colors.tint, bottom: Math.max(40, 32 + insets.bottom) },
+            ]}
+          >
             <Text text={toast} accessibilityRole="alert" style={{ color: colors.background }} />
           </View>
         )}
@@ -501,7 +520,7 @@ const modalStyles = StyleSheet.create({
     justifyContent: "center",
     width: 40,
   },
-  content: { gap: 16, paddingBottom: 24 },
+  content: { gap: 16, paddingBottom: 32 },
   header: {
     alignItems: "center",
     flexDirection: "row",
@@ -512,7 +531,6 @@ const modalStyles = StyleSheet.create({
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
     maxHeight: "88%",
-    paddingBottom: 32,
     paddingHorizontal: 24,
     paddingTop: 20,
   },
@@ -520,7 +538,6 @@ const modalStyles = StyleSheet.create({
   toast: {
     alignItems: "center",
     borderRadius: 12,
-    bottom: 40,
     left: 24,
     paddingHorizontal: 16,
     paddingVertical: 12,
