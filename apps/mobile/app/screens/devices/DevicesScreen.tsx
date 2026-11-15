@@ -118,16 +118,6 @@ const en = {
   battery: "Battery",
   charging: "Charging",
   charged: "Fully charged",
-  state: "Device status",
-  machineStates: [
-    "Standby",
-    "Heated extraction",
-    "Extraction complete",
-    "Extraction",
-    "Extraction complete",
-    "Hot water",
-    "Hot water complete",
-  ],
   machineErrors: [
     "Normal",
     "Dry heating",
@@ -214,16 +204,6 @@ const ko: typeof en = {
   battery: "배터리",
   charging: "충전 중",
   charged: "충전 완료",
-  state: "기기 상태",
-  machineStates: [
-    "대기",
-    "가열 추출 중",
-    "추출 완료",
-    "추출 중",
-    "추출 완료",
-    "온수 작동 중",
-    "온수 완료",
-  ],
   machineErrors: [
     "정상",
     "물 부족 가열",
@@ -328,7 +308,11 @@ const RegisteredCard = memo(function RegisteredCard({
           <View style={styles.statusRow}>
             <Text
               text={connecting ? t.connecting : t[device.state]}
-              style={{ color: device.state === "ready" ? colors.success : colors.textDim }}
+              numberOfLines={1}
+              style={[
+                styles.statusText,
+                { color: device.state === "ready" ? colors.success : colors.textDim },
+              ]}
             />
             {device.state === "ready" && (
               <View
@@ -510,12 +494,6 @@ const RegisteredCard = memo(function RegisteredCard({
                   </View>
                 )}
               </View>
-            )}
-            {device.machineState != null && (
-              <Text
-                text={`${t.state}  ${t.machineStates[device.machineState] ?? t.notAvailable}`}
-                style={textStyle}
-              />
             )}
             {!!device.machineError && (
               <Text
@@ -971,7 +949,7 @@ export function DevicesScreen({ session = deviceSession }: { session?: DeviceSes
   )
 }
 const styles = StyleSheet.create({
-  battery: { alignItems: "center", flexDirection: "row", gap: 4 },
+  battery: { alignItems: "center", flexDirection: "row", flexShrink: 0, gap: 4 },
   brandMark: {
     alignItems: "center",
     borderRadius: 10,
@@ -989,7 +967,7 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
   },
   cardHeaderActions: { alignItems: "center", flexDirection: "row", gap: 2 },
-  cardTitle: { flex: 1, gap: 4, minHeight: 44 },
+  cardTitle: { flex: 1, gap: 4, minHeight: 44, minWidth: 0 },
   categoryIcon: {
     alignItems: "center",
     borderRadius: 15,
@@ -1063,7 +1041,8 @@ const styles = StyleSheet.create({
   reading: { alignItems: "center", flexDirection: "row", gap: 8 },
   screenTitle: { fontSize: 28, letterSpacing: -1, lineHeight: 38 },
   section: { borderRadius: 20, borderStyle: "dashed", borderWidth: 1, gap: 14, padding: 18 },
-  statusRow: { alignItems: "center", flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  statusRow: { alignItems: "center", flexDirection: "row", flexWrap: "nowrap", gap: 6 },
+  statusText: { flexShrink: 1 },
   tab: { alignItems: "center", borderTopWidth: 2, flex: 1, gap: 2, paddingVertical: 5 },
   tabs: { borderTopWidth: 1, flexDirection: "row", paddingHorizontal: 20 },
   targetTemperature: { alignItems: "flex-end", gap: 2 },

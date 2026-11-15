@@ -99,18 +99,6 @@ export function TemperatureSettings({
           ))}
         </View>
       )}
-      <Choices
-        label={t.unit}
-        values={["°C", "°F"]}
-        selected={fahrenheit ? 1 : 0}
-        disabled={pending}
-        onSelect={(index) => {
-          void save(
-            () => session.setTemperatureUnit(device.id, index ? "fahrenheit" : "celsius"),
-            `${t.unit}: °${index ? "F" : "C"}`,
-          )
-        }}
-      />
       {range && value != null && (
         <>
           <NumberPicker
@@ -126,6 +114,19 @@ export function TemperatureSettings({
           />
         </>
       )}
+      <Choices
+        fill
+        label={t.unit}
+        values={["°C", "°F"]}
+        selected={fahrenheit ? 1 : 0}
+        disabled={pending}
+        onSelect={(index) => {
+          void save(
+            () => session.setTemperatureUnit(device.id, index ? "fahrenheit" : "celsius"),
+            `${t.unit}: °${index ? "F" : "C"}`,
+          )
+        }}
+      />
       {children}
       {presetsEnabled && range && value != null && (
         <>

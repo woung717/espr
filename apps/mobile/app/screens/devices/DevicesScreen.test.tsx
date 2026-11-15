@@ -1,4 +1,4 @@
-import { AppState, Modal, RefreshControl, type AppStateStatus } from "react-native"
+import { AppState, Modal, RefreshControl, StyleSheet, type AppStateStatus } from "react-native"
 import { MaterialCommunityIcons } from "@expo/vector-icons"
 import { act, fireEvent, render, waitFor } from "@testing-library/react-native"
 import { SafeAreaInsetsContext } from "react-native-safe-area-context"
@@ -323,6 +323,38 @@ test("the temperature picker rounds device bounds to a 96 C maximum", async () =
   )
 })
 
+test("temperature unit choices split the available row in half", async () => {
+  const bridge = nativeSession({
+    devices: [
+      {
+        id: "machine",
+        name: "Machine",
+        model: "PCM03SMAX",
+        category: "machine",
+        registered: true,
+        state: "ready",
+        operation: "idle",
+        temperatureSettings: {
+          kind: "temperatureSettings",
+          minWire: 100,
+          maxWire: 200,
+          presetWire: 140,
+          raw: new Uint8Array(),
+        },
+      },
+    ],
+  })
+  const view = show(bridge.session)
+  await view.findByText("Your brew station")
+  fireEvent.press(view.getByLabelText("Device menu: Espresso machine"))
+  fireEvent.press(view.getByLabelText("Machine settings"))
+  const celsius = view.getByRole("radio", { name: "°C" })
+  const fahrenheit = view.getByRole("radio", { name: "°F" })
+  for (const choice of [celsius, fahrenheit]) {
+    expect(StyleSheet.flatten(choice.props.style)).toMatchObject({ flex: 1, alignItems: "center" })
+  }
+})
+
 test("machine polling only runs when pushed status is stale and the machine is idle", () => {
   const machine = {
     id: "machine",
@@ -620,6 +652,13 @@ test("machine and scale battery indicators sit beside connection state and clear
   const bridge = nativeSession({ devices: [machine, scale] })
   const view = show(bridge.session)
   await view.findByText("Your brew station")
+  const status = view.getAllByText("Connected")[0]
+  expect(status.props.numberOfLines).toBe(1)
+  const statusRow = StyleSheet.flatten(
+    view.getByLabelText("Battery 50%, Charging").parent?.props.style,
+  )
+  expect(statusRow.flexDirection).toBe("row")
+  expect(statusRow.flexWrap).not.toBe("wrap")
   expect(view.getByLabelText("Battery 50%, Charging")).toBeTruthy()
   expect(view.getByLabelText("Battery 100%, Fully charged")).toBeTruthy()
   expect(view.getByText("50%")).toBeTruthy()

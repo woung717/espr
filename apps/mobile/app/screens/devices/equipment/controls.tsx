@@ -170,18 +170,20 @@ export function Choices({
   selected,
   onSelect,
   disabled,
+  fill = false,
 }: {
   label: string
   values: string[]
   selected: number
   onSelect: (index: number) => void
   disabled?: boolean
+  fill?: boolean
 }) {
   const { colors } = useAppTheme().theme
   return (
     <View style={styles.column}>
       <Text text={label} />
-      <View style={styles.row}>
+      <View style={[styles.row, fill && styles.fillRow]}>
         {values.map((value, index) => (
           <Pressable
             key={value}
@@ -192,6 +194,7 @@ export function Choices({
             onPress={() => onSelect(index)}
             style={[
               styles.choice,
+              fill && styles.fillChoice,
               {
                 borderColor: selected === index ? colors.tint : colors.border,
                 backgroundColor: selected === index ? colors.tintInactive : colors.surface,
@@ -210,6 +213,8 @@ export const styles = StyleSheet.create({
   choice: { borderRadius: 12, borderWidth: 1, padding: 12 },
   column: { gap: 12 },
   field: { minWidth: 100, width: "100%" },
+  fillChoice: { alignItems: "center", flex: 1 },
+  fillRow: { flexWrap: "nowrap" },
   numericInput: { fontSize: 20, textAlign: "center" },
   row: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
 })
