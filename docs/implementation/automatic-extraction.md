@@ -133,7 +133,7 @@ shot limit, connection loss or background entry requests a stop and excludes lea
 observation is bounded to 60 seconds. Missing status confirmation remains explicitly unconfirmed.
 
 After verified stop, actual consecutive measurements must show reported flow exactly zero and
-weight stable within 0.05 g for 3 seconds. Any nonzero flow or weight change resets the window.
+weight stable within 0.05 g for 2.5 seconds. Any nonzero flow or weight change resets the window.
 A legacy scale without reported flow uses stable measured weight as a separate fallback. Missing
 measurements never count as zero.
 
@@ -260,9 +260,10 @@ local, has no automatic eviction, and is removed with app data. Legacy MMKV hist
 3. The native host keeps live curves, raw packets/timestamps, features and events in memory,
    then atomically saves only qualifying completed records. UI history merges retained native files
    and legacy MMKV by shot ID; the synthetic example is never persisted or trained.
-4. After verified stop and three seconds of zero reported flow with stable weight, eligible target-driven
+4. After verified stop and 2.5 seconds of zero reported flow with stable weight, eligible target-driven
    shots perform one RLS update. The label is final stable yield minus decision-time yield. Manual,
-   faulted, interrupted or example shots do not train. Other eligibility bounds remain documented above.
+   faulted, interrupted or example shots do not train by default. A saved failure can be explicitly
+   included in later rebuilding as described below. Other eligibility bounds remain documented above.
 5. `summary.model` records the model that made this shot's predictions; the same atomic JSON record's
    `trainedModel` stores the next model. Calculation occurs before persistence, but only a successfully
    committed model is available for the next shot. Save failures exclude learning; no coefficients
@@ -395,7 +396,7 @@ uses the derivative of that estimated curve, and affected 800 ms control-flow wi
 recomputed. These are estimates, not recovered measurements. The stable final yield (43.8 g),
 original raw packets, original record and pre-transient stop decision/features were preserved.
 The event occurred after the stop decision and does not change the existing learned label.
-Original/corrected JSON backups remain in ignored local analysis exports; no private device
+Original/corrected research inputs remain in ignored local analysis exports; no private device
 trace is bundled into the repository for this correction.
 
 
@@ -434,3 +435,32 @@ can continue through the existing estimator. The separate cup-removal, stale-sca
 protocol and machine-error guards remain. Regression tests replay 0.2 g steps downward, verify
 manual failure persistence/rebuild exclusion, and cover the heated two-second boundary and
 cancellation during that delay.
+
+
+## 2.5-second settling update (2026-11-16)
+
+The stable-zero-flow completion window is 2500 ms. Completion still requires an
+accepted measurement at or beyond the threshold; missing measurements never
+advance settling. Nonzero reported flow or a weight change of at least 0.05 g
+resets the window. A boundary regression verifies that 2400 ms remains settling
+and 2500 ms completes with the current final weight and target error.
+
+## Saved-failure retraining preference (2026-11-16)
+
+Saved failures expose an **Include in retraining** switch in history detail. The
+per-record `includeInRetraining` preference is persisted atomically by the native
+history service. A toast confirms that the preference applies on the next explicit
+model rebuild; switching alone does not modify the current model. Preference
+changes are blocked while extraction or another history operation is active.
+
+An opted-in manually saved failure can supply its final recorded weight (or its
+last accepted weight when no completed final weight exists) as the residual label.
+It must still have verified stop, at least five seconds of actual extraction,
+valid frozen decision features and model schema, sufficient stop flow, a valid
+target/residual, and no sensor-based learning exclusion. Its failure status and
+manual-save provenance are preserved. Opting out excludes it on the next rebuild.
+Correction metadata is retained for auditing; history titles no longer append
+“Estimated correction” or its Korean equivalent.
+
+Storage transfer and offline maintenance procedures are documented in
+[local data and maintenance](local-data.md).

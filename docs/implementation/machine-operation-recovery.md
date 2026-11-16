@@ -30,7 +30,7 @@ A physical PCM03SMAXP reproduced `invalidData` for 96, 92, and 91°C. Requests e
 
 Temperature confirmation now compares Celsius requests using that display rounding, while Fahrenheit requests retain exact matching. The app retains the actual reported byte. Public-session regressions cover all three captured pairs and reject a genuinely different Celsius target and an inexact Fahrenheit response. These tests first reproduced three `invalidData` failures before the fix.
 
-The settings sheet now exposes an accessible folder icon in its upper-right header for loading presets. Loading selects a target for the existing Set temperature action. Save preset reveals a name entry with Save and Cancel; successful saves close the entry, while errors retain it for correction.
+Current settings, preset entry, and automatic-save behavior are described in [equipment management and controls](equipment.md#machine-controls-and-settings). The earlier separate Set temperature action and header-folder layout have been superseded.
 
 After the temperature and preset UI changes, all 148 automated tests passed (HappyGo 40, Black Mirror 42, mobile 66), along with workspace typechecks, mobile ESLint and driver Biome checks. The screen regression covers icon-triggered loading, deferred name entry, successful save and cancellation.
 
@@ -40,7 +40,7 @@ Post-change physical verification was interrupted by `deviceUnavailable` after d
 
 Temperature picker edits, preset loading, and extraction slider edits now schedule automatic writes, without separate temperature or extraction Save buttons. A shared FIFO queue captures every edit as an immutable request snapshot. It waits for each session command (including response and readback verification) before sending the next request. Any failed request discards all unsent requests; no failed write is automatically retried. Settings remain editable while the queue drains, and intermediate readbacks cannot overwrite newer local edits. Initial reads and UI synchronization do not schedule writes. Closing the settings sheet retains already scheduled changes; unmounting the device controls cancels unsent changes. Operation locks also disable the temperature picker.
 
-Save preset is the final settings-sheet action. It opens a separate centered native modal above the settings sheet, with focused name entry, Save and Cancel. Successful saves close only that modal; failures preserve the entry and show the error inside it. Regression coverage includes rapid edits in FIFO order, cross-group serialization, failure-driven queue clearing, fresh edits after failure, automatic preset application, and the separate name modal lifecycle.
+Save preset is the final settings-sheet action. Naming is a centered overlay within the same native sheet window, with focused name entry, Save and Cancel. Successful saves close only the name entry; failures preserve it and its error. The equipment ScrollView preserves handled keyboard taps so Save receives the first tap. The underlying sheet is hidden from accessibility and dragging while naming. Regression coverage includes FIFO ordering, cross-group serialization, failure-driven queue clearing, fresh edits after failure, automatic preset application, and same-window naming.
 
 ## Device battery badges
 

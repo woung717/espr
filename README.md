@@ -4,7 +4,7 @@ An iOS and Android coffee-equipment app built from Ignite 11.5.0, with local Hap
 
 ## Current delivery
 
-T01–T05 and T07–T12 provide registration, saved-equipment management, legacy dual-sensor scale controls, PCM temperature/presets, confirmed start/stop, extraction settings, appointments, and clock synchronization. One machine and one scale can be connected simultaneously. Registered devices connect automatically on launch, foreground return and Bluetooth availability, with bounded reconnect attempts. Background execution remains a later delivery in the [specification](docs/specs/mobile-app.md), published as [GitHub #1](https://github.com/woung717/espr/issues/1). See the [delivery record](docs/implementation/mobile-through-t12.md) for scope and validation.
+T01–T05 and T07–T12 provide registration, saved-equipment management, legacy dual-sensor scale controls, PCM temperature/presets, confirmed start/stop, extraction settings, appointments, and clock synchronization. One machine and one scale can be connected simultaneously. Registered devices connect automatically on launch, foreground return and Bluetooth availability, with bounded reconnect attempts. Background execution remains a later delivery in the [specification](docs/specs/mobile-app.md), published as [GitHub #1](https://github.com/woung717/espr/issues/1). See the [equipment reference](docs/implementation/equipment.md) for current behavior and validation boundaries, and the [documentation index](docs/README.md) for extraction, storage, plans, and research.
 
 | Category | Current app models |
 | --- | --- |
