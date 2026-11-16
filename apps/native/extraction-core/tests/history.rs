@@ -320,3 +320,109 @@ fn manually_saved_failure_survives_reload_without_training_or_model_changes() {
         persisted
     );
 }
+
+#[test]
+fn saved_failure_inclusion_is_persisted_and_only_changes_models_on_retrain() {
+    let store = Store::new();
+    let good = shot("good", "pair", "2026-01-01", 17.0);
+    let mut failed = shot("failed", "pair", "2026-01-02", 16.0);
+    failed["summary"]["phase"] = json!("fault");
+    failed["summary"]["reason"] = json!("timeLimit");
+    failed["summary"]["manuallySaved"] = json!(true);
+    failed["summary"]["finalGrams"] = Value::Null;
+    failed["summary"]["weightGrams"] = json!(19.8);
+    store.write("good.json", &good);
+    store.write("failed.json", &failed);
+    assert_eq!(
+        store.request("historyRetrain", json!({"records":[]}))["trainedShots"],
+        1
+    );
+    let before = store.model("pair");
+    let input = json!({"recordPath":store.0.join("failed.json"),"included":true});
+    let enabled = store.request("historySetLearningInclusion", input.clone());
+    assert_eq!(enabled["record"]["summary"]["includeInRetraining"], true);
+    assert_eq!(enabled["record"]["summary"]["phase"], "fault");
+    assert_eq!(enabled["record"]["summary"]["reason"], "timeLimit");
+    assert_eq!(store.model("pair"), before);
+    assert_eq!(
+        store.request("historyList", json!({}))["records"][0]["includeInRetraining"],
+        true
+    );
+    assert_eq!(
+        store.request("historyRetrain", json!({"records":[]}))["trainedShots"],
+        2
+    );
+    let x: Vec<f64> = serde_json::from_value(good["summary"]["stopFeatures"].clone()).unwrap();
+    let actual: Model = serde_json::from_value(store.model("pair")).unwrap();
+    let expected = Model::default().learn(&x, 3.0).learn(&x, 19.8 - 16.0);
+    assert_eq!(actual.learned_shots, 2);
+    for (a, b) in actual
+        .coefficients
+        .iter()
+        .chain(actual.covariance.iter().flatten())
+        .zip(
+            expected
+                .coefficients
+                .iter()
+                .chain(expected.covariance.iter().flatten()),
+        )
+    {
+        assert!((a - b).abs() < 1e-12);
+    }
+    assert_eq!(
+        store.request("historyRetrain", json!({"records":[]}))["trainedShots"],
+        2
+    );
+    store.request(
+        "historySetLearningInclusion",
+        json!({"included":false,"recordPath":store.0.join("failed.json")}),
+    );
+    assert_eq!(store.model("pair")["learnedShots"], 2);
+    assert_eq!(
+        store.request("historyRetrain", json!({"records":[]}))["trainedShots"],
+        1
+    );
+    assert_eq!(store.model("pair"), before);
+}
+
+#[test]
+fn failure_opt_in_preserves_measurement_and_stop_eligibility_checks() {
+    let store = Store::new();
+    for (key, value) in [
+        ("stopConfirmed", json!(false)),
+        ("stopFeatures", json!([1])),
+        ("stopFlow", json!(0.1)),
+        ("learningExclusionReason", json!("weightJump")),
+        ("extractionStartedAtMs", json!(16000)),
+    ] {
+        let mut record = shot("failed", "pair", "2026-01-01", 17.0);
+        record["summary"]["phase"] = json!("fault");
+        record["summary"]["reason"] = json!("timeLimit");
+        record["summary"]["manuallySaved"] = json!(true);
+        record["summary"]["stopElapsedMs"] = json!(20000);
+        record["summary"][key] = value;
+        store.write("failed.json", &record);
+        let before = fs::read(store.0.join("failed.json")).unwrap();
+        assert_eq!(
+            store.request(
+                "historySetLearningInclusion",
+                json!({"recordPath":store.0.join("failed.json"),"included":true})
+            )["error"],
+            "invalidSetting"
+        );
+        assert_eq!(fs::read(store.0.join("failed.json")).unwrap(), before);
+        record["summary"]["includeInRetraining"] = json!(true);
+        store.write("failed.json", &record);
+        assert_eq!(
+            store.request("historyRetrain", json!({"records":[]}))["trainedShots"],
+            0
+        );
+    }
+    assert_eq!(
+        store.request(
+            "historySetLearningInclusion",
+            json!({"recordPath":store.0.join("../other.json"),"included":true})
+        )["error"],
+        "invalidSetting"
+    );
+}

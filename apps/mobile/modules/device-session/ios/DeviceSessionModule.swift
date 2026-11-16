@@ -140,6 +140,22 @@ public final class DeviceSessionModule: Module {
                 }
             } }
         }
+        AsyncFunction("setExtractionLearningInclusion") { (
+            id: String,
+            included: Bool,
+            promise: Promise
+        ) in
+            self
+                .operate(promise) {
+                    $0.setExtractionLearningInclusion(id, included: included) { error, result in
+                        if let error {
+                            promise.reject(error, error)
+                        } else {
+                            promise.resolve(result)
+                        }
+                    }
+                }
+        }
         AsyncFunction("deleteExtractionRecord") { (
             id: String,
             legacyModels: String,

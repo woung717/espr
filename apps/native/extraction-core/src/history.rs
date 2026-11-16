@@ -107,16 +107,26 @@ pub fn retain_history(summary: &Value) -> bool {
     duration.is_some_and(|ms| ms.is_finite() && ms >= 5000.0)
 }
 pub fn training_example(summary: &Value) -> Option<(Vec<f64>, f64)> {
-    if summary["manuallySaved"] == true
-        || !retain_history(summary)
-        || summary["reason"] != "target"
+    let opted_in = summary["includeInRetraining"] == true && summary["manuallySaved"] == true;
+    let mut eligibility = summary.clone();
+    if opted_in {
+        eligibility["phase"] = json!("completed");
+        eligibility["reason"] = json!("target");
+        eligibility["manuallySaved"] = json!(false);
+    }
+    if summary["includeInRetraining"] == false
+        || (summary["manuallySaved"] == true && !opted_in)
+        || !retain_history(&eligibility)
+        || (summary["reason"] != "target" && !opted_in)
         || summary["stopConfirmed"] != true
         || summary["isExample"] == true
         || !summary["learningExclusionReason"].is_null()
     {
         return None;
     }
-    let final_weight = summary["finalGrams"].as_f64()?;
+    let final_weight = summary["finalGrams"]
+        .as_f64()
+        .or_else(|| opted_in.then(|| summary["weightGrams"].as_f64()).flatten())?;
     let target = summary["targetGrams"].as_f64()?;
     let stop_weight = summary["stopWeightGrams"].as_f64()?;
     let stop_flow = summary["stopFlow"].as_f64()?;
@@ -199,6 +209,33 @@ fn execute(input: &Value) -> Result<Value, String> {
                 .find(|r| r["summary"]["modelKey"] == key && r["trainedModel"].is_object())
                 .map(|r| json!(Model::load(&r["trainedModel"])));
             Ok(json!({"model":model}))
+        }
+        "historySetLearningInclusion" => {
+            let path = Path::new(input["recordPath"].as_str().ok_or("invalidSetting")?);
+            let included = input["included"].as_bool().ok_or("invalidSetting")?;
+            if path.parent() != Some(directory) || path.extension().is_none_or(|v| v != "json") {
+                return Err("invalidSetting".into());
+            }
+            let mut record: Value =
+                serde_json::from_slice(&fs::read(path).map_err(|_| "storageFailed")?)
+                    .map_err(|_| "storageFailed")?;
+            if record["summary"]["manuallySaved"] != true
+                || !retain_history(&record["summary"])
+                || record["summary"]["isExample"] == true
+            {
+                return Err("invalidSetting".into());
+            }
+            record["summary"]["includeInRetraining"] = json!(included);
+            if included && training_example(&record["summary"]).is_none() {
+                return Err("invalidSetting".into());
+            }
+            let temporary = path.with_extension("tmp");
+            let mut file = fs::File::create(&temporary).map_err(|_| "storageFailed")?;
+            file.write_all(record.to_string().as_bytes())
+                .map_err(|_| "storageFailed")?;
+            file.sync_all().map_err(|_| "storageFailed")?;
+            fs::rename(temporary, path).map_err(|_| "storageFailed")?;
+            Ok(json!({"record":record}))
         }
         "historySaveFailed" => {
             let mut record = input["record"].clone();

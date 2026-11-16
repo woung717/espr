@@ -69,8 +69,8 @@ function batteryIcon(percent: number | null | undefined, charging: boolean) {
 }
 
 const en = {
-  register: "Connect your equipment",
-  home: "Your brew station",
+  equipmentTab: "Equipment",
+  automaticTab: "Automatic extraction",
   intro: "Register an espresso machine or scale to get started.",
   machine: "Espresso machine",
   scale: "Scale",
@@ -154,8 +154,8 @@ const en = {
   },
 }
 const ko: typeof en = {
-  register: "기기를 연결하세요",
-  home: "나의 추출 공간",
+  equipmentTab: "기기",
+  automaticTab: "자동 추출",
   intro: "에스프레소 머신이나 저울을 등록하고 시작하세요.",
   machine: "에스프레소 머신",
   scale: "저울",
@@ -741,16 +741,18 @@ export function DevicesScreen({ session = deviceSession }: { session?: DeviceSes
             state={state}
             korean={t === ko}
             onConnect={() => setTab("equipment")}
+            title={t.automaticTab}
+            titleStyle={styles.screenTitle}
           />
         ) : (
           <>
-            <View style={styles.welcome}>
-              <Text
-                text={registerPage ? t.register : t.home}
-                style={[styles.screenTitle, textStyle]}
-                weight="semiBold"
-              />
-            </View>
+            <Text
+              testID="page-title"
+              text={t.equipmentTab}
+              style={[styles.screenTitle, textStyle]}
+              weight="semiBold"
+            />
+            {registerPage && <Text text={t.intro} style={{ color: colors.textDim }} />}
             {!session && (
               <Text text={t.native} accessibilityRole="alert" style={{ color: colors.error }} />
             )}
@@ -827,7 +829,6 @@ export function DevicesScreen({ session = deviceSession }: { session?: DeviceSes
                 />
               ))
             })}
-            {saved.length === 0 && <Text text={t.intro} style={{ color: colors.textDim }} />}
           </>
         )}
       </ScrollView>
@@ -856,15 +857,7 @@ export function DevicesScreen({ session = deviceSession }: { session?: DeviceSes
             <Text
               size="xxs"
               style={{ color: tab === value ? colors.tint : colors.textDim }}
-              text={
-                value === "equipment"
-                  ? t === ko
-                    ? "기기"
-                    : "Equipment"
-                  : t === ko
-                    ? "자동 추출"
-                    : "Automatic extraction"
-              }
+              text={value === "equipment" ? t.equipmentTab : t.automaticTab}
               preset={tab === value ? "bold" : "default"}
             />
           </Pressable>
@@ -952,11 +945,11 @@ const styles = StyleSheet.create({
   content: {
     alignSelf: "center",
     flexGrow: 1,
-    gap: 20,
+    gap: 14,
     maxWidth: 600,
-    paddingBottom: 28,
+    paddingBottom: 20,
     paddingHorizontal: 20,
-    paddingTop: 8,
+    paddingTop: 4,
     width: "100%",
   },
   currentTemperature: { alignItems: "center", flex: 1, flexDirection: "row", gap: 10, minWidth: 0 },
@@ -987,11 +980,11 @@ const styles = StyleSheet.create({
     padding: 16,
   },
   reading: { alignItems: "center", flexDirection: "row", gap: 8 },
-  screenTitle: { fontSize: 28, letterSpacing: -1, lineHeight: 38 },
+  screenTitle: { fontSize: 22, letterSpacing: -0.6, lineHeight: 30 },
   section: { borderRadius: 20, borderStyle: "dashed", borderWidth: 1, gap: 14, padding: 18 },
   statusRow: { alignItems: "center", flexDirection: "row", flexWrap: "nowrap", gap: 6 },
   statusText: { flexShrink: 1 },
-  tab: { alignItems: "center", borderTopWidth: 2, flex: 1, gap: 2, paddingVertical: 5 },
+  tab: { alignItems: "center", borderTopWidth: 2, flex: 1, gap: 1, paddingVertical: 4 },
   tabs: { borderTopWidth: 1, flexDirection: "row", paddingHorizontal: 20 },
   targetTemperature: { alignItems: "flex-end", gap: 2 },
   targetTemperatureButton: {
@@ -1011,5 +1004,4 @@ const styles = StyleSheet.create({
     padding: 16,
   },
   temperatureValue: { fontSize: 30, letterSpacing: -1, lineHeight: 38 },
-  welcome: { paddingTop: 0 },
 })

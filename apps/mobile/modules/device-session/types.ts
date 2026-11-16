@@ -110,6 +110,7 @@ export interface SessionSnapshot {
   error?: SessionErrorCode | null
 }
 export interface DeviceSession {
+  setExtractionLearningInclusion(id: string, included: boolean): Promise<ExtractionRecord>
   saveFailedExtractionRecord(id: string): Promise<void>
   deleteExtractionRecord(id: string): Promise<void>
   retrainExtractionModels(): Promise<ModelRebuildResult>

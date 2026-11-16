@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import {
   ActivityIndicator,
   Alert,
@@ -6,6 +6,7 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
+  Switch,
   View,
 } from "react-native"
 import { Feather } from "@expo/vector-icons"
@@ -47,13 +48,24 @@ export function ExtractionHistoryModal({
   const [loading, setLoading] = useState(true)
   const [failed, setFailed] = useState(false)
   const [retry, setRetry] = useState(0)
-  const [busy, setBusy] = useState<"delete" | "train">()
+  const [busy, setBusy] = useState<"delete" | "train" | "inclusion">()
   const [mutationFailed, setMutationFailed] = useState(false)
   const [feedback, setFeedback] = useState<string>()
+  const [toast, setToast] = useState<string>()
+  const toastTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  useEffect(
+    () => () => {
+      if (toastTimer.current) clearTimeout(toastTimer.current)
+    },
+    [],
+  )
   const [hideExample, setHideExample] = useMMKVBoolean("espr.extraction.hideExample.v1", storage)
   const t = korean
     ? {
         title: "추출 기록",
+        includeInRetraining: "재학습에 포함",
+        inclusionEnabled: "다음 재학습부터 포함됩니다.",
+        inclusionDisabled: "다음 재학습부터 제외됩니다.",
         deleteRecord: "기록 삭제",
         deleteTitle: "추출 기록을 삭제할까요?",
         deleteBody:
@@ -78,10 +90,12 @@ export function ExtractionHistoryModal({
         complete: "완료",
         interrupted: "중단됨",
         progress: "진행 중",
-        corrected: "추정 보정본",
       }
     : {
         title: "Extraction history",
+        includeInRetraining: "Include in retraining",
+        inclusionEnabled: "Will be included the next time you retrain.",
+        inclusionDisabled: "Will be excluded the next time you retrain.",
         deleteRecord: "Delete record",
         deleteTitle: "Delete this extraction record?",
         deleteBody:
@@ -106,7 +120,6 @@ export function ExtractionHistoryModal({
         complete: "Complete",
         interrupted: "Interrupted",
         progress: "In progress",
-        corrected: "Estimated correction",
       }
   useEffect(() => {
     let mounted = true
@@ -180,6 +193,25 @@ export function ExtractionHistoryModal({
       setBusy(undefined)
     }
   }
+  const setLearningInclusion = async (included: boolean) => {
+    if (!session || !record || busy || extractionActive) return
+    setBusy("inclusion")
+    setMutationFailed(false)
+    try {
+      const updated = await session.setExtractionLearningInclusion(record.summary.id, included)
+      setRecord(updated)
+      setHistory((current) =>
+        current.map((shot) => (shot.id === updated.summary.id ? updated.summary : shot)),
+      )
+      setToast(included ? t.inclusionEnabled : t.inclusionDisabled)
+      if (toastTimer.current) clearTimeout(toastTimer.current)
+      toastTimer.current = setTimeout(() => setToast(undefined), 2500)
+    } catch {
+      setMutationFailed(true)
+    } finally {
+      setBusy(undefined)
+    }
+  }
   const close = () => {
     if (!busy) onClose()
   }
@@ -196,7 +228,7 @@ export function ExtractionHistoryModal({
       ? t.example
       : shot.source
         ? `${shot.source.app} · #${shot.source.recordId}`
-        : `${new Date(shot.startedAt).toLocaleString()}${shot.correction ? ` · ${t.corrected}` : ""}`
+        : new Date(shot.startedAt).toLocaleString()
   const headerLeading = selected ? (
     <Pressable
       accessibilityRole="button"
@@ -268,6 +300,7 @@ export function ExtractionHistoryModal({
   return (
     <AppSheet
       title={selected?.isExample ? t.example : t.title}
+      toast={toast}
       onClose={close}
       disabled={!!busy}
       scroll={false}
@@ -359,6 +392,22 @@ export function ExtractionHistoryModal({
                   size="xs"
                   style={{ color: colors.textDim }}
                 />
+              )}
+              {record.summary.manuallySaved && !record.summary.isExample && (
+                <View style={styles.row}>
+                  <Text text={t.includeInRetraining} size="sm" />
+                  <Switch
+                    accessibilityLabel={t.includeInRetraining}
+                    value={record.summary.includeInRetraining === true}
+                    disabled={!session || !!busy || extractionActive}
+                    onValueChange={(included) => {
+                      void setLearningInclusion(included)
+                    }}
+                    thumbColor={colors.onTint}
+                    trackColor={{ false: colors.palette.neutral400, true: colors.tint }}
+                    ios_backgroundColor={colors.palette.neutral400}
+                  />
+                </View>
               )}
               {record.summary.reason && record.summary.reason !== "target" && (
                 <Text
@@ -452,13 +501,11 @@ export function ExtractionHistoryModal({
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={
-                item.correction
-                  ? shotTitle(item)
-                  : item.isExample
-                    ? t.example
-                    : item.source
-                      ? `${item.source.app} · #${item.source.recordId}`
-                      : `${new Date(item.startedAt).toLocaleString()} · ${item.targetGrams?.toFixed(1) ?? "—"} g`
+                item.isExample
+                  ? t.example
+                  : item.source
+                    ? `${item.source.app} · #${item.source.recordId}`
+                    : `${new Date(item.startedAt).toLocaleString()} · ${item.targetGrams?.toFixed(1) ?? "—"} g`
               }
               onPress={() => setSelected(item)}
               style={[styles.item, { borderColor: colors.border, backgroundColor: colors.surface }]}

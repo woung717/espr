@@ -310,6 +310,32 @@ final class NativeExtraction {
         }
     }
 
+    func setLearningInclusion(
+        _ id: String,
+        included: Bool,
+        completion: @escaping (String?, String?) -> Void
+    ) {
+        maintain(
+            [
+                "op": "historySetLearningInclusion",
+                "recordPath": file(id).path,
+                "included": included,
+            ],
+            deletedID: nil
+        ) { [self] error, result in
+            var record: [String: Any]?
+            if error == nil, let data = result?.data(using: .utf8),
+               let saved = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+            {
+                record = saved["record"] as? [String: Any]
+                if (lastRecord?["summary"] as? [String: Any])?["id"] as? String == id {
+                    lastRecord = record
+                }
+            }
+            completion(error, record.map { encode($0) })
+        }
+    }
+
     func deleteRecord(
         _ id: String,
         legacyModels: String,

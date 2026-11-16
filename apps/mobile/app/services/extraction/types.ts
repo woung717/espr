@@ -102,6 +102,7 @@ export interface ExtractionSummary extends Omit<
     machineStatusRttMs: number
     scaleQueryRttMs: number | null
   }
+  includeInRetraining?: boolean
   manuallySaved?: boolean
   isExample?: boolean
   id: string

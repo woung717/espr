@@ -351,6 +351,19 @@ internal class NativeExtraction(
             completion(error, result)
         }
     }
+    fun setLearningInclusion(id: String, included: Boolean, completion: (String?, String?) -> Unit) {
+        maintain(
+            JSONObject().put("op", "historySetLearningInclusion").put("recordPath", file(id).absolutePath)
+                .put("included", included),
+            null
+        ) { error, result ->
+            val record = if (error == null) JSONObject(result!!).getJSONObject("record") else null
+            if (record != null && lastRecord?.optJSONObject("summary")?.optString("id") == id) {
+                lastRecord = record
+            }
+            completion(error, record?.toString())
+        }
+    }
     fun deleteRecord(id: String, legacyModels: String, completion: (String?, String?) -> Unit) {
         val seeds = try {
             JSONObject(legacyModels)

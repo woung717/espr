@@ -1957,3 +1957,38 @@ test("explicit failure save delegates to native and preserves failures in the hi
     await session.dispose()
   }
 })
+
+test("failure inclusion is saved natively without rebuilding and is locked during extraction", async () => {
+  const { native, session } = setup()
+  const record = exampleExtraction()
+  record.summary = {
+    ...record.summary,
+    id: "saved-failure",
+    phase: "fault",
+    manuallySaved: true,
+    includeInRetraining: true,
+  }
+  const save = jest.fn(async (_id: string, _included: boolean) => JSON.stringify(record))
+  try {
+    await expect(
+      session.setExtractionLearningInclusion("saved-failure", true),
+    ).rejects.toMatchObject({ code: "deviceUnavailable" })
+    Object.assign(native, { setExtractionLearningInclusion: save })
+    expect(await session.setExtractionLearningInclusion("saved-failure", true)).toEqual(record)
+    expect(save).toHaveBeenCalledWith("saved-failure", true)
+    native.emit({
+      type: "extraction",
+      snapshot: JSON.stringify({ state: { ...record.summary, phase: "extracting" }, samples: [] }),
+    })
+    await expect(
+      session.setExtractionLearningInclusion("saved-failure", false),
+    ).rejects.toMatchObject({ code: "operationActive" })
+    expect(save).toHaveBeenCalledTimes(1)
+  } finally {
+    native.emit({
+      type: "extraction",
+      snapshot: JSON.stringify({ state: record.summary, samples: [] }),
+    })
+    await session.dispose()
+  }
+})

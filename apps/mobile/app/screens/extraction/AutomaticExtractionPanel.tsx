@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react"
-import { Pressable, StyleSheet, View } from "react-native"
+import { Pressable, StyleSheet, View, type StyleProp, type TextStyle } from "react-native"
 import { Feather, MaterialCommunityIcons } from "@expo/vector-icons"
 import { useMMKVString } from "react-native-mmkv"
 
@@ -24,11 +24,15 @@ export function AutomaticExtractionPanel({
   state,
   korean,
   onConnect,
+  title,
+  titleStyle,
 }: {
   session: DeviceSession | null
   state: SessionSnapshot
   korean: boolean
   onConnect: () => void
+  title: string
+  titleStyle?: StyleProp<TextStyle>
 }) {
   const { colors } = useAppTheme().theme
   const t = korean ? labels.ko : labels.en
@@ -51,6 +55,13 @@ export function AutomaticExtractionPanel({
       setTarget((Number(normalized) * 2).toFixed(1))
     }
   }
+  const nudge = (value: string, delta: number, min: number, max: number) => {
+    const current = Number(value)
+    const next = Math.min(max, Math.max(min, (Number.isFinite(current) ? current : min) + delta))
+    return next.toFixed(1)
+  }
+  const changeDoseBy = (delta: number) => changeDose(nudge(dose, delta, 1, 40))
+  const changeTargetBy = (delta: number) => setTarget((value) => nudge(value, delta, 1, 200))
   const [mode, setMode] = useState<"hotExtraction" | "onlyExtraction">("hotExtraction")
   const [error, setError] = useState<string>()
   const [requesting, setRequesting] = useState(false)
@@ -146,75 +157,35 @@ export function AutomaticExtractionPanel({
       setRequesting(false)
     }
   }
+  const ratioText =
+    Number.isFinite(Number(dose)) && Number(dose) > 0
+      ? (Number(target) / Number(dose)).toFixed(1)
+      : "—"
+  const resultYield = shot ? (shot.finalGrams ?? shot.weightGrams) : 0
+  const resultProgress =
+    shot?.targetGrams && shot.targetGrams > 0
+      ? Math.min(1, Math.max(0, resultYield / shot.targetGrams))
+      : 0
+  const resultFlow = active ? (scale?.flowGramsPerSecond ?? shot?.controlFlow) : shot?.controlFlow
+  const resultActionDisabled =
+    requesting || shot?.phase === "stopping" || shot?.phase === "settling"
   return (
     <>
       <View
-        style={[styles.panel, { backgroundColor: colors.surface, borderColor: colors.border }]}
+        testID="automatic-page"
+        style={styles.page}
         accessibilityElementsHidden={historyOpen || settingsOpen || presetsOpen}
         importantForAccessibility={
           historyOpen || settingsOpen || presetsOpen ? "no-hide-descendants" : "auto"
         }
       >
-        <View style={styles.header}>
-          <View style={styles.headerTitle}>
-            <Text text={t.title} preset="subheading" />
-            <View style={styles.headerReadings}>
-              <View style={styles.headerMetric}>
-                <Feather name="thermometer" size={12} color={colors.textDim} />
-                <Text
-                  text={`${temperatureText}°${temperatureUnit}`}
-                  size="xs"
-                  style={{ color: colors.textDim }}
-                />
-                <Text text="/" size="xs" style={{ color: colors.textDim }} />
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={`${t.targetTemperature}: ${targetTemperature}°${temperatureUnit}`}
-                  accessibilityState={{ disabled: !settingsAvailable }}
-                  disabled={!settingsAvailable}
-                  hitSlop={8}
-                  style={styles.headerMetric}
-                  onPress={() => {
-                    setTemperatureOnly(true)
-                    setSettingsOpen(true)
-                  }}
-                >
-                  <MaterialCommunityIcons
-                    name="thermometer-check"
-                    size={13}
-                    color={colors.textDim}
-                  />
-                  <Text
-                    text={`${targetTemperature}°${temperatureUnit}`}
-                    size="xs"
-                    style={[
-                      { color: colors.textDim, borderBottomColor: colors.textDim },
-                      settingsAvailable && styles.editableReading,
-                    ]}
-                  />
-                </Pressable>
-              </View>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={`${t.tare}: ${weightText}`}
-                accessibilityState={{ disabled: !canTare }}
-                disabled={!canTare}
-                hitSlop={8}
-                style={styles.headerMetric}
-                onPress={() => void act(() => session!.scaleAction(scale!.id, "tare"), t.tareError)}
-              >
-                <MaterialCommunityIcons name="scale" size={13} color={colors.textDim} />
-                <Text
-                  text={weightText}
-                  size="xs"
-                  style={[
-                    { color: colors.textDim, borderBottomColor: colors.textDim },
-                    canTare && styles.editableReading,
-                  ]}
-                />
-              </Pressable>
-            </View>
-          </View>
+        <View style={styles.titleRow}>
+          <Text
+            testID="page-title"
+            text={title}
+            style={[titleStyle, { color: colors.text }]}
+            weight="semiBold"
+          />
           <View style={styles.headerActions}>
             <Pressable
               accessibilityRole="button"
@@ -223,7 +194,7 @@ export function AutomaticExtractionPanel({
               onPress={() => setHistoryOpen(true)}
               style={styles.historyButton}
             >
-              <Feather name="list" size={22} color={colors.text} />
+              <Feather name="list" size={21} color={colors.text} />
             </Pressable>
             <DeviceCardMenu
               label={t.menu}
@@ -251,89 +222,258 @@ export function AutomaticExtractionPanel({
             />
           </View>
         </View>
+
+        <View style={[styles.readings, { backgroundColor: colors.surfaceMuted }]}>
+          <View style={styles.reading}>
+            <Text text={t.machine} size="xxs" style={{ color: colors.textDim }} />
+            <Text
+              text={`${temperatureText}°${temperatureUnit}`}
+              preset="subheading"
+              weight="semiBold"
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.7}
+            />
+          </View>
+          <View style={[styles.readingDivider, { backgroundColor: colors.border }]} />
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`${t.targetTemperature}: ${targetTemperature}°${temperatureUnit}`}
+            accessibilityState={{ disabled: !settingsAvailable }}
+            disabled={!settingsAvailable}
+            hitSlop={8}
+            onPress={() => {
+              setTemperatureOnly(true)
+              setSettingsOpen(true)
+            }}
+            style={styles.reading}
+          >
+            <Text
+              text={t.targetTemperature}
+              size="xxs"
+              numberOfLines={1}
+              style={{ color: colors.textDim }}
+            />
+            <View style={styles.readingValue}>
+              <Text
+                text={`${targetTemperature}°${temperatureUnit}`}
+                preset="subheading"
+                weight="semiBold"
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.7}
+                style={{ color: settingsAvailable ? colors.tint : colors.text }}
+              />
+              {settingsAvailable && <Feather name="edit-2" size={11} color={colors.tint} />}
+            </View>
+          </Pressable>
+          <View style={[styles.readingDivider, { backgroundColor: colors.border }]} />
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`${t.tare}: ${weightText}`}
+            accessibilityState={{ disabled: !canTare }}
+            disabled={!canTare}
+            hitSlop={8}
+            onPress={() => void act(() => session!.scaleAction(scale!.id, "tare"), t.tareError)}
+            style={styles.reading}
+          >
+            <Text text={t.scale} size="xxs" style={{ color: colors.textDim }} />
+            <Text
+              text={weightText}
+              preset="subheading"
+              weight="semiBold"
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.7}
+              style={{ color: canTare ? colors.tint : colors.text }}
+            />
+          </Pressable>
+        </View>
+
         {connected || showingShot ? (
-          <>
-            {showingSetup && (
-              <>
-                <View style={styles.inputRow}>
-                  <TextField
-                    containerStyle={styles.inputColumn}
-                    LabelTextProps={{ style: styles.setupLabel }}
-                    style={styles.setupInput}
-                    label={korean ? "원두 투입량 (g)" : "Dose (g)"}
-                    value={dose}
-                    onChangeText={changeDose}
-                    editable={!requesting}
-                    keyboardType="decimal-pad"
-                  />
-                  <Text text=":" size="md" style={styles.colon} />
-                  <TextField
-                    containerStyle={styles.inputColumn}
-                    LabelTextProps={{ style: styles.setupLabel }}
-                    style={styles.setupInput}
-                    label={t.target}
-                    value={target}
-                    onChangeText={(value) => setTarget(value.replace(",", "."))}
-                    editable={!active && !requesting}
-                    keyboardType="decimal-pad"
-                  />
+          showingSetup ? (
+            <>
+              <View style={styles.brewFields}>
+                <View style={styles.field}>
+                  <Text text={t.dose} size="xxs" style={{ color: colors.textDim }} />
+                  <View style={[styles.stepper, { backgroundColor: colors.surfaceMuted }]}>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={t.decreaseDose}
+                      disabled={requesting}
+                      onPress={() => changeDoseBy(-0.5)}
+                      style={[styles.stepButton, { backgroundColor: colors.surface }]}
+                    >
+                      <Feather
+                        name="minus"
+                        size={16}
+                        color={requesting ? colors.textDim : colors.text}
+                      />
+                    </Pressable>
+                    <TextField
+                      containerStyle={styles.stepperField}
+                      inputWrapperStyle={[
+                        styles.stepperWrapper,
+                        { backgroundColor: colors.transparent },
+                      ]}
+                      style={styles.stepperInput}
+                      accessibilityLabel={t.dose}
+                      value={dose}
+                      onChangeText={changeDose}
+                      editable={!requesting}
+                      keyboardType="decimal-pad"
+                    />
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={t.increaseDose}
+                      disabled={requesting}
+                      onPress={() => changeDoseBy(0.5)}
+                      style={[styles.stepButton, { backgroundColor: colors.surface }]}
+                    >
+                      <Feather
+                        name="plus"
+                        size={16}
+                        color={requesting ? colors.textDim : colors.text}
+                      />
+                    </Pressable>
+                  </View>
                 </View>
-                <View style={styles.modes}>
-                  {(["hotExtraction", "onlyExtraction"] as const).map((value) => (
+                <Text
+                  text={`1 : ${ratioText}`}
+                  size="xxs"
+                  weight="bold"
+                  style={[styles.ratio, { color: colors.tint }]}
+                />
+                <View style={styles.field}>
+                  <Text text={t.target} size="xxs" style={{ color: colors.textDim }} />
+                  <View style={[styles.stepper, { backgroundColor: colors.surfaceMuted }]}>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={t.decreaseTarget}
+                      disabled={requesting}
+                      onPress={() => changeTargetBy(-1)}
+                      style={[styles.stepButton, { backgroundColor: colors.surface }]}
+                    >
+                      <Feather
+                        name="minus"
+                        size={16}
+                        color={requesting ? colors.textDim : colors.text}
+                      />
+                    </Pressable>
+                    <TextField
+                      containerStyle={styles.stepperField}
+                      inputWrapperStyle={[
+                        styles.stepperWrapper,
+                        { backgroundColor: colors.transparent },
+                      ]}
+                      style={styles.stepperInput}
+                      accessibilityLabel={t.target}
+                      value={target}
+                      onChangeText={(value) => setTarget(value.replace(",", "."))}
+                      editable={!requesting}
+                      keyboardType="decimal-pad"
+                    />
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={t.increaseTarget}
+                      disabled={requesting}
+                      onPress={() => changeTargetBy(1)}
+                      style={[styles.stepButton, { backgroundColor: colors.surface }]}
+                    >
+                      <Feather
+                        name="plus"
+                        size={16}
+                        color={requesting ? colors.textDim : colors.text}
+                      />
+                    </Pressable>
+                  </View>
+                </View>
+              </View>
+              <View style={styles.modes}>
+                {(["hotExtraction", "onlyExtraction"] as const).map((value) => {
+                  const selected = mode === value
+                  return (
                     <Pressable
                       key={value}
                       accessibilityRole="radio"
                       accessibilityState={{
-                        checked: mode === value,
-                        disabled: active || requesting,
+                        checked: selected,
+                        disabled: requesting,
                       }}
-                      disabled={active || requesting}
+                      disabled={requesting}
                       onPress={() => setMode(value)}
                       style={[
                         styles.mode,
                         {
-                          borderColor: mode === value ? colors.tint : colors.border,
-                          backgroundColor:
-                            mode === value ? colors.tintInactive : colors.surfaceMuted,
+                          backgroundColor: selected ? colors.tintInactive : colors.surfaceMuted,
                         },
                       ]}
                     >
+                      <View
+                        style={[
+                          styles.modeIcon,
+                          {
+                            backgroundColor: selected ? colors.tint : colors.surface,
+                          },
+                        ]}
+                      >
+                        <MaterialCommunityIcons
+                          name="coffee-maker"
+                          size={18}
+                          color={selected ? colors.onTint : colors.textDim}
+                        />
+                        {value === "hotExtraction" && (
+                          <MaterialCommunityIcons
+                            name="thermometer"
+                            size={11}
+                            color={selected ? colors.onTint : colors.textDim}
+                            style={styles.modeHeat}
+                          />
+                        )}
+                      </View>
                       <Text
                         text={value === "onlyExtraction" ? t.brew : t.heated}
                         size="xs"
-                        style={{ color: mode === value ? colors.tint : colors.textDim }}
+                        weight="semiBold"
+                        style={[styles.modeLabel, { color: selected ? colors.tint : colors.text }]}
                       />
                     </Pressable>
-                  ))}
-                </View>
-              </>
-            )}
-            {!active && showingSetup ? (
-              <>
-                <Button
-                  preset="filled"
-                  text={t.start}
-                  disabled={!ready || requesting}
-                  onPress={() => {
-                    void act(() =>
-                      session!.startAutomaticExtraction({
-                        machineId: machine!.id,
-                        scaleId: scale!.id,
-                        machineModel: machine!.model,
-                        scaleModel: scale!.model,
-                        doseGrams: Number(dose),
-                        targetGrams: Number(target),
-                        mode,
-                      }),
-                    )
-                  }}
-                />
-              </>
-            ) : null}
-            {showingShot && shot && (
-              <View style={[styles.result, { borderColor: colors.border }]}>
+                  )
+                })}
+              </View>
+              <Button
+                preset="filled"
+                text={t.start}
+                disabled={!ready || requesting}
+                onPress={() => {
+                  void act(() =>
+                    session!.startAutomaticExtraction({
+                      machineId: machine!.id,
+                      scaleId: scale!.id,
+                      machineModel: machine!.model,
+                      scaleModel: scale!.model,
+                      doseGrams: Number(dose),
+                      targetGrams: Number(target),
+                      mode,
+                    }),
+                  )
+                }}
+                LeftAccessory={(props) => (
+                  <Feather name="play" size={16} color={colors.onTint} style={props.style} />
+                )}
+                style={styles.startButton}
+              />
+              <Text
+                text={t.requirement}
+                size="xxs"
+                style={[styles.centered, { color: colors.textDim }]}
+              />
+            </>
+          ) : (
+            shot && (
+              <View style={styles.result}>
                 <View style={styles.resultHeader}>
-                  <View style={styles.status}>
+                  <View style={styles.resultStatus}>
                     <Text
                       text={
                         shot.phase === "extracting" && timeline?.originMs === null
@@ -351,11 +491,8 @@ export function AutomaticExtractionPanel({
                   <Pressable
                     accessibilityRole="button"
                     accessibilityLabel={active ? t.stop : t.back}
-                    accessibilityState={{
-                      disabled:
-                        requesting || shot.phase === "stopping" || shot.phase === "settling",
-                    }}
-                    disabled={requesting || shot.phase === "stopping" || shot.phase === "settling"}
+                    accessibilityState={{ disabled: resultActionDisabled }}
+                    disabled={resultActionDisabled}
                     onPress={() => {
                       if (active) void act(() => session!.stopAutomaticExtraction())
                       else {
@@ -363,40 +500,70 @@ export function AutomaticExtractionPanel({
                         setError(undefined)
                       }
                     }}
-                    style={styles.resultAction}
+                    style={[
+                      styles.resultAction,
+                      {
+                        backgroundColor: active ? colors.errorBackground : colors.surface,
+                        borderColor: active ? colors.error : colors.border,
+                      },
+                    ]}
                   >
                     <Feather
                       name={active ? "stop-circle" : "corner-up-left"}
-                      size={26}
+                      size={16}
                       color={
-                        requesting || shot.phase === "stopping" || shot.phase === "settling"
+                        resultActionDisabled ? colors.textDim : active ? colors.error : colors.text
+                      }
+                    />
+                    <Text
+                      text={active ? t.stop : t.back}
+                      size="xs"
+                      weight="semiBold"
+                      style={{
+                        color: resultActionDisabled
                           ? colors.textDim
                           : active
                             ? colors.error
-                            : colors.text
-                      }
+                            : colors.text,
+                      }}
                     />
                   </Pressable>
                 </View>
-                <View style={styles.liveNumbers}>
-                  <View style={styles.metric}>
-                    <Text text="Yield" size="xs" />
+                <View
+                  style={[
+                    styles.liveMetrics,
+                    { borderTopColor: colors.border, borderBottomColor: colors.border },
+                  ]}
+                >
+                  <View style={styles.liveMetric}>
+                    <Text text={t.current} size="xxs" style={{ color: colors.textDim }} />
                     <Text
                       testID="automatic-yield"
-                      text={`${(shot.finalGrams ?? shot.weightGrams).toFixed(1)} g`}
-                      preset="heading"
+                      text={`${resultYield.toFixed(1)} g`}
+                      weight="semiBold"
                       numberOfLines={1}
                       adjustsFontSizeToFit
                       minimumFontScale={0.7}
                       style={styles.liveValue}
                     />
                   </View>
-                  <View style={styles.metric}>
-                    <Text text="Flow" size="xs" />
+                  <View style={[styles.liveDivider, { backgroundColor: colors.border }]} />
+                  <View style={styles.liveMetric}>
+                    <Text text={t.time} size="xxs" style={{ color: colors.textDim }} />
+                    <Text
+                      text={chartTime(timeline?.durationMs ?? 0)}
+                      weight="semiBold"
+                      numberOfLines={1}
+                      style={styles.liveValue}
+                    />
+                  </View>
+                  <View style={[styles.liveDivider, { backgroundColor: colors.border }]} />
+                  <View style={styles.liveMetric}>
+                    <Text text={t.flow} size="xxs" style={{ color: colors.textDim }} />
                     <Text
                       testID="automatic-flow"
-                      text={`${(active ? (scale?.flowGramsPerSecond ?? shot.controlFlow) : shot.controlFlow)?.toFixed(1) ?? "—"} g/s`}
-                      preset="heading"
+                      text={`${resultFlow?.toFixed(1) ?? "—"} g/s`}
+                      weight="semiBold"
                       numberOfLines={1}
                       adjustsFontSizeToFit
                       minimumFontScale={0.7}
@@ -404,24 +571,35 @@ export function AutomaticExtractionPanel({
                     />
                   </View>
                 </View>
-
-                {!active && shot.reason && (
-                  <Text
-                    text={t.reasons[shot.reason]}
-                    style={{ color: shot.phase === "fault" ? colors.error : colors.textDim }}
+                <View style={[styles.progressTrack, { backgroundColor: colors.border }]}>
+                  <View
+                    style={[
+                      styles.progressFill,
+                      { backgroundColor: colors.tint, width: `${resultProgress * 100}%` },
+                    ]}
                   />
-                )}
-                {!active && shot.errorGrams != null && (
+                </View>
+                <View style={[styles.details, { borderTopColor: colors.border }]}>
+                  {!active && shot.reason && (
+                    <Text
+                      text={t.reasons[shot.reason]}
+                      style={{ color: shot.phase === "fault" ? colors.error : colors.textDim }}
+                    />
+                  )}
+                  {!active && shot.errorGrams != null && (
+                    <Text
+                      text={`${t.delta} ${shot.errorGrams >= 0 ? "+" : ""}${shot.errorGrams.toFixed(1)} g`}
+                    />
+                  )}
+                  {!active && (
+                    <Text size="xs" text={shot.learningApplied ? t.trained : t.excluded} />
+                  )}
                   <Text
-                    text={`${t.delta} ${shot.errorGrams >= 0 ? "+" : ""}${shot.errorGrams.toFixed(1)} g`}
+                    text={`${t.doseShort} ${shot.doseGrams?.toFixed(1) ?? "—"} g · ${t.targetShort} ${shot.targetGrams?.toFixed(1) ?? "—"} g`}
+                    size="xs"
                   />
-                )}
-                {!active && <Text size="xs" text={shot.learningApplied ? t.trained : t.excluded} />}
-                <Text
-                  text={`${korean ? "투입량" : "Dose"} ${shot.doseGrams?.toFixed(1) ?? "—"} g · ${t.target} ${shot.targetGrams?.toFixed(1) ?? "—"} g`}
-                  size="xs"
-                />
-                <Text text={`${t.prediction} ${shot.predictedFinalGrams?.toFixed(1) ?? "—"} g`} />
+                  <Text text={`${t.prediction} ${shot.predictedFinalGrams?.toFixed(1) ?? "—"} g`} />
+                </View>
                 {shot.phase === "fault" &&
                 (state.automaticExtractionSamples?.length || currentRecord?.samples.length) ? (
                   <Button
@@ -456,26 +634,35 @@ export function AutomaticExtractionPanel({
                   timeOriginMs={timeline?.originMs}
                 />
               </View>
-            )}
-            {showingSetup && (
-              <Text size="xs" text={t.requirement} style={{ color: colors.textDim }} />
-            )}
-            {active && <Text size="xs" text={t.foreground} style={{ color: colors.textDim }} />}
-            {error && (
-              <Text text={error} accessibilityRole="alert" style={{ color: colors.error }} />
-            )}
-          </>
+            )
+          )
         ) : (
-          <View
-            testID="automatic-connection-placeholder"
-            style={[styles.connectionPlaceholder, { borderColor: colors.border }]}
-          >
-            <Feather name="bluetooth" size={32} color={colors.tint} />
-            <Text text={t.connectionRequired} preset="bold" style={styles.centered} />
-            <Text text={t.connectBoth} style={[styles.centered, { color: colors.textDim }]} />
-            <Button text={t.connectDevices} onPress={onConnect} />
+          <View testID="automatic-connection-placeholder" style={styles.connectionPlaceholder}>
+            <View style={[styles.connectionIcon, { backgroundColor: colors.tintInactive }]}>
+              <Feather name="bluetooth" size={28} color={colors.tint} />
+            </View>
+            <Text
+              text={t.connectionRequired}
+              preset="subheading"
+              weight="semiBold"
+              style={styles.centered}
+            />
+            <Text
+              text={t.connectBoth}
+              size="xs"
+              style={[styles.centered, { color: colors.textDim }]}
+            />
+            <Button text={t.connectDevices} onPress={onConnect} style={styles.connectButton} />
           </View>
         )}
+        {active && (
+          <Text
+            text={t.foreground}
+            size="xxs"
+            style={[styles.centered, { color: colors.textDim }]}
+          />
+        )}
+        {error && <Text text={error} accessibilityRole="alert" style={{ color: colors.error }} />}
       </View>
       {machine && session && (
         <EquipmentControls
@@ -506,43 +693,119 @@ export function AutomaticExtractionPanel({
   )
 }
 const styles = StyleSheet.create({
+  brewFields: { alignItems: "center", flexDirection: "row", gap: 9 },
   centered: { textAlign: "center" },
-  colon: { alignSelf: "flex-end", height: 48, lineHeight: 48 },
+  connectButton: { alignSelf: "stretch", marginTop: 2 },
+  connectionIcon: {
+    alignItems: "center",
+    borderRadius: 24,
+    height: 52,
+    justifyContent: "center",
+    width: 52,
+  },
   connectionPlaceholder: {
     alignItems: "center",
-    borderRadius: 22,
-    borderWidth: 1,
-    gap: 16,
-    padding: 28,
+    gap: 14,
+    paddingHorizontal: 16,
+    paddingVertical: 36,
   },
-  editableReading: { borderBottomWidth: 1, borderStyle: "dotted" },
-  header: { alignItems: "center", flexDirection: "row", justifyContent: "space-between" },
-  headerActions: { alignItems: "center", flexDirection: "row", gap: 4 },
-  headerMetric: { alignItems: "center", flexDirection: "row", gap: 3 },
-  headerReadings: { alignItems: "center", flexDirection: "row", flexWrap: "wrap", gap: 10 },
-  headerTitle: {
-    alignItems: "flex-start",
-    flex: 1,
-    gap: 6,
-  },
+  details: { borderTopWidth: StyleSheet.hairlineWidth, gap: 6, paddingTop: 12 },
+  field: { flex: 1, gap: 6, minWidth: 0 },
+  headerActions: { alignItems: "center", flexDirection: "row", gap: 2 },
   historyButton: { alignItems: "center", height: 40, justifyContent: "center", width: 40 },
-  inputColumn: { flex: 1, minWidth: 0 },
-  inputRow: { alignItems: "center", flexDirection: "row", gap: 10 },
-  liveNumbers: { flexDirection: "row", gap: 16 },
-  liveValue: { fontSize: 28, letterSpacing: -1, lineHeight: 36 },
-  metric: { flex: 1, gap: 4 },
-  mode: { alignItems: "center", borderRadius: 12, borderWidth: 1, flex: 1, padding: 12 },
+  liveDivider: { alignSelf: "stretch", width: StyleSheet.hairlineWidth },
+  liveMetric: { alignItems: "center", flex: 1, gap: 2, minWidth: 0 },
+  liveMetrics: {
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    flexDirection: "row",
+    paddingVertical: 12,
+  },
+  liveValue: { fontSize: 24, letterSpacing: -0.8, lineHeight: 30 },
+  mode: {
+    alignItems: "center",
+    borderRadius: 14,
+    flex: 1,
+    flexDirection: "row",
+    gap: 9,
+    minWidth: 0,
+    padding: 10,
+  },
+  modeHeat: { bottom: 0, position: "absolute", right: 0 },
+  modeIcon: {
+    alignItems: "center",
+    borderRadius: 10,
+    height: 32,
+    justifyContent: "center",
+    width: 32,
+  },
+  modeLabel: { flexShrink: 1, lineHeight: 15 },
   modes: { flexDirection: "row", gap: 8 },
-  panel: { borderRadius: 24, borderWidth: 1, gap: 18, padding: 16 },
-  result: { borderRadius: 22, borderWidth: 1, gap: 10, padding: 16 },
-  resultAction: { alignItems: "center", height: 44, justifyContent: "center", width: 44 },
+  page: { gap: 16 },
+  progressFill: { borderRadius: 2, height: "100%" },
+  progressTrack: { borderRadius: 2, height: 4, overflow: "hidden" },
+  ratio: { alignSelf: "flex-end", marginBottom: 13 },
+  reading: {
+    alignItems: "center",
+    flex: 1,
+    gap: 3,
+    justifyContent: "center",
+    minWidth: 0,
+    paddingHorizontal: 2,
+  },
+  readingDivider: { alignSelf: "stretch", width: StyleSheet.hairlineWidth },
+  readingValue: { alignItems: "center", flexDirection: "row", gap: 4 },
+  readings: {
+    borderRadius: 16,
+    flexDirection: "row",
+    paddingHorizontal: 4,
+    paddingVertical: 10,
+  },
+  result: { gap: 14 },
+  resultAction: {
+    alignItems: "center",
+    borderRadius: 12,
+    borderWidth: 1,
+    flexDirection: "row",
+    gap: 6,
+    minHeight: 36,
+    paddingHorizontal: 10,
+  },
   resultHeader: {
     alignItems: "center",
     flexDirection: "row",
     gap: 8,
     justifyContent: "space-between",
   },
-  setupInput: { fontSize: 22, textAlign: "center" },
-  setupLabel: { fontSize: 12, lineHeight: 18, minHeight: 18 },
-  status: { flex: 1 },
+  resultStatus: { flex: 1, gap: 2 },
+  startButton: { borderRadius: 16, minHeight: 52 },
+  stepButton: {
+    alignItems: "center",
+    borderRadius: 9,
+    height: 30,
+    justifyContent: "center",
+    width: 30,
+  },
+  stepper: { alignItems: "center", borderRadius: 12, flexDirection: "row", padding: 4 },
+  stepperField: { flex: 1, minWidth: 0 },
+  stepperInput: {
+    fontSize: 21,
+    height: 34,
+    letterSpacing: -0.5,
+    lineHeight: 26,
+    paddingHorizontal: 0,
+    paddingVertical: 0,
+    textAlign: "center",
+  },
+  stepperWrapper: {
+    borderRadius: 0,
+    borderWidth: 0,
+    minHeight: 34,
+  },
+  titleRow: {
+    alignItems: "center",
+    flexDirection: "row",
+    gap: 8,
+    justifyContent: "space-between",
+  },
 })

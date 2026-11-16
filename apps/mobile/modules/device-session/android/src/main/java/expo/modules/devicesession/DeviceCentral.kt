@@ -63,6 +63,8 @@ class DeviceCentral(private val context: Context, private val changed: (Map<Stri
     fun extractionRecord(id: String, completion: (String?, String?) -> Unit) = extraction.record(id, completion)
     fun saveFailedExtractionRecord(id: String, completion: (String?, String?) -> Unit) =
         extraction.saveFailedRecord(id, completion)
+    fun setExtractionLearningInclusion(id: String, included: Boolean, completion: (String?, String?) -> Unit) =
+        extraction.setLearningInclusion(id, included, completion)
     fun deleteExtractionRecord(id: String, legacyModels: String, completion: (String?, String?) -> Unit) =
         extraction.deleteRecord(id, legacyModels, completion)
     fun retrainExtractionModels(records: String, completion: (String?, String?) -> Unit) =

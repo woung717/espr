@@ -712,7 +712,7 @@ impl Control {
             }
             if self
                 .zero
-                .is_some_and(|(since, _)| received - since >= 3000.0)
+                .is_some_and(|(since, _)| received - since >= 2500.0)
             {
                 self.finish()
             }
@@ -730,7 +730,7 @@ impl Control {
         let error = w - math::num(&self.config, "targetGrams");
         self.summary["finalGrams"] = json!(w);
         self.summary["errorGrams"] = json!(error);
-        self.event("zeroFlowHeld3000ms");
+        self.event("zeroFlowHeld2500ms");
         if let Some((features, residual)) = crate::history::training_example(&self.summary) {
             let model = self.model.learn(&features, residual);
             self.summary["learningApplied"] = json!(true);
@@ -1448,6 +1448,30 @@ mod tests {
         }
     }
     #[test]
+    fn stable_zero_flow_finishes_at_2500_ms_with_the_current_weight() {
+        let mut c = new();
+        startup(&mut c);
+        c.stop("manual");
+        confirm_stop(&mut c);
+        c.now += 100.0;
+        c.weight(19.8, Some(0.0), false, c.now);
+        for _ in 0..24 {
+            c.now += 100.0;
+            c.weight(19.8, Some(0.0), false, c.now);
+        }
+        assert_eq!(c.phase(), "settling");
+        c.now += 100.0;
+        c.weight(19.8, Some(0.0), false, c.now);
+        assert_eq!(c.phase(), "completed");
+        assert_eq!(c.summary["finalGrams"], 19.8);
+        assert!((math::num(&c.summary, "errorGrams") + 0.2).abs() < 1e-9);
+        assert!(
+            c.events
+                .iter()
+                .any(|event| event["type"] == "zeroFlowHeld2500ms")
+        );
+    }
+    #[test]
     fn nonzero_drip_resets_stabilization_and_missing_samples_do_not_finish() {
         let mut c = new();
         startup(&mut c);
@@ -1460,7 +1484,7 @@ mod tests {
         assert_eq!(c.phase(), "settling");
         c.now += 100.0;
         c.weight(0.0, Some(0.1), false, c.now);
-        for _ in 0..30 {
+        for _ in 0..25 {
             c.now += 100.0;
             c.weight(0.0, Some(0.0), false, c.now);
         }

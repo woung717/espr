@@ -45,6 +45,7 @@ function nativeSession(initial?: Partial<SessionSnapshot>) {
     ...initial,
   }
   const session: DeviceSession = {
+    setExtractionLearningInclusion: jest.fn(async () => exampleExtraction()),
     saveFailedExtractionRecord: jest.fn(async () => {}),
     deleteExtractionRecord: jest.fn(async () => {}),
     retrainExtractionModels: jest.fn(async () => ({
@@ -181,17 +182,30 @@ function show(session: DeviceSession | null) {
     </SafeAreaInsetsContext.Provider>,
   )
 }
+async function loaded(bridge: ReturnType<typeof nativeSession>) {
+  await waitFor(() => expect(bridge.session.getState).toHaveBeenCalled())
+  await act(async () => {})
+}
 
 test("an empty registration screen searches through the native session", async () => {
   const bridge = nativeSession()
   const view = show(bridge.session)
   await waitFor(() => expect(bridge.session.getState).toHaveBeenCalled())
-  expect(view.getByText("Connect your equipment")).toBeTruthy()
+  expect(view.getByTestId("page-title").props.children).toBe("Equipment")
   expect(view.queryByText("Your coffee, connected.")).toBeNull()
   expect(view.queryByText("Find nearby devices")).toBeNull()
   fireEvent.press(view.getByText("Add Espresso Machine"))
   await act(async () => {})
   await waitFor(() => expect(bridge.session.scan).toHaveBeenCalledTimes(1))
+})
+
+test("each tab page uses its tab name as the page title", async () => {
+  const bridge = nativeSession()
+  const view = show(bridge.session)
+  await loaded(bridge)
+  expect(view.getByTestId("page-title").props.children).toBe("Equipment")
+  fireEvent.press(view.getByRole("tab", { name: "Automatic extraction" }))
+  expect(view.getByTestId("page-title").props.children).toBe("Automatic extraction")
 })
 
 test("registration asks the session to detect the model instead of presenting a model picker", async () => {
@@ -207,7 +221,7 @@ test("registration asks the session to detect the model instead of presenting a 
   expect(view.queryByLabelText("PCM03SMAX")).toBeNull()
   fireEvent.press(view.getByText("Connect and register"))
   await waitFor(() => expect(bridge.session.selectDevice).toHaveBeenCalledWith("machine"))
-  expect(view.queryByText("Your brew station")).toBeNull()
+  expect(view.queryByLabelText("Device menu: Espresso machine")).toBeNull()
   bridge.emit({
     devices: [
       {
@@ -222,7 +236,7 @@ test("registration asks the session to detect the model instead of presenting a 
       },
     ],
   })
-  expect(view.getByText("Your brew station")).toBeTruthy()
+  expect(view.getByLabelText("Device menu: Espresso machine")).toBeTruthy()
   expect(view.getByText("60 °C")).toBeTruthy()
 })
 
@@ -243,7 +257,7 @@ test("a mismatched model stays on registration without a global error card", asy
       },
     ],
   })
-  expect(view.getByText("Connect your equipment")).toBeTruthy()
+  expect(view.getByTestId("page-title").props.children).toBe("Equipment")
   expect(view.queryByText(/model could not be verified/)).toBeNull()
 })
 
@@ -305,7 +319,7 @@ test("the home controls start an operation and save a device-bounded temperature
     ],
   })
   const view = show(bridge.session)
-  await view.findByText("Your brew station")
+  await loaded(bridge)
   for (const label of ["Start heated extraction", "Start hot water", "Start extraction"]) {
     expect(view.getByRole("button", { name: label })).toBeTruthy()
     expect(view.queryByText(label)).toBeNull()
@@ -347,7 +361,7 @@ test("the preheat sheet starts a backed-up heated extraction at the chosen tempe
     ],
   })
   const view = show(bridge.session)
-  await view.findByText("Your brew station")
+  await loaded(bridge)
   fireEvent.press(view.getByRole("button", { name: /^Preheat:/ }))
   expect(view.getByText("Preheat temperature")).toBeTruthy()
   expect(view.getByText("Target temperature: 92 °C")).toBeTruthy()
@@ -385,7 +399,7 @@ test("the preheat sheet reloads the last started temperature", async () => {
     ],
   })
   const view = show(bridge.session)
-  await view.findByText("Your brew station")
+  await loaded(bridge)
   fireEvent.press(view.getByRole("button", { name: /^Preheat:/ }))
   expect(view.getByLabelText("Preheat temperature 94").props.accessibilityState).toMatchObject({
     selected: true,
@@ -414,7 +428,7 @@ test("the temperature picker rounds device bounds to a 96 C maximum", async () =
     ],
   })
   const view = show(bridge.session)
-  await view.findByText("Your brew station")
+  await loaded(bridge)
   fireEvent.press(view.getByRole("button", { name: "Target temperature 92 °C" }))
   expect(view.queryByText("Synchronize clock")).toBeNull()
   expect(view.queryByLabelText("Load preset")).toBeNull()
@@ -456,7 +470,7 @@ test("temperature unit choices split the available row in half", async () => {
     ],
   })
   const view = show(bridge.session)
-  await view.findByText("Your brew station")
+  await loaded(bridge)
   fireEvent.press(view.getByLabelText("Device menu: Espresso machine"))
   fireEvent.press(view.getByLabelText("Extraction settings"))
   const celsius = view.getByRole("radio", { name: "°C" })
@@ -521,7 +535,7 @@ test("extraction settings use sliders and extraction schedules live in a separat
     ],
   })
   const view = show(bridge.session)
-  await view.findByText("Your brew station")
+  await loaded(bridge)
   fireEvent.press(view.getByLabelText("Device menu: Espresso machine"))
   fireEvent.press(view.getByLabelText("Extraction settings"))
   expect(view.queryByText("Save extraction schedule")).toBeNull()
@@ -726,7 +740,7 @@ test("machine presets load from the device menu and settings only offer saving",
     ],
   })
   const view = show(bridge.session)
-  await view.findByText("Your brew station")
+  await loaded(bridge)
   expect(view.UNSAFE_getAllByType(ScrollView)[0].props.keyboardShouldPersistTaps).toBe("handled")
   fireEvent.press(view.getByLabelText("Device menu: Espresso machine"))
   fireEvent.press(view.getByLabelText("Load preset"))
@@ -794,7 +808,7 @@ test("automatic settings writes preserve edit order even after closing the sheet
       }),
   )
   const view = show(bridge.session)
-  await view.findByText("Your brew station")
+  await loaded(bridge)
   fireEvent.press(view.getByLabelText("Device menu: Espresso machine"))
   fireEvent.press(view.getByLabelText("Extraction settings"))
   expect(bridge.session.setWorkParameters).not.toHaveBeenCalled()
@@ -857,7 +871,7 @@ test("machine and scale battery indicators sit beside connection state and clear
   }
   const bridge = nativeSession({ devices: [machine, scale] })
   const view = show(bridge.session)
-  await view.findByText("Your brew station")
+  await loaded(bridge)
   const status = view.getAllByText("Connected")[0]
   expect(status.props.numberOfLines).toBe(1)
   const statusRow = StyleSheet.flatten(
@@ -946,7 +960,7 @@ test("one failed automatic write discards all queued settings and allows a fresh
       }),
   )
   const view = show(bridge.session)
-  await view.findByText("Your brew station")
+  await loaded(bridge)
   fireEvent.press(view.getByLabelText("Device menu: Espresso machine"))
   fireEvent.press(view.getByLabelText("Extraction settings"))
   fireEvent.press(view.getByLabelText("Target temperature 93"))
@@ -995,7 +1009,7 @@ test("preheat uses its own stop control and blocks the other machine functions",
   }
   const bridge = nativeSession({ devices: [machine] })
   const view = show(bridge.session)
-  await view.findByText("Your brew station")
+  await loaded(bridge)
   const stop = view.getByRole("button", { name: "Stop preheat" })
   expect(stop.props.accessibilityState.disabled).toBe(false)
   expect(view.queryByRole("button", { name: "Stop machine" })).toBeNull()
@@ -1032,7 +1046,7 @@ test("the active function becomes stop while the other functions stay disabled",
   }
   const bridge = nativeSession({ devices: [machine] })
   const view = show(bridge.session)
-  await view.findByText("Your brew station")
+  await loaded(bridge)
   const stop = () => view.getByRole("button", { name: "Stop machine" })
   for (const machineState of [null, 0, 2, 4, 6]) {
     bridge.emit({ devices: [{ ...machine, machineState }] })
@@ -1118,7 +1132,7 @@ test("Add Scale opens registration only for the missing scale category", async (
     ],
   })
   const view = show(bridge.session)
-  await view.findByText("Your brew station")
+  await loaded(bridge)
   fireEvent.press(view.getByText("Add Scale"))
   await act(async () => {})
   expect(view.getByText("Nearby scale")).toBeTruthy()
@@ -1760,7 +1774,7 @@ test("the automatic extraction tab starts with selected equipment and preserves 
     ),
   )
   fireEvent.press(view.getByRole("tab", { name: "Equipment" }))
-  expect(view.getByText("Your brew station")).toBeTruthy()
+  expect(view.getByTestId("page-title").props.children).toBe("Equipment")
   expect(bridge.session.stopAutomaticExtraction).not.toHaveBeenCalled()
 })
 

@@ -115,6 +115,13 @@ class DeviceSessionModule : Module() {
                 }
             }
         }
+        AsyncFunction("setExtractionLearningInclusion") { id: String, included: Boolean, promise: Promise ->
+            operate(promise) {
+                it.setExtractionLearningInclusion(id, included) { error, result ->
+                    if (error == null) promise.resolve(result) else promise.reject(error, error, null)
+                }
+            }
+        }
         AsyncFunction("deleteExtractionRecord") { id: String, legacyModels: String, promise: Promise ->
             operate(promise) {
                 it.deleteExtractionRecord(id, legacyModels) { error, _ ->

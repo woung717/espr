@@ -32,6 +32,7 @@ export interface LinkOptions {
   settleMs: number
 }
 export interface NativeBle {
+  setExtractionLearningInclusion?(id: string, included: boolean): Promise<string>
   saveFailedExtractionRecord?(id: string): Promise<void>
   deleteExtractionRecord?(id: string, legacyModels: string): Promise<void>
   retrainExtractionModels?(records: string): Promise<string>

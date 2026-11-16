@@ -25,6 +25,10 @@ function setup(active = false, imported?: ExtractionRecord) {
   const session = {
     getExtractionHistory: jest.fn(async () => [record.summary]),
     getExtractionRecord: jest.fn(async () => record),
+    setExtractionLearningInclusion: jest.fn(async (_id: string, included: boolean) => {
+      record.summary = { ...record.summary, includeInRetraining: included }
+      return { ...record }
+    }),
     deleteExtractionRecord: jest.fn(async (_id: string) => {}),
     retrainExtractionModels: jest.fn(async () => ({
       trainedShots: 1,
@@ -152,4 +156,70 @@ test("deleting the synthetic example hides it without calling native deletion", 
   expect(view.queryByRole("button", { name: "Example extraction" })).toBeNull()
   expect(session.deleteExtractionRecord).not.toHaveBeenCalled()
   expect(storage.getBoolean("espr.extraction.hideExample.v1")).toBe(true)
+})
+
+function savedFailure() {
+  const record = exampleExtraction()
+  record.summary = {
+    ...record.summary,
+    id: "saved-failure",
+    isExample: false,
+    phase: "fault",
+    reason: "timeLimit",
+    manuallySaved: true,
+    learningApplied: false,
+  }
+  return record
+}
+test("a saved failure persists its retraining toggle and shows a toast without retraining", async () => {
+  const { view, session, record } = setup(false, savedFailure())
+  fireEvent.press(
+    await view.findByRole("button", {
+      name: `${new Date(record.summary.startedAt).toLocaleString()} · 36.0 g`,
+    }),
+  )
+  const toggle = await view.findByRole("switch", { name: "Include in retraining" })
+  expect(toggle.props.value).toBe(false)
+  fireEvent(toggle, "valueChange", true)
+  await view.findByText("Will be included the next time you retrain.")
+  expect(session.setExtractionLearningInclusion).toHaveBeenCalledWith("saved-failure", true)
+  expect(view.getByRole("switch").props.value).toBe(true)
+  expect(session.retrainExtractionModels).not.toHaveBeenCalled()
+  fireEvent(view.getByRole("switch"), "valueChange", false)
+  await view.findByText("Will be excluded the next time you retrain.")
+  expect(view.getByRole("switch").props.value).toBe(false)
+})
+test("a failed toggle save retains the previous selection and reports the error", async () => {
+  const { view, session, record } = setup(false, savedFailure())
+  session.setExtractionLearningInclusion.mockRejectedValueOnce(new Error("storageFailed"))
+  fireEvent.press(
+    await view.findByRole("button", {
+      name: `${new Date(record.summary.startedAt).toLocaleString()} · 36.0 g`,
+    }),
+  )
+  fireEvent(await view.findByRole("switch"), "valueChange", true)
+  await view.findByText("Unable to complete the operation. Please try again.")
+  expect(view.getByRole("switch").props.value).toBe(false)
+  expect(view.queryByText("Will be included the next time you retrain.")).toBeNull()
+})
+test("failure inclusion is locked during extraction and corrected titles contain only the date", async () => {
+  const failure = savedFailure()
+  failure.summary.correction = {
+    originalId: failure.summary.id,
+    method: "test",
+    intervalStartMs: 0,
+    intervalEndMs: 0,
+    correctedSamples: 0,
+  }
+  const { view, session, record } = setup(true, failure)
+  fireEvent.press(
+    await view.findByRole("button", {
+      name: `${new Date(record.summary.startedAt).toLocaleString()} · 36.0 g`,
+    }),
+  )
+  const toggle = await view.findByRole("switch")
+  expect(toggle.props.disabled).toBe(true)
+  fireEvent(toggle, "valueChange", true)
+  expect(session.setExtractionLearningInclusion).not.toHaveBeenCalled()
+  expect(view.queryByText(/Estimated correction/)).toBeNull()
 })

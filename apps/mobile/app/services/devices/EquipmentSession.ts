@@ -256,6 +256,11 @@ export class EquipmentSession implements DeviceSession {
     const native = await this.native.getExtractionRecord?.(id)
     return native ? JSON.parse(native) : this.extractionStore?.loadShot(id)
   }
+  async setExtractionLearningInclusion(id: string, included: boolean) {
+    if (this.automatic.active) throw new SessionFailure("operationActive")
+    if (!this.native.setExtractionLearningInclusion) throw new SessionFailure("deviceUnavailable")
+    return JSON.parse(await this.native.setExtractionLearningInclusion(id, included))
+  }
   async saveFailedExtractionRecord(id: string) {
     if (this.automatic.active) throw new SessionFailure("operationActive")
     if (!this.native.saveFailedExtractionRecord) throw new SessionFailure("deviceUnavailable")
