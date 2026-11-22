@@ -30,6 +30,8 @@ Appointments expose supported mode, time, silent/alarm behavior, four sounds, an
 
 Weight comes from the selected driver's normalized sensor. OLD_DOUBLE requires an explicit Total, Lower, or Upper choice; upper weight uses the driver's clamp. Its protocol has no timer report, so the display identifies its monotonic timer as App timer. Legacy tare/timer writes confirm transport completion only. A connection ending clears transient weight and the app timer.
 
+The live weight reading shows a dotted underline and becomes tappable only while it is between 10 and 22 g. Tapping stores the displayed grams as the next automatic-extraction dose and shows a transient confirmation toast. Readings outside that range stay read-only. The dose is applied when the automatic extraction panel next opens.
+
 Timer mode starts from a weight rise after zero. Manual start, pause, resume, and reset remain explicit actions. Tapping an active timer immediately shows zero and disables further timer actions while the existing stop-then-reset sequence finishes. Pending time notifications cannot overwrite this local feedback. A failed stop does not issue reset; a failure restores the latest reported timer and existing error feedback. Command ordering and driver pacing are unchanged.
 
 ## Battery reporting

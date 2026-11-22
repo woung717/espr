@@ -5,9 +5,9 @@ use espr_extraction_core::{
 use serde_json::Value;
 
 #[test]
-fn preserves_retained_typescript_features_and_schema_seven_learning() {
-    // The TS reference features omit schema-6 slots 13 and 19. Prediction/learning expectations
-    // were independently refreshed with NumPy for the unchanged RLS settings and 30 coordinates.
+fn preserves_schema_nine_features_and_learning() {
+    // Feature values and the RLS update were independently computed with NumPy for the thirteen
+    // coordinates, intercept-dominant prior and 0.1 observation-noise regularization.
     let v: Value = serde_json::from_str(include_str!("parity.json")).unwrap();
     let samples: Vec<Sample> = serde_json::from_value(v["samples"].clone()).unwrap();
     let x = math::features(
@@ -15,8 +15,8 @@ fn preserves_retained_typescript_features_and_schema_seven_learning() {
         12000.0,
         24.0,
         2.2,
+        Some(2.2),
         18.0,
-        &v["latency"],
         (&v["preinfusion"], &v["context"]),
     );
     assert_eq!(x.len(), v["features"].as_array().unwrap().len());
@@ -25,7 +25,7 @@ fn preserves_retained_typescript_features_and_schema_seven_learning() {
     }
     let m = Model::default();
     assert!((m.predict(&x) - v["prediction"].as_f64().unwrap()).abs() < 1e-10);
-    let learned = m.learn(&x, 3.7);
+    let learned = m.learn(&x, 10.2);
     let expected: Model = serde_json::from_value(v["learned"].clone()).unwrap();
     for (a, b) in learned
         .coefficients

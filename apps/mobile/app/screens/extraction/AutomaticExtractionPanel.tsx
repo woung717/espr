@@ -6,6 +6,7 @@ import { useMMKVString } from "react-native-mmkv"
 import { Button } from "@/components/Button"
 import { Text } from "@/components/Text"
 import { TextField } from "@/components/TextField"
+import { doseRange, doseStorageKey } from "@/services/extraction/dose"
 import { extractionTimeline } from "@/services/extraction/extractionTimeline"
 import type { ExtractionRecord } from "@/services/extraction/types"
 import { useAppTheme } from "@/theme/context"
@@ -36,9 +37,9 @@ export function AutomaticExtractionPanel({
 }) {
   const { colors } = useAppTheme().theme
   const t = korean ? labels.ko : labels.en
-  const [savedDose, saveDose] = useMMKVString("espr.extraction.dose.v1", storage)
+  const [savedDose, saveDose] = useMMKVString(doseStorageKey, storage)
   const initialDose =
-    savedDose != null && Number(savedDose) >= 1 && Number(savedDose) <= 40
+    savedDose != null && Number(savedDose) >= doseRange.min && Number(savedDose) <= doseRange.max
       ? Number(savedDose).toFixed(1)
       : "18.0"
   const [dose, setDose] = useState(initialDose)
@@ -48,8 +49,8 @@ export function AutomaticExtractionPanel({
     setDose(normalized)
     if (
       Number.isFinite(Number(normalized)) &&
-      Number(normalized) >= 1 &&
-      Number(normalized) <= 40
+      Number(normalized) >= doseRange.min &&
+      Number(normalized) <= doseRange.max
     ) {
       saveDose(normalized)
       setTarget((Number(normalized) * 2).toFixed(1))
@@ -580,6 +581,9 @@ export function AutomaticExtractionPanel({
                   />
                 </View>
                 <View style={[styles.details, { borderTopColor: colors.border }]}>
+                  {active && shot.reason === "stopUnconfirmed" && (
+                    <Text text={t.stopUnconfirmedPending} style={{ color: colors.textDim }} />
+                  )}
                   {!active && shot.reason && (
                     <Text
                       text={t.reasons[shot.reason]}

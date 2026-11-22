@@ -39,6 +39,13 @@ test("retention excludes errors and sub-five-second extraction without counting 
   expect(shouldRetainExtraction(shot)).toBe(true)
   expect(shouldRetainExtraction({ ...shot, phase: "fault" })).toBe(false)
   expect(shouldRetainExtraction({ ...shot, reason: "invalidSample" })).toBe(false)
+  const unconfirmed = {
+    ...shot,
+    reason: "stopUnconfirmed" as const,
+    stopConfirmed: false,
+  }
+  expect(shouldRetainExtraction(unconfirmed)).toBe(true)
+  expect(shouldRetainExtraction({ ...unconfirmed, stopElapsedMs: 14999 })).toBe(false)
   expect(
     shouldRetainExtraction({
       ...shot,

@@ -19,7 +19,11 @@ export function extractionTimeline(shot: ExtractionSummary) {
 export function shouldRetainExtraction(shot: ExtractionSummary) {
   if (shot.manuallySaved && shot.phase === "fault") return true
   if (shot.phase !== "completed") return false
-  if (!shot.source && (!shot.stopConfirmed || !["target", "manual"].includes(shot.reason ?? "")))
+  if (
+    !shot.source &&
+    shot.reason !== "stopUnconfirmed" &&
+    (!shot.stopConfirmed || !["target", "manual"].includes(shot.reason ?? ""))
+  )
     return false
   const duration =
     shot.extractionStartedAtMs != null && shot.stopElapsedMs != null

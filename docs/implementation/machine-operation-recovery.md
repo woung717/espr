@@ -14,7 +14,7 @@ These addresses refer to ignored local analysis under `analysis/happygo/compact/
 
 ## Correction
 
-Immediate work has its own mode mapping; appointment encoding is unchanged. After one start or stop command, the app polls status at 300 ms intervals for up to a 3 s confirmation window. The existing driver query timeout still bounds each read separately. A running or completed state for the requested mode confirms a start; standby/completion confirms a stop. A reported device error aborts confirmation. Missing confirmation retains the uncertain-operation safety lock. Mutating commands are never resent.
+Immediate work has its own mode mapping; appointment encoding is unchanged. Start sends one command. Stop is idempotent and waits 180 ms for its protocol receipt, retrying at most twice (three total sends) with the same 180 ms command spacing. After the start/stop attempt, the app polls status at 300 ms intervals for up to a 3 s confirmation window. The existing driver query timeout still bounds each read separately. A running or completed state for the requested mode confirms a start; standby/completion confirms a stop. A reported device error aborts confirmation. A missing stop receipt is not final: the 3 s read-only state check still runs and can confirm the stop. Missing confirmation retains the uncertain-operation safety lock. Other mutating commands are never resent.
 
 ## Regression verification
 

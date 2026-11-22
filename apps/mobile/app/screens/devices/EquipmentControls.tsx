@@ -6,6 +6,7 @@ import { AppSheet } from "@/components/AppSheet"
 import { Button } from "@/components/Button"
 import { Text } from "@/components/Text"
 import { sessionErrorCode } from "@/services/devices/SessionFailure"
+import { isWeightDose, setDoseGrams } from "@/services/extraction/dose"
 import { useAppTheme } from "@/theme/context"
 
 import { AppointmentSettings } from "./equipment/AppointmentSettings"
@@ -31,6 +32,7 @@ export function EquipmentControls({
   onClosePresets,
   onCloseSettings,
   onCloseAppointment,
+  onToast,
 }: {
   device: DeviceRecord
   session: DeviceSession
@@ -44,6 +46,7 @@ export function EquipmentControls({
   onClosePresets?: () => void
   onCloseSettings: () => void
   onCloseAppointment: () => void
+  onToast?: (message: string) => void
 }) {
   const t = korean ? ko : en
   const { colors } = useAppTheme().theme
@@ -97,6 +100,11 @@ export function EquipmentControls({
     setToast(message)
     if (toastTimer.current) clearTimeout(toastTimer.current)
     toastTimer.current = setTimeout(() => setToast(undefined), 2200)
+  }
+  function useWeightAsDose() {
+    const grams = device.weightGrams
+    if (grams == null || !isWeightDose(grams)) return
+    if (setDoseGrams(grams)) onToast?.(`${t.doseSet} · ${grams.toFixed(1)} g`)
   }
   const notifyNotice = useCallback((message: string) => {
     setNotice(message)
@@ -159,6 +167,7 @@ export function EquipmentControls({
     !resettingTimer &&
     (device.timerRunning === true || device.timerPaused === true || (device.timerSeconds ?? 0) > 0)
   const weightText = device.weightGrams != null ? `${device.weightGrams.toFixed(1)} g` : "—"
+  const weightCanSetDose = device.weightGrams != null && isWeightDose(device.weightGrams)
   const timerLabel = device.timerSource === "app" ? t.appTimer : t.timer
   const timerText = `${(resettingTimer ? 0 : (device.timerSeconds ?? 0)).toFixed(1)} s`
   const latest = useRef(device)
@@ -470,13 +479,36 @@ export function EquipmentControls({
       {!machine && device.state === "ready" && (
         <>
           <View style={scaleStyles.readingRow}>
-            <View
-              accessible
-              accessibilityLabel={`${t.weight} ${weightText}`}
-              style={scaleStyles.reading}
-            >
+            <View style={scaleStyles.reading}>
               <MaterialCommunityIcons name="scale" size={22} color={colors.textDim} />
-              <Text text={weightText} preset="heading" style={scaleStyles.readingValue} />
+              {weightCanSetDose ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`${t.weight} ${weightText}`}
+                  accessibilityHint={t.setDose}
+                  accessibilityState={{ disabled: unavailable }}
+                  disabled={unavailable}
+                  hitSlop={8}
+                  onPress={useWeightAsDose}
+                >
+                  <Text
+                    text={weightText}
+                    preset="heading"
+                    style={[
+                      scaleStyles.readingValue,
+                      scaleStyles.editableWeight,
+                      { borderBottomColor: colors.textDim },
+                    ]}
+                  />
+                </Pressable>
+              ) : (
+                <Text
+                  text={weightText}
+                  preset="heading"
+                  accessibilityLabel={`${t.weight} ${weightText}`}
+                  style={scaleStyles.readingValue}
+                />
+              )}
             </View>
             <Button
               style={scaleStyles.button}
@@ -615,6 +647,7 @@ const machineStyles = StyleSheet.create({
 const scaleStyles = StyleSheet.create({
   button: { minHeight: 44, paddingVertical: 6 },
   editableTimer: { borderBottomWidth: 1, borderStyle: "dotted", paddingBottom: 2 },
+  editableWeight: { borderBottomWidth: 1, borderStyle: "dotted", paddingBottom: 2 },
   reading: { alignItems: "center", flexDirection: "row", flexShrink: 1, gap: 8 },
   readingRow: {
     alignItems: "center",

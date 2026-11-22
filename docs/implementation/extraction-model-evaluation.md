@@ -1,36 +1,47 @@
 # Extraction model evaluation plan
 
-Status: broader model comparison is deferred until roughly ten valid learned shots are available.
-Schema 7 removes the unavailable stop-RTT feature and its availability flag from schema 6; no other
-feature or hyperparameter changes accompany that removal. This document preserves the diagnosis, synthetic
-comparison and evaluation protocol so the next decision can be made from real records instead of
-repeating the analysis.
+Status: schema 9 was applied on 2026-11-18 after re-validating the six release records. It keeps the
+schema-8 reduction and restores three interpretable trajectory terms: control-flow trend,
+control-flow/mean ratio and measured temperature. Recent flow remains the one-second mean
+scale-reported flow, and the model remains intercept-dominant with weak flow. Broader model
+comparison is still deferred until roughly ten valid learned shots are available. This document
+preserves the diagnosis, synthetic comparison and evaluation protocol so the next decision can be
+made from real records instead of repeating the analysis.
 
 ## Current model and settings
 
-Schema 7 uses 30 features, normalized to roughly ±3, and predicts:
+Schema 9 uses thirteen features, normalized to roughly ±3, and predicts:
 
 ```text
 referenceWeight + clamp(coefficients · features, 0, 15 g)
 ```
 
-Schema-6 models and historical decision vectors migrate by dropping old indices 13 and 19.
-Retained coefficients, covariance entries, and learned counts are preserved; record files remain
-immutable. Initial learning, incremental learning, prediction and rebuilding share schema 7. See
-[ADR 0001](../adr/0001-causal-extraction-feature-schema.md) and the
-[two-shot feature contribution audit](extraction-feature-influence.md).
+The coordinates are intercept, one-second mean scale-reported flow, mean flow since sustained
+outflow, outflow duration, current yield, dose, pre-infusion time, pre-infusion wait, target
+temperature, pressure setting, control-flow trend, control-flow/mean ratio and measured temperature.
+Measurement latency, availability flags and near-constant diagnostics remain in the raw records but
+are not model inputs. Recent flow falls back to the regression control flow when the scale does not
+report flow.
 
-As of 2026-11-14 the deployed RLS update uses regularization `λ = 1`, forgetting factor `0.99`,
-innovation clamp `±8 g`, and covariance normalization when a diagonal entry exceeds 10. The prior
-flow coefficient is `7.5` after `flow / 3` normalization (2.5 seconds of residual flow), with flow
-variance `2.0` and other diagonal entries `0.2`. A prior applies only when a model key has no
-compatible catalog entry; stored models keep their coefficients and covariance. See
+Schema-6 and schema-7 records replay by projecting their frozen features onto schema 9 and
+recomputing recent flow from accepted samples at the decision. Schema-8 records recover the three
+restored coordinates from samples and decision context. Stored older-schema models reset to the
+schema-9 prior because the coordinate set changed; record files remain immutable. See
+[ADR 0003](../adr/0003-restore-trajectory-schema-nine.md) and the
+[two-shot feature contribution audit](extraction-feature-influence.md), which documents the
+historical schema-7 layout.
+
+As of 2026-11-18 the deployed RLS update uses observation-noise regularization `λ = 0.1`,
+forgetting factor `0.99`, innovation clamp `±8 g`, and covariance normalization when a diagonal
+entry exceeds 10. The prior intercept is `10.3 g` with variance `1.0`; the recent-flow coefficient
+starts at `0.0` with variance `4.0` after `flow / 3` normalization; other diagonal entries are
+`0.2`. A prior applies only when a model key has no compatible catalog entry. See
 [automatic-extraction.md](automatic-extraction.md) for the full lifecycle.
 
-The diagnosis and simulation below were produced **before** that update, when the deployed values
-were `λ = 4`, innovation clamp `±5 g`, and prior flow coefficient `4.8` (1.6 seconds). The
-qualitative conclusions still apply, but every MAE and live-model number must be recomputed against
-the current `λ = 1` / `±8 g` / `7.5` configuration and real shots before it is used for a decision.
+The diagnosis and simulation below were produced **before** schema 9, when the deployed values were
+`λ = 4`, innovation clamp `±5 g`, and prior flow coefficient `4.8` (1.6 seconds). They remain as
+historical evidence for the reduction decision; the current validation is the six-record re-run in
+`analysis/extraction-data/reports/2026-11-18-release6.md` (private, ignored).
 
 ## Initial one-shot rebuild check (2026-11-14)
 
@@ -129,16 +140,16 @@ Avoid for now:
 
 ## Hyperparameter recommendations
 
-| Parameter | Current | Recommendation |
+| Parameter | Applied in schema 9 | Next check |
 |---|---|---|
-| Regularization `λ` | `1` | Tune over 0.1–2 with LOOCV/forward chaining after feature reduction; use nested selection. |
-| Forgetting factor | `0.99` | Keep `1.0` or `0.99` at ten shots; move to 0.97–0.99 or change detection only after drift is confirmed. |
-| Innovation clamp | `±8 g` | Prefer Huber/Student-t; if a clamp remains, use ±10 g for the first few shots. |
-| Covariance normalization | Diagonal limit 10 | Keep as a safety bound; expect it to stay inactive at ten shots. |
-| Prior flow coefficient | `7.5` (2.5 s) | Use a population or hierarchical prior of 2.5–3.5 s; apply it to new keys without resetting stored models. |
-| Intercept penalty | Included | Exclude the intercept from penalization or center the features. |
+| Regularization `λ` | `0.1` | Re-test 0.03–0.1 with nested LOOCV/forward chaining after ten valid shots. |
+| Forgetting factor | `0.99` | Keep at ten shots; move to 0.97–0.99 or change detection only after drift is confirmed. |
+| Innovation clamp | `±8 g` | Prefer Huber/Student-t later; keep the clamp while the sample is small. |
+| Covariance normalization | Diagonal limit 10 | Keep as a safety bound. |
+| Prior flow coefficient | `0.0`, variance `4.0` | Re-estimate after ten shots; do not return to the old `7.5` prior. |
+| Prior intercept | `10.3 g`, variance `1.0` | Re-estimate per machine/mode when more keys have data. |
 | Output clamp | `0–15 g` | Monitor saturation; consider 0–25 g or a dose-dependent bound only if real residuals require it. |
-| Feature count | 30 | Compare with 3–6; distinguish constant/duplicate flags from independently observed effects. |
+| Feature count | `13` | Compare with 2–6 features after ten valid shots; trend and measured temperature are now present as hypotheses, not proven effects. |
 
 ## Evaluation protocol
 
@@ -150,8 +161,8 @@ Avoid for now:
    hyperparameters inside each fold rather than on the full set.
 4. Report MAE, RMSE, P90 absolute error, bias, target-overshoot rate, stop-time error and 80%
    interval coverage. Accuracy alone can hide the overshoot behavior that users notice.
-5. Compare the current RLS, tuned 30-feature RLS, 3–6-feature ridge/Bayesian regression, physics
-   tail, hierarchical model and EMA baseline.
+5. Compare schema-9 RLS, a two-feature intercept-plus-flow model, 3–6-feature ridge/Bayesian
+   regression, the physics tail, a hierarchical model and the EMA baseline.
 6. Validate on real physical shots. Replay verifies feature calculation, not closed-loop stop
    accuracy.
 7. Record bean, grind, dose, basket, machine, scale, mode and pre-infusion with each shot. Model keys
@@ -160,14 +171,29 @@ Avoid for now:
 
 ## Decision
 
-No further feature reduction or replacement model class is chosen now. After roughly ten valid shots:
+Schema 9 is applied as the next controlled experiment. It keeps thirteen coordinates, uses the
+one-second reported-flow mean with a control-flow fallback, restores control-flow trend,
+control-flow/mean ratio and measured temperature, starts from a 10.3 g intercept and a weak
+zero-mean flow prior, and lowers observation-noise regularization to 0.1. This is a statistically
+motivated reduction, not a claim that thirteen coordinates are identifiable from five shots. The
+six-record re-run gave the following leave-one-out mean absolute errors: current schema-7 RLS
+`1.001 g`, constant mean `0.570 g`, schema-8 ten-coordinate RLS `0.503 g`, schema-9 thirteen-
+coordinate RLS `0.506 g`, and one-second reported-flow ridge `0.305 g`. The last value remains a
+hypothesis, not a deployment choice.
 
-- Build the offline comparison harness in Rust or Python against exported history and model state.
-- Select the model class and hyperparameters from forward-chaining and nested LOOCV results.
+The three restored terms did not change leave-one-out accuracy materially at five shots
+(`0.503 g` to `0.506 g`), but forward chaining improved from `0.536 g` to `0.525 g` and the terms
+remain available for future data. The large gain came from the schema-8 reduction itself:
+schema-7 leave-one-out was `1.001 g` and forward chaining was `1.283 g`.
+
+After roughly ten valid shots:
+
+- Re-run forward chaining and nested LOOCV on the shared export and model state.
+- Compare schema 9 with a two-feature intercept-plus-flow model and the reported-flow ridge.
 - Record the outcome here and in [automatic-extraction.md](automatic-extraction.md).
-- If the feature schema or model class changes, add an ADR and decide the schema version. A schema
-  bump resets incompatible models while preserving old records; stored-model compatibility must be
-  explicit.
+- If the feature schema or model class changes again, add an ADR and bump the schema version. A
+  schema bump resets incompatible stored models while preserving old records; stored-model
+  compatibility must be explicit.
 
 ## References
 

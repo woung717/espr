@@ -255,6 +255,7 @@ const RegisteredCard = memo(function RegisteredCard({
   locked,
   onUnregister,
   onDisconnect,
+  onToast,
 }: {
   device: DeviceRecord
   session: DeviceSession | null
@@ -264,6 +265,7 @@ const RegisteredCard = memo(function RegisteredCard({
   onConnect: (device: DeviceRecord) => void
   onUnregister: (device: DeviceRecord) => void
   onDisconnect: (device: DeviceRecord) => void
+  onToast: (message: string) => void
 }) {
   const { colors } = useAppTheme().theme
   const textStyle = { color: colors.text }
@@ -523,6 +525,7 @@ const RegisteredCard = memo(function RegisteredCard({
             onCloseAppointment={() => setAppointmentOpen(false)}
             presetsOpen={presetsOpen}
             onClosePresets={() => setPresetsOpen(false)}
+            onToast={onToast}
           />
         )}
       </View>
@@ -544,6 +547,8 @@ export function DevicesScreen({ session = deviceSession }: { session?: DeviceSes
   const [tab, setTab] = useState<"equipment" | "automatic">("equipment")
   const [adding, setAdding] = useState<"machine" | "scale" | null>(null)
   const [actionError, setActionError] = useState<string>()
+  const [toast, setToast] = useState<string>()
+  const toastTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const searchGeneration = useRef(0)
   const [refreshing, setRefreshing] = useState(false)
   const [languageOpen, setLanguageOpen] = useState(false)
@@ -604,6 +609,18 @@ export function DevicesScreen({ session = deviceSession }: { session?: DeviceSes
     }, 10000)
     return () => clearInterval(timer)
   }, [session, hasConnectedDevice])
+
+  useEffect(
+    () => () => {
+      if (toastTimer.current) clearTimeout(toastTimer.current)
+    },
+    [],
+  )
+  const notifyToast = useCallback((message: string) => {
+    setToast(message)
+    if (toastTimer.current) clearTimeout(toastTimer.current)
+    toastTimer.current = setTimeout(() => setToast(undefined), 2200)
+  }, [])
 
   const act = useCallback(async (operation: () => Promise<void>) => {
     setActionError(undefined)
@@ -816,6 +833,7 @@ export function DevicesScreen({ session = deviceSession }: { session?: DeviceSes
                   onConnect={connect}
                   onUnregister={unregister}
                   onDisconnect={disconnect}
+                  onToast={notifyToast}
                   locked={
                     (!!state.automaticExtraction &&
                       !["completed", "fault"].includes(state.automaticExtraction.phase)) ||
@@ -832,36 +850,49 @@ export function DevicesScreen({ session = deviceSession }: { session?: DeviceSes
           </>
         )}
       </ScrollView>
-      <View
-        accessibilityElementsHidden={adding != null}
-        importantForAccessibility={adding ? "no-hide-descendants" : "auto"}
-        accessibilityRole="tablist"
-        style={[styles.tabs, { backgroundColor: colors.surface, borderTopColor: colors.border }]}
-      >
-        {(["equipment", "automatic"] as const).map((value) => (
-          <Pressable
-            key={value}
-            accessibilityRole="tab"
-            accessibilityState={{ selected: tab === value }}
-            onPress={() => setTab(value)}
+      <View>
+        <View
+          accessibilityElementsHidden={adding != null}
+          importantForAccessibility={adding ? "no-hide-descendants" : "auto"}
+          accessibilityRole="tablist"
+          style={[styles.tabs, { backgroundColor: colors.surface, borderTopColor: colors.border }]}
+        >
+          {(["equipment", "automatic"] as const).map((value) => (
+            <Pressable
+              key={value}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: tab === value }}
+              onPress={() => setTab(value)}
+              style={[
+                styles.tab,
+                { borderTopColor: tab === value ? colors.tint : colors.transparent },
+              ]}
+            >
+              <Feather
+                name={value === "equipment" ? "coffee" : "activity"}
+                size={18}
+                color={tab === value ? colors.tint : colors.textDim}
+              />
+              <Text
+                size="xxs"
+                style={{ color: tab === value ? colors.tint : colors.textDim }}
+                text={value === "equipment" ? t.equipmentTab : t.automaticTab}
+                preset={tab === value ? "bold" : "default"}
+              />
+            </Pressable>
+          ))}
+        </View>
+        {toast && (
+          <View
+            pointerEvents="none"
             style={[
-              styles.tab,
-              { borderTopColor: tab === value ? colors.tint : colors.transparent },
+              styles.toast,
+              { backgroundColor: colors.tintInactive, borderColor: `${colors.tint}66` },
             ]}
           >
-            <Feather
-              name={value === "equipment" ? "coffee" : "activity"}
-              size={18}
-              color={tab === value ? colors.tint : colors.textDim}
-            />
-            <Text
-              size="xxs"
-              style={{ color: tab === value ? colors.tint : colors.textDim }}
-              text={value === "equipment" ? t.equipmentTab : t.automaticTab}
-              preset={tab === value ? "bold" : "default"}
-            />
-          </Pressable>
-        ))}
+            <Text text={toast} accessibilityRole="alert" style={{ color: colors.tint }} />
+          </View>
+        )}
       </View>
 
       {adding && session && (
@@ -1004,4 +1035,17 @@ const styles = StyleSheet.create({
     padding: 16,
   },
   temperatureValue: { fontSize: 30, letterSpacing: -1, lineHeight: 38 },
+  toast: {
+    alignItems: "center",
+    borderRadius: 12,
+    borderWidth: 1,
+    bottom: "100%",
+    left: 24,
+    marginBottom: 12,
+    opacity: 0.94,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    position: "absolute",
+    right: 24,
+  },
 })

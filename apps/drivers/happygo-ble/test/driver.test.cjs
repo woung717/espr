@@ -200,6 +200,33 @@ test('mutating commands are not resent', async () => {
   assert.equal(t.writes.length, 1);
 });
 
+test('stop command retries twice at 180ms when the receipt is missing', async () => {
+  const t = new FakeTransport();
+  const d = new HappyGoDriver(t, 'PCM03', { timeoutMs: 1000 });
+  await d.connect();
+  await assert.rejects(d.setWork(false, 'hotExtraction'), CommandTimeoutError);
+  assert.equal(t.writes.length, 3);
+  assert.ok(t.writes[1].time - t.writes[0].time >= 160);
+  assert.ok(t.writes[2].time - t.writes[1].time >= 160);
+  await d.disconnect();
+});
+
+test('stop command accepts a receipt from a retry', async () => {
+  let writes = 0;
+  const t = new FakeTransport((data, t) => {
+    writes++;
+    if (writes === 2) {
+      t.rx(data[4], [1]);
+    }
+  });
+  const d = new HappyGoDriver(t, 'PCM03', { timeoutMs: 1000 });
+  await d.connect();
+  const result = await d.setWork(false, 'hotExtraction');
+  assert.equal(result.command, 'setWork');
+  assert.equal(t.writes.length, 2);
+  await d.disconnect();
+});
+
 test('unrelated notifications do not complete a command, fragments complete only at final', async () => {
   const t = new FakeTransport((_data, t) => {
     t.rx(0, [0, 50, 0, 60, 0, 0]);

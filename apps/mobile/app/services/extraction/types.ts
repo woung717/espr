@@ -24,7 +24,7 @@ export type ExtractionReason =
   | "storageFailed"
   | "interrupted"
 export interface PredictionModel {
-  version: 6 | 7
+  version: 6 | 7 | 8 | 9
   coefficients: number[]
   covariance: number[][]
   learnedShots: number

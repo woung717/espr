@@ -27,6 +27,23 @@ import { extractionLabels } from "./extractionLabels"
 import type { DeviceSession } from "../../../modules/device-session/types"
 
 const example = exampleExtraction()
+const normalCompleted = (shot: ExtractionSummary) =>
+  shot.phase === "completed" &&
+  shot.reason === "target" &&
+  shot.stopConfirmed === true &&
+  !shot.source &&
+  !shot.learningExclusionReason
+const defaultsToInclusion = (shot: ExtractionSummary) =>
+  !shot.manuallySaved && !shot.isExample && normalCompleted(shot) && shot.learningApplied === true
+const inclusionEnabled = (shot: ExtractionSummary) =>
+  !shot.isExample &&
+  !shot.source &&
+  (shot.includeInRetraining === true ||
+    (shot.includeInRetraining !== false && defaultsToInclusion(shot)))
+const showInclusionToggle = (shot: ExtractionSummary) =>
+  !shot.isExample &&
+  !shot.source &&
+  (shot.manuallySaved === true || shot.includeInRetraining === true || defaultsToInclusion(shot))
 export function ExtractionHistoryModal({
   session,
   revision,
@@ -74,8 +91,7 @@ export function ExtractionHistoryModal({
         train: "모델 재학습",
         training: "학습 중…",
         mutationFailed: "작업을 완료하지 못했습니다. 다시 시도하세요.",
-        updated: (shots: number, models: number) =>
-          `모델 갱신 완료 · 기록 ${shots}개 · 모델 ${models}개`,
+        updated: (shots: number) => `모델 갱신 완료 · 기록 ${shots}개`,
         back: "기록 목록으로",
         example: "예시 기록",
         loadFailed: "기록을 불러오지 못했습니다.",
@@ -86,6 +102,7 @@ export function ExtractionHistoryModal({
         error: "목표 오차",
         time: "추출 시간",
         trained: "학습 반영",
+        included: "재학습 포함",
         excluded: "학습 제외",
         complete: "완료",
         interrupted: "중단됨",
@@ -104,8 +121,7 @@ export function ExtractionHistoryModal({
         train: "Retrain model",
         training: "Training…",
         mutationFailed: "Unable to complete the operation. Please try again.",
-        updated: (shots: number, models: number) =>
-          `Model updated · ${shots} records · ${models} models`,
+        updated: (shots: number) => `Model updated · ${shots} records`,
         back: "Back to history",
         example: "Example extraction",
         loadFailed: "Unable to load the record.",
@@ -116,6 +132,7 @@ export function ExtractionHistoryModal({
         error: "Target error",
         time: "Duration",
         trained: "Used for learning",
+        included: "In retraining",
         excluded: "Excluded from learning",
         complete: "Complete",
         interrupted: "Interrupted",
@@ -185,7 +202,7 @@ export function ExtractionHistoryModal({
     setFeedback(undefined)
     try {
       const result = await session.retrainExtractionModels()
-      setFeedback(t.updated(result.trainedShots, result.modelCount))
+      setFeedback(t.updated(result.trainedShots))
       setRetry((value) => value + 1)
     } catch {
       setMutationFailed(true)
@@ -220,9 +237,21 @@ export function ExtractionHistoryModal({
   const learned =
     !!record?.summary.learningApplied &&
     !record.summary.isExample &&
-    !record.summary.learningExclusionReason
+    !record.summary.learningExclusionReason &&
+    record.summary.includeInRetraining !== false
+  const included = !!record && !learned && inclusionEnabled(record.summary)
   const phase = (shot: ExtractionSummary) =>
     shot.phase === "completed" ? t.complete : shot.phase === "fault" ? t.interrupted : t.progress
+  const trainingLabel = (shot: ExtractionSummary) =>
+    shot.isExample || shot.source
+      ? t.excluded
+      : shot.includeInRetraining === false
+        ? t.excluded
+        : shot.learningApplied
+          ? t.trained
+          : inclusionEnabled(shot)
+            ? t.included
+            : t.excluded
   const shotTitle = (shot: ExtractionSummary) =>
     shot.isExample
       ? t.example
@@ -354,10 +383,10 @@ export function ExtractionHistoryModal({
                   <View
                     accessible
                     accessibilityRole="image"
-                    accessibilityLabel={learned ? t.trained : t.excluded}
+                    accessibilityLabel={learned ? t.trained : included ? t.included : t.excluded}
                   >
                     <Feather
-                      name={learned ? "check-circle" : "minus-circle"}
+                      name={learned ? "check-circle" : included ? "clock" : "minus-circle"}
                       size={14}
                       color={learned ? colors.tint : colors.textDim}
                     />
@@ -393,12 +422,12 @@ export function ExtractionHistoryModal({
                   style={{ color: colors.textDim }}
                 />
               )}
-              {record.summary.manuallySaved && !record.summary.isExample && (
+              {showInclusionToggle(record.summary) && (
                 <View style={styles.row}>
                   <Text text={t.includeInRetraining} size="sm" />
                   <Switch
                     accessibilityLabel={t.includeInRetraining}
-                    value={record.summary.includeInRetraining === true}
+                    value={inclusionEnabled(record.summary)}
                     disabled={!session || !!busy || extractionActive}
                     onValueChange={(included) => {
                       void setLearningInclusion(included)
@@ -519,7 +548,7 @@ export function ExtractionHistoryModal({
                 size="xs"
               />
               <Text
-                text={`${phase(item)} · ${item.isExample ? t.excluded : item.learningApplied ? t.trained : t.excluded}`}
+                text={`${phase(item)} · ${trainingLabel(item)}`}
                 size="xs"
                 style={{ color: colors.textDim }}
               />

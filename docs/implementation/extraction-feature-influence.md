@@ -2,6 +2,11 @@
 
 Analysis date: 2026-11-15. Two completed release-app records were exported read-only. Original device records and exported hashes are unchanged. User-identified motion around 33.75 seconds is excluded from sensor conclusions and occurs after both frozen decisions; it is not used as evidence of a scale fault.
 
+> Historical note: this audit describes schema 7. Schema 9 (2026-11-18) keeps thirteen of these
+> coordinates, including control-flow trend, control-flow/mean ratio and measured temperature, and
+> removes latency, availability flags and near-constant diagnostics from the model while keeping
+> them in records. See [ADR 0003](../adr/0003-restore-trajectory-schema-nine.md).
+
 ## Feature removal and scope
 
 Schema 7 removes old indices 13 (stop RTT) and 19 (stop RTT availability), leaving 30 features. Initial models, live prediction, incremental learning, history-model loading and full rebuilding use this layout. Diagnostic stop RTT is still recorded after the stop response. Existing schema-6 models project coefficients and covariance onto retained coordinates, and rebuilding projects frozen historical features without editing records. See [ADR 0001](../adr/0001-causal-extraction-feature-schema.md).

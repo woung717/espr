@@ -15,8 +15,10 @@ The native host captures connection tokens, reserves both links, timestamps noti
 forwarding display events to JS, drives a 50 ms watchdog and sends stop actions before publishing
 UI snapshots. Ordinary JS reads/writes/disconnects are rejected for reserved links. Machine commands
 are spaced by 180 ms, scale commands by 100 ms; GATT completion and protocol receipt are both
-required before advancing. A missing stop receipt triggers read-only status verification without
-replaying the stop mutation. A bounded start-status loop tolerates delayed machine state updates.
+required before advancing. A stop receipt missing after 180 ms is retried at most twice (three total
+transmissions) because stop is idempotent; no other mutation is replayed. A retry is sent only after
+the previous GATT write completes. Missing confirmation then triggers read-only status verification
+and a bounded start-status loop tolerates delayed machine state updates.
 
 Background entry requests a stop from the native lifecycle handler. The implementation is still
 foreground first: there is no foreground service or iOS background execution guarantee, and force
@@ -61,33 +63,43 @@ Sustained outflow requires three increases of at least 0.05 g, at least 0.3 g ne
 reset the detector. Outflow during pre-infusion is outflow; it does not imply a pump stage. Ambiguous
 first-drop delay and total shot time are excluded from the predictor.
 
-The schema-7 model has 30 features, bounded to ±3 after normalization:
+The schema-9 model has thirteen features, bounded to ±3 after normalization:
 
-- Intercept; recent flow; one-second flow trend; mean flow; whole-shot flow variation; sustained
-  outflow duration; yield; sustained-outflow-known flag; first five seconds' mean flow; recent/mean ratio.
-- Dose and yield/dose ratio. Dose defaults to 18 g or the previous input; target defaults to twice
-  the dose and remains editable. Bean/grind labels are not required: observed trajectories represent
-  their effects without claiming that all hydraulic differences are identifiable.
-- Machine start/status RTT, scale query RTT, scale interval/jitter, observed receive age, and
-  a scale-query timing availability flag. RTT is observed request/response time, not one-way radio latency.
-  Stop RTT remains post-stop diagnostic telemetry and is never a prediction feature.
-- Pre-infusion availability, enabled state, duration and wait from actual machine readbacks.
-- Target and measured temperature, pressure setting code, temperature age, and their availability
-  flags. Pressure is a protocol setting code, not measured pressure in bar.
+- Intercept; one-second mean scale-reported flow; mean flow since sustained outflow; outflow
+  duration; current yield.
+- Dose. Dose defaults to 18 g or the previous input; target defaults to twice the dose and remains
+  editable. Bean/grind labels are not required: observed trajectories represent their effects
+  without claiming that all hydraulic differences are identifiable.
+- Pre-infusion time and wait from actual machine readbacks. A missing pre-infusion readback maps to
+  zero; the enabled flag is not a separate coordinate because zero time already encodes disabled.
+- Target temperature and pressure setting code. Pressure is a protocol setting code, not measured
+  pressure in bar. Missing context maps to zero.
+- Control-flow trend over at least one second, control-flow/mean ratio, and measured temperature.
+  The trend and ratio restore the interpretable trajectory terms from schema 7; measured temperature
+  restores the physical brew-temperature input.
+- Temperature age, RTT, scale interval/jitter, receive age, availability flags and flow variation
+  remain in the records and diagnostic snapshots but are not model inputs.
 
-Prediction is `referenceWeight + clamp(coefficients · features, 0, 15 g)`. The initial coefficient
-on recent flow is 7.5 after flow/3 normalization, equivalent to 2.5 seconds' residual flow. Other
-coefficients start at zero. The flow prior variance is 2.0 and other diagonal entries are 0.2.
-ndarray performs the 32×32 regularized RLS update with regularization 1, forgetting factor 0.99 and
-innovation bounded to ±8 g. Starting coefficients/covariance stay frozen
-for a shot; learning changes the next shot only. The prior applies when a model key has no
-compatible catalog entry; existing stored models keep their coefficients and covariance.
-Schema-6 models migrate by removing old slots 13 and 19 from coefficients and both covariance axes,
-preserving learned counts and retained parameters. Rebuilds project the same slots out of frozen
-schema-6 decision features; historical files remain unchanged. Unknown or malformed schemas reset
-to the prior. See [ADR 0001](../adr/0001-causal-extraction-feature-schema.md).
-The deferred plan for comparing the current 30-feature RLS with reduced feature sets, robust Bayesian regression and a physics-based
-tail model is in [extraction-model-evaluation.md](extraction-model-evaluation.md).
+Recent flow is the mean of scale-reported flow over the one second before the decision. If the
+scale reports flow too sparsely, the controller falls back to the existing weighted regression over
+accepted weight samples. The summary keeps `controlFlow`, `reportedFlowMean` and `decisionFlow` so
+the fallback and input choice can be audited after a shot. Prediction is
+`referenceWeight + clamp(coefficients · features, 0, 15 g)`.
+The initial model is dominated by a 10.3 g intercept; the recent-flow coefficient starts at zero
+with variance 4.0 after `flow / 3` normalization so the data can learn the slope. Intercept variance
+is 1.0 and other diagonal entries are 0.2. ndarray performs the 13×13 regularized RLS update with
+observation-noise regularization 0.1, forgetting factor 0.99 and innovation bounded to ±8 g.
+Starting coefficients/covariance stay frozen for a shot; learning changes the next shot only. The
+prior applies when a model key has no compatible catalog entry.
+
+Schema-6 and schema-7 records replay by projecting their frozen features onto the thirteen schema-9
+coordinates; recent flow is recomputed from accepted samples at the decision. Schema-8 records
+recover control-flow trend, control-flow/mean ratio and measured temperature from their samples and
+decision context. Stored schema-6/7/8 models reset to the schema-9 prior instead of reinterpreting
+old coefficients on a different feature set. Original records remain unchanged. Unknown or malformed
+schemas also reset to the prior. See [ADR 0003](../adr/0003-restore-trajectory-schema-nine.md).
+The deferred plan for broader model comparison is in
+[extraction-model-evaluation.md](extraction-model-evaluation.md).
 
 The predictor estimates all weight from the decision reference to the final stable yield. A separate
 `flow * communicationLatency` correction would double count that increment and is not added.
@@ -130,17 +142,26 @@ Stop is latched once predicted final yield reaches target after measurable outfl
 yield reaches target. The shot never restarts automatically. Dose is restricted to 1–40 g and target
 to 1–200 g. Scale staleness over 1.5 s, invalid measurements, overload, cup movement, a four-minute
 shot limit, connection loss or background entry requests a stop and excludes learning. Post-stop
-observation is bounded to 60 seconds. Missing status confirmation remains explicitly unconfirmed.
+observation is bounded to 60 seconds.
 
-After verified stop, actual consecutive measurements must show reported flow exactly zero and
-weight stable within 0.05 g for 2.5 seconds. Any nonzero flow or weight change resets the window.
-A legacy scale without reported flow uses stable measured weight as a separate fallback. Missing
-measurements never count as zero.
+A target or manual stop whose machine state is not confirmed within eight seconds is recorded as
+`completed` with `reason=stopUnconfirmed`, not as a fault. The eight-second latch is final: a later
+state report is kept for diagnostics but cannot re-confirm the shot. The record continues until the
+scale shows exactly zero reported flow and weight stable within 0.05 g for 2.5 seconds, then stores
+`finalGrams` at that point. Legacy scales without reported flow use stable measured weight as the
+fallback; missing measurements never count as zero. `stopWeightGrams` and `stopElapsedMs` still
+describe the stop decision. Non-target stop reasons keep their own fault reasons rather than
+becoming `stopUnconfirmed`.
 
 The label is `finalStableWeight - weightAtStopDecision`. Learning requires target-driven stop,
 stop verification, full stabilization, stop flow at least 0.3 g/s, nonnegative residual and absolute
-target error at most 10 g. Manual/fault/background/interrupted shots and the display example do not
-train. A learned model is usable only after its record is atomically persisted.
+target error at most 10 g. `stopUnconfirmed` records never train automatically. Normal completed
+target shots train automatically and can be explicitly excluded or re-included for a later manual
+rebuild. Any manually saved failure can be explicitly included in a later manual retraining
+rebuild; it keeps its failure reason and `stopConfirmed` value, including `phase=fault` and
+`reason=stopUnconfirmed`. Other manual, fault, background and interrupted shots and the display
+example do not train automatically. A learned model is usable only after its record is atomically
+persisted.
 
 ## Storage and UI
 
@@ -218,8 +239,9 @@ records, original timeline for brew-only/imported records).
 
 Rust regression tests cover fresh-zero verification, inclusive ±0.2 g bounds, out-of-range and
 missing-report retries, legacy tare completion, reply-before-write completion, predictive stop
-and learning without JS, lost stop receipt, stale scale, write failure, stop latching, shutdown of a
-completed result, fragmented/corrupt frames, unit/sensor conversion and TS numerical parity at 1e-10.
+and learning without JS, two bounded stop retries, a late receipt from a retry, unconfirmed
+zero-flow completion without fault or learning, stale scale, write failure, stop latching, shutdown
+of a completed result, fragmented/corrupt frames, unit/sensor conversion and TS numerical parity at 1e-10.
 Service tests verify native delegation, suppression of JS commands and no fallback on an old binary.
 The UI/service regression suites, formatter/lint checks, Android native/app builds for arm64-v8a/armeabi-v7a/x86_64, a packaged JNI call on the connected
 Android device without actuating equipment, and Swift
@@ -404,7 +426,9 @@ trace is bundled into the repository for this correction.
 
 Rust `retain_history` is the authoritative history-retention policy. Automatic persistence accepts
 only completed, stop-confirmed target/user-stop shots with at least 5000 ms of extraction.
-Explicitly saved failures are a separate retention exception and always excluded from learning.
+Explicitly saved failures are a separate retention exception and are excluded from automatic
+learning. Normal completed target shots can be explicitly excluded or re-included for a manual
+rebuild, and any saved failure may be explicitly opted into a later manual rebuild.
 When start/stop timestamps are available, the duration is `stopElapsedMs - extractionStartedAtMs`;
 heating, preflight, tare and the post-stop stabilization tail cannot make a short shot eligible.
 Exactly five seconds is accepted. Old records fall back to their existing extraction timeline.
@@ -427,7 +451,8 @@ disconnects. The button saves the current native record atomically with `manuall
 preserving its fault reason, raw packets and samples. It then shows Saved; a write failure keeps
 retry available. Saving is rejected while automatic control or another history mutation is active.
 Manually saved failures remain visible after restart regardless of shot duration. They never train
-or commit a model, including during explicit rebuilding. Starting another shot replaces the
+automatically or commit a live model. Any saved failure that is explicitly opted in can be used by a
+later manual rebuild; without the toggle it remains excluded. Starting another shot replaces the
 in-memory result, so manual saving is available before leaving that result.
 
 Negative calculated flow no longer requests `invalidSample`: a small downward weight transient
@@ -445,20 +470,28 @@ advance settling. Nonzero reported flow or a weight change of at least 0.05 g
 resets the window. A boundary regression verifies that 2400 ms remains settling
 and 2500 ms completes with the current final weight and target error.
 
-## Saved-failure retraining preference (2026-11-16)
+## Per-record retraining preference (2026-11-16, updated 2026-11-17)
 
-Saved failures expose an **Include in retraining** switch in history detail. The
-per-record `includeInRetraining` preference is persisted atomically by the native
-history service. A toast confirms that the preference applies on the next explicit
-model rebuild; switching alone does not modify the current model. Preference
-changes are blocked while extraction or another history operation is active.
+Normal completed target shots and saved failures expose an **Include in retraining**
+switch in history detail. The per-record `includeInRetraining` preference is
+persisted atomically by the native history service. Normal completed target shots
+default to included; saved failures default to excluded. A toast confirms that the
+preference applies on the next explicit model rebuild; switching alone does not
+modify the current model. Preference changes are blocked while extraction or another
+history operation is active.
 
-An opted-in manually saved failure can supply its final recorded weight (or its
-last accepted weight when no completed final weight exists) as the residual label.
-It must still have verified stop, at least five seconds of actual extraction,
+A completed target shot toggled off is excluded from the next manual rebuild and
+can be toggled back on. An opted-in manually saved failure can supply its final
+recorded weight (or its last accepted weight when no completed final weight exists)
+as the residual label. It must still have at least five seconds of actual extraction,
 valid frozen decision features and model schema, sufficient stop flow, a valid
-target/residual, and no sensor-based learning exclusion. Its failure status and
-manual-save provenance are preserved. Opting out excludes it on the next rebuild.
+target/residual, and no sensor-based learning exclusion. The manual preference
+bypasses the verified-stop and stop-reason requirements, so any saved failure with
+usable measurements can be used; automatic learning still requires a completed,
+verified target stop. Failure status, reason, `stopConfirmed`, and manual-save
+provenance are preserved. Opting out excludes it on the next rebuild. The preference
+governs manual rebuilds only; it does not rewrite the live `learningApplied` badge
+or trigger automatic retraining.
 Correction metadata is retained for auditing; history titles no longer append
 “Estimated correction” or its Korean equivalent.
 

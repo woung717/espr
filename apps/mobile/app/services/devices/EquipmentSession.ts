@@ -5,6 +5,7 @@ import {
   gattForModel,
 } from "@espr/blackmirror-ble"
 import {
+  CommandTimeoutError,
   HappyGoDriver,
   identifyAdvertisement,
   temperatureRange,
@@ -1128,6 +1129,15 @@ export class EquipmentSession implements DeviceSession {
       this.rememberOperation(id, "stopping")
       try {
         await driver.setWork(false, mode)
+      } catch (error) {
+        // A missing stop receipt is not final: the firmware may publish the state late.
+        // Keep the link and verify it read-only before reporting failure.
+        if (!(error instanceof CommandTimeoutError)) {
+          this.rememberOperation(id, "checkDevice")
+          throw new SessionFailure("stopUnconfirmed")
+        }
+      }
+      try {
         await this.confirmOperation(driver, mode, false)
       } catch {
         this.rememberOperation(id, "checkDevice")
@@ -1151,7 +1161,7 @@ export class EquipmentSession implements DeviceSession {
       if (status?.errorCode) break
       if (performance.now() >= deadline) break
       // Firmware can acknowledge work before publishing the new state. Only read
-      // again; never replay a start/stop command while waiting for confirmation.
+      // again; stop retries belong to setWork, not this confirmation loop.
       await new Promise((resolve) => setTimeout(resolve, 300))
     } while (performance.now() < deadline)
     throw new SessionFailure(enabled ? "operationUnconfirmed" : "stopUnconfirmed")

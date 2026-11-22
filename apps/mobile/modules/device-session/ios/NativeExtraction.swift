@@ -176,10 +176,12 @@ final class NativeExtraction {
         if let state = batch["state"] as? [String: Any] {
             current = ["state": state, "samples": batch["samples"] as? [Any] ?? []]
             changed(["type": "extraction", "snapshot": encode(current)])
-            if state["stopConfirmed"] as? Bool == true || state["phase"] as? String == "fault" {
-                let error = state["reason"] as? String == "stopUnconfirmed" ? "stopUnconfirmed" :
-                    nil
-                let pending = waiters; waiters.removeAll(); pending.forEach { $0(error) }
+            if state["stopConfirmed"] as? Bool == true ||
+                state["reason"] as? String == "stopUnconfirmed" ||
+                state["phase"] as? String == "completed" ||
+                state["phase"] as? String == "fault"
+            {
+                let pending = waiters; waiters.removeAll(); pending.forEach { $0(nil) }
             }
         }
         if var record = batch["record"] as? [String: Any],

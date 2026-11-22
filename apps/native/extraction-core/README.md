@@ -38,10 +38,19 @@ npm run test:rust                # Protocol, state machine, numerical parity reg
 
 ## Numerical implementation
 
-The current 30-feature schema-7 RLS update uses ndarray 0.17, without an external BLAS dependency.
-Schema-6 models and frozen features migrate by removing stop RTT and its availability flag;
-post-stop RTT is retained only as diagnostic telemetry. Initial models, prediction, incremental
-learning, and full rebuilds all use the same retained coordinates. Existing history is not rewritten.
+The current thirteen-feature schema-9 RLS update uses ndarray 0.17, without an external BLAS
+dependency. Schema 9 keeps the intercept, recent and mean flow, outflow duration, yield, dose,
+pre-infusion time/wait, target temperature, pressure setting, control-flow trend, control-flow/mean
+ratio and measured temperature. Measurement latency, availability flags and the near-constant
+diagnostics stay in the raw records but are not model inputs. Recent flow is the one-second mean of
+scale-reported flow, falling back to the regression control flow when a scale does not report it.
+The prior is a 10.3 g intercept with variance 1.0; recent flow starts at zero with variance 4.0
+after `flow / 3` normalization, and other variance is 0.2. The update uses observation-noise
+regularization 0.1, forgetting factor 0.99, an innovation bound of ±8 g and the existing covariance
+normalization. Initial models, prediction, incremental learning and full rebuilds all use the same
+thirteen coordinates. Schema-6 and schema-7 records replay by projecting their frozen features;
+schema-8 records recover the three restored coordinates from accepted samples. Stored older-schema
+models reset to the new prior because the coordinate set changed. Existing history is not rewritten.
 The following implementation comparison used the former 32-feature schema. Both candidate
 implementations used the same regularization, forgetting factor, innovation bound and covariance
 normalization. The benchmark included conversion to/from the existing persisted Vec schema.
@@ -56,13 +65,16 @@ Only ndarray remains a production dependency. Android debug module/app builds pa
 default ABIs, and the packaged Kotlin/JNI/Rust entry point was called successfully on the connected
 Android device without actuating equipment. The temporary device harness was removed as well.
 
-The migration fixture retains the former TypeScript feature values except the two removed slots.
-Schema-7 learning expectations were independently regenerated with NumPy. Retained features,
-coefficients and covariance entries are checked at 1e-10 tolerance. Migration tests cover retained
-predictions, further learning, catalog fallback and full rebuilding without rewriting old records. The duplicate TypeScript
-controller, math, onset detection, model initialization/validation and RTT collector were removed.
-Rust is the sole implementation; TS retains the UI adapter, device-context mapping and legacy reads. Library context: [nalgebra fixed-size storage](https://www.nalgebra.rs/docs/user_guide/vectors_and_matrices/)
-and [ndarray arrays](https://docs.rs/ndarray/latest/ndarray/struct.ArrayBase.html).
+The migration fixture retains the former TypeScript feature values for the thirteen retained
+coordinates. Schema-9 features, prediction and learning expectations were independently regenerated
+with NumPy. Retained features, coefficients and covariance entries are checked at 1e-10 tolerance.
+Migration tests cover schema-6/schema-7/schema-8 feature projection, reported-flow replay,
+schema-8 recovered trend/ratio/temperature, old-catalog reset and full rebuilding without rewriting
+old records. The duplicate TypeScript controller, math, onset detection, model
+initialization/validation and RTT collector were removed. Rust is the sole implementation; TS
+retains the UI adapter, device-context mapping and legacy reads. Library context:
+[nalgebra fixed-size storage](https://www.nalgebra.rs/docs/user_guide/vectors_and_matrices/) and
+[ndarray arrays](https://docs.rs/ndarray/latest/ndarray/struct.ArrayBase.html).
 
 ## Ownership and failure behavior
 

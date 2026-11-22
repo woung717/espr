@@ -1,4 +1,4 @@
-use crate::math::{Model, project_features};
+use crate::math::{Model, Sample, project_features, project_features_at};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
@@ -73,22 +73,8 @@ fn snapshot(records: &[Value], seeds: &Value) -> Value {
     }
     json!({"version":1,"models":models,"seenShotIds":records.iter().map(|r| r["summary"]["id"].clone()).collect::<Vec<_>>()})
 }
-/// Reuse exactly the live controller's eligibility/label rule; never reconstruct decision features
-/// from later samples or seed a rebuild from already-trained coefficients.
-pub fn retain_history(summary: &Value) -> bool {
-    if summary["manuallySaved"] == true && summary["phase"] == "fault" {
-        return true;
-    }
-    if summary["phase"] != "completed" {
-        return false;
-    }
-    if !summary["source"].is_object()
-        && (summary["stopConfirmed"] != true
-            || !matches!(summary["reason"].as_str(), Some("target" | "manual")))
-    {
-        return false;
-    }
-    let duration = if let (Some(start), Some(stop)) = (
+fn extraction_duration_ms(summary: &Value) -> Option<f64> {
+    if let (Some(start), Some(stop)) = (
         summary["extractionStartedAtMs"].as_f64(),
         summary["stopElapsedMs"].as_f64(),
     ) {
@@ -103,22 +89,73 @@ pub fn retain_history(summary: &Value) -> bool {
         summary["extractionDurationMs"]
             .as_f64()
             .or_else(|| summary["durationMs"].as_f64())
-    };
-    duration.is_some_and(|ms| ms.is_finite() && ms >= 5000.0)
+    }
+}
+/// Reuse exactly the live controller's eligibility/label rule; never reconstruct decision features
+/// from later samples or seed a rebuild from already-trained coefficients.
+pub fn retain_history(summary: &Value) -> bool {
+    if summary["manuallySaved"] == true && summary["phase"] == "fault" {
+        return true;
+    }
+    if summary["phase"] != "completed" {
+        return false;
+    }
+    let reason = summary["reason"].as_str().unwrap_or("");
+    if !summary["source"].is_object()
+        && reason != "stopUnconfirmed"
+        && (summary["stopConfirmed"] != true || !matches!(reason, "target" | "manual"))
+    {
+        return false;
+    }
+    extraction_duration_ms(summary).is_some_and(|ms| ms.is_finite() && ms >= 5000.0)
 }
 pub fn training_example(summary: &Value) -> Option<(Vec<f64>, f64)> {
+    training_example_with(summary, &[])
+}
+
+/// Replay a persisted record. Older schemas are projected onto schema 8 and their recent-flow
+/// coordinate is recomputed from the accepted samples, because schema 7 stored control flow there.
+pub fn training_example_from_record(record: &Value) -> Option<(Vec<f64>, f64)> {
+    training_example_with(&record["summary"], &record_samples(record))
+}
+
+fn record_samples(record: &Value) -> Vec<Sample> {
+    record["samples"]
+        .as_array()
+        .map(|samples| {
+            samples
+                .iter()
+                .filter_map(|sample| {
+                    Some(Sample {
+                        elapsed_ms: sample["elapsedMs"].as_f64()?,
+                        weight_grams: sample["weightGrams"].as_f64().unwrap_or(0.0),
+                        reported_flow: sample["reportedFlow"].as_f64(),
+                        control_flow: sample["controlFlow"].as_f64(),
+                        predicted_final_grams: sample["predictedFinalGrams"].as_f64(),
+                        latency: sample["latency"].clone(),
+                        machine_context: sample["machineContext"].clone(),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn training_example_with(summary: &Value, samples: &[Sample]) -> Option<(Vec<f64>, f64)> {
     let opted_in = summary["includeInRetraining"] == true && summary["manuallySaved"] == true;
-    let mut eligibility = summary.clone();
-    if opted_in {
-        eligibility["phase"] = json!("completed");
-        eligibility["reason"] = json!("target");
-        eligibility["manuallySaved"] = json!(false);
-    }
+    // Automatic learning never reaches the opted-in branch: a live record is not manually
+    // saved. Any saved failure becomes trainable only through the explicit retraining
+    // toggle, and still needs a measured/filled tail long enough for a real example.
+    let retained = if opted_in {
+        extraction_duration_ms(summary).is_some_and(|ms| ms.is_finite() && ms >= 5000.0)
+    } else {
+        retain_history(summary)
+    };
     if summary["includeInRetraining"] == false
         || (summary["manuallySaved"] == true && !opted_in)
-        || !retain_history(&eligibility)
+        || !retained
         || (summary["reason"] != "target" && !opted_in)
-        || summary["stopConfirmed"] != true
+        || (summary["stopConfirmed"] != true && !opted_in)
         || summary["isExample"] == true
         || !summary["learningExclusionReason"].is_null()
     {
@@ -145,7 +182,14 @@ pub fn training_example(summary: &Value) -> Option<(Vec<f64>, f64)> {
         .map(Value::as_f64)
         .collect::<Option<_>>()?;
     let version = u32::try_from(summary["model"]["version"].as_u64()?).ok()?;
-    let features = project_features(version, &features)?;
+    let features = if samples.is_empty() {
+        project_features(version, &features)?
+    } else {
+        let decision_time = summary["stopElapsedMs"]
+            .as_f64()
+            .or_else(|| summary["durationMs"].as_f64())?;
+        project_features_at(version, &features, samples, decision_time)?
+    };
     Some((features, residual))
 }
 fn rebuild(directory: &Path, legacy: &Value) -> Result<Value, String> {
@@ -176,7 +220,7 @@ fn rebuild(directory: &Path, legacy: &Value) -> Result<Value, String> {
     for record in &records {
         let summary = &record["summary"];
         if let Some(key) = summary["modelKey"].as_str().filter(|key| !key.is_empty())
-            && let Some((x, y)) = training_example(summary)
+            && let Some((x, y)) = training_example_from_record(record)
         {
             let model = models.entry(key.to_string()).or_default();
             *model = model.learn(&x, y);
@@ -219,14 +263,11 @@ fn execute(input: &Value) -> Result<Value, String> {
             let mut record: Value =
                 serde_json::from_slice(&fs::read(path).map_err(|_| "storageFailed")?)
                     .map_err(|_| "storageFailed")?;
-            if record["summary"]["manuallySaved"] != true
-                || !retain_history(&record["summary"])
-                || record["summary"]["isExample"] == true
-            {
+            if !retain_history(&record["summary"]) || record["summary"]["isExample"] == true {
                 return Err("invalidSetting".into());
             }
             record["summary"]["includeInRetraining"] = json!(included);
-            if included && training_example(&record["summary"]).is_none() {
+            if included && training_example_from_record(&record).is_none() {
                 return Err("invalidSetting".into());
             }
             let temporary = path.with_extension("tmp");
@@ -291,7 +332,10 @@ fn execute(input: &Value) -> Result<Value, String> {
             let seen = state["seenShotIds"]
                 .as_array()
                 .is_some_and(|ids| ids.iter().any(|v| v == id));
-            if !seen && record["trainedModel"].is_object() && training_example(summary).is_some() {
+            if !seen
+                && record["trainedModel"].is_object()
+                && training_example_from_record(record).is_some()
+            {
                 let key = summary["modelKey"].as_str().ok_or("invalidSetting")?;
                 state["models"][key] = json!(Model::load(&record["trainedModel"]));
                 if !state["seenShotIds"].is_array() {

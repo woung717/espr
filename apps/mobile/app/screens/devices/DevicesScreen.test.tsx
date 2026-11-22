@@ -10,10 +10,12 @@ import { MaterialCommunityIcons } from "@expo/vector-icons"
 import { act, fireEvent, render, waitFor } from "@testing-library/react-native"
 import { SafeAreaInsetsContext } from "react-native-safe-area-context"
 
+import { doseStorageKey } from "@/services/extraction/dose"
 import { exampleExtraction } from "@/services/extraction/exampleExtraction"
 import type { ExtractionSummary } from "@/services/extraction/types"
 import { colors } from "@/theme/colors"
 import { ThemeProvider } from "@/theme/context"
+import { storage } from "@/utils/storage"
 
 import { DevicesScreen } from "./DevicesScreen"
 import { shouldRefreshMachine } from "./equipment/controls"
@@ -33,6 +35,10 @@ jest.mock("@expo/vector-icons", () => ({
 beforeEach(() => {
   AppState.currentState = "active"
   jest.spyOn(AppState, "addEventListener").mockReturnValue({ remove: jest.fn() })
+})
+
+afterEach(() => {
+  storage.delete(doseStorageKey)
 })
 
 function nativeSession(initial?: Partial<SessionSnapshot>) {
@@ -1677,6 +1683,46 @@ const connectedExtractionDevices: SessionSnapshot["devices"] = [
     weightGrams: 0,
   },
 ]
+
+test("tapping a scale weight between 10 and 22 g saves it as the automatic extraction dose", async () => {
+  const bridge = nativeSession({
+    devices: connectedExtractionDevices.map((device) =>
+      device.category === "scale" ? { ...device, weightGrams: 18.4 } : device,
+    ),
+  })
+  const view = show(bridge.session)
+  await loaded(bridge)
+  fireEvent.press(view.getByRole("button", { name: "Weight 18.4 g" }))
+  expect(view.getByText("Dose set · 18.4 g")).toBeTruthy()
+  fireEvent.press(view.getByRole("tab", { name: "Automatic extraction" }))
+  expect(view.getByDisplayValue("18.4")).toBeTruthy()
+  expect(view.getByDisplayValue("36.8")).toBeTruthy()
+})
+
+test.each([10, 22])("a scale weight of %s g can set the dose", async (grams) => {
+  const bridge = nativeSession({
+    devices: connectedExtractionDevices.map((device) =>
+      device.category === "scale" ? { ...device, weightGrams: grams } : device,
+    ),
+  })
+  const view = show(bridge.session)
+  await loaded(bridge)
+  fireEvent.press(view.getByRole("button", { name: `Weight ${grams.toFixed(1)} g` }))
+  expect(view.getByText(`Dose set · ${grams.toFixed(1)} g`)).toBeTruthy()
+})
+
+test.each([9.9, 22.1])("a scale weight of %s g is not tappable for the dose", async (grams) => {
+  const bridge = nativeSession({
+    devices: connectedExtractionDevices.map((device) =>
+      device.category === "scale" ? { ...device, weightGrams: grams } : device,
+    ),
+  })
+  const view = show(bridge.session)
+  await loaded(bridge)
+  expect(view.queryByRole("button", { name: `Weight ${grams.toFixed(1)} g` })).toBeNull()
+  expect(view.getByText(`${grams.toFixed(1)} g`)).toBeTruthy()
+  expect(storage.getString(doseStorageKey)).toBeUndefined()
+})
 
 test.each([
   "both missing",

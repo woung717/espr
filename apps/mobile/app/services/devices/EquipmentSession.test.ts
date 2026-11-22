@@ -38,6 +38,7 @@ class NativePeer implements NativeBle {
   machineChargeFlags = 0
   scaleBattery = 90
   ignoreWork = false
+  dropWorkReceipt = false
   workParameters = [1, 2, 0, 10, 3, 0, 10]
   target = 140
   temperatureMin = 100
@@ -114,7 +115,10 @@ class NativePeer implements NativeBle {
         this.workParameters[4] = bytes[7]
         if (bytes.length > 8) this.workParameters[7] = bytes[8]
       }
-      if (code === 2 && !this.ignoreWork) this.machineState = bytes[6] ? [5, 1, 3][bytes[5]] : 0
+      if (code === 2 && !this.ignoreWork) {
+        this.machineState = bytes[6] ? [5, 1, 3][bytes[5]] : 0
+        if (this.dropWorkReceipt) return
+      }
       if (code === 0x16) this.target = bytes[5]
       const project = this.wrongModel ? "unknown" : this.reportedMachine
       const payload =
@@ -704,6 +708,21 @@ test("machine start and stop require reported state and block equipment changes 
   })
   await session.unregister("machine")
   expect((await session.getState()).devices).toEqual([])
+  await session.dispose()
+})
+
+test("a lost stop receipt still succeeds when the machine reports stopped", async () => {
+  const { native, session } = setup()
+  native.discover("machine", "machine")
+  await session.register("machine", "PCM03SMAX")
+  await session.startOperation("machine", "onlyExtraction")
+  native.dropWorkReceipt = true
+  await session.stopOperation("machine")
+  expect(native.written.filter((bytes) => bytes[0] === 127 && bytes[4] === 2)).toHaveLength(4)
+  expect((await session.getState()).devices[0]).toMatchObject({
+    machineState: 0,
+    operation: "idle",
+  })
   await session.dispose()
 })
 

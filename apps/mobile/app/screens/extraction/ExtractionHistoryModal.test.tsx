@@ -55,6 +55,7 @@ test("imported Blackmirror history preserves the curve and displays unknown sett
   const { view, session, record } = setup(false, blackmirrorRecord as ExtractionRecord)
   fireEvent.press(await view.findByRole("button", { name: "Blackmirror · #284832" }))
   await view.findByLabelText("Final yield 50.4 g")
+  expect(view.queryByRole("switch", { name: "Include in retraining" })).toBeNull()
   expect(view.getByLabelText("Dose — g")).toBeTruthy()
   expect(view.getByLabelText("Target — g")).toBeTruthy()
   expect(view.getByLabelText("Recorded temperature 93 °C")).toBeTruthy()
@@ -73,7 +74,7 @@ test("history rebuilds models and reports the number of training records", async
     ).toBe(false),
   )
   fireEvent.press(view.getByRole("button", { name: "Retrain model" }))
-  await view.findByText("Model updated · 1 records · 1 models")
+  await view.findByText("Model updated · 1 records")
   expect(session.retrainExtractionModels).toHaveBeenCalledTimes(1)
   expect(session.getExtractionHistory).toHaveBeenCalledTimes(2)
 })
@@ -171,6 +172,41 @@ function savedFailure() {
   }
   return record
 }
+function completedShot() {
+  const record = exampleExtraction()
+  record.summary = {
+    ...record.summary,
+    id: "completed-shot",
+    isExample: false,
+    phase: "completed",
+    reason: "target",
+    stopConfirmed: true,
+    learningApplied: true,
+    manuallySaved: false,
+  }
+  return record
+}
+test("a normal completed shot can be excluded and re-included from retraining", async () => {
+  const { view, session, record } = setup(false, completedShot())
+  fireEvent.press(
+    await view.findByRole("button", {
+      name: `${new Date(record.summary.startedAt).toLocaleString()} · 36.0 g`,
+    }),
+  )
+  const toggle = await view.findByRole("switch", { name: "Include in retraining" })
+  expect(toggle.props.value).toBe(true)
+  expect(view.getByLabelText("Used for learning")).toBeTruthy()
+  fireEvent(toggle, "valueChange", false)
+  await view.findByText("Will be excluded the next time you retrain.")
+  expect(session.setExtractionLearningInclusion).toHaveBeenCalledWith("completed-shot", false)
+  expect(view.getByRole("switch").props.value).toBe(false)
+  expect(view.getByLabelText("Excluded from learning")).toBeTruthy()
+  fireEvent(view.getByRole("switch"), "valueChange", true)
+  await view.findByText("Will be included the next time you retrain.")
+  expect(session.setExtractionLearningInclusion).toHaveBeenCalledWith("completed-shot", true)
+  expect(view.getByRole("switch").props.value).toBe(true)
+  expect(view.getByLabelText("Used for learning")).toBeTruthy()
+})
 test("a saved failure persists its retraining toggle and shows a toast without retraining", async () => {
   const { view, session, record } = setup(false, savedFailure())
   fireEvent.press(
@@ -184,10 +220,12 @@ test("a saved failure persists its retraining toggle and shows a toast without r
   await view.findByText("Will be included the next time you retrain.")
   expect(session.setExtractionLearningInclusion).toHaveBeenCalledWith("saved-failure", true)
   expect(view.getByRole("switch").props.value).toBe(true)
+  expect(view.getByLabelText("In retraining")).toBeTruthy()
   expect(session.retrainExtractionModels).not.toHaveBeenCalled()
   fireEvent(view.getByRole("switch"), "valueChange", false)
   await view.findByText("Will be excluded the next time you retrain.")
   expect(view.getByRole("switch").props.value).toBe(false)
+  expect(view.getByLabelText("Excluded from learning")).toBeTruthy()
 })
 test("a failed toggle save retains the previous selection and reports the error", async () => {
   const { view, session, record } = setup(false, savedFailure())

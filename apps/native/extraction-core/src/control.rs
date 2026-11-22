@@ -52,6 +52,9 @@ pub struct Control {
     next_id: u64,
     not_before: f64,
     stop_latched: bool,
+    stop_attempts: u8,
+    stop_first_sent: f64,
+    stop_unconfirmed: bool,
     tare_completed_at: Option<f64>,
     machine_probes: Vec<f64>,
     scale_probes: Vec<f64>,
@@ -167,6 +170,9 @@ impl Control {
             next_id: 0,
             not_before: now + 180.0,
             stop_latched: false,
+            stop_attempts: 0,
+            stop_first_sent: 0.0,
+            stop_unconfirmed: false,
             tare_completed_at: None,
             machine_probes: vec![],
             scale_probes: vec![],
@@ -310,10 +316,12 @@ impl Control {
             return;
         }
         self.stop_latched = true;
+        self.stop_attempts = 0;
         self.summary["reason"] = json!(reason);
         self.summary["stopElapsedMs"] = json!(self.now - self.origin);
         self.summary["stopWeightGrams"] = self.summary["weightGrams"].clone();
         self.summary["stopFlow"] = self.summary["controlFlow"].clone();
+        self.summary["stopDecisionFlow"] = self.summary["decisionFlow"].clone();
         self.summary["stopFeatures"] = self.summary["predictionFeatures"].clone();
         self.summary["decisionLatency"] = self.latency.clone();
         self.summary["decisionMachineContext"] = self.context.clone();
@@ -323,6 +331,57 @@ impl Control {
         self.stop_deadline = self.now + 8000.0;
         // Keep an already transmitted GATT operation owned until completion. Drop only unsent work.
         self.enqueue("machine", Kind::Stop, protocol::machine(2, &[self.mode, 0]));
+    }
+    fn retry_stop(&mut self) {
+        if self.stop_unconfirmed {
+            return;
+        }
+        let Some((id, role, bytes)) = self
+            .pending
+            .as_ref()
+            .filter(|p| p.kind == Kind::Stop && p.written && p.reply.is_none())
+            .map(|p| (p.id, p.role, p.bytes.clone()))
+        else {
+            return;
+        };
+        if self.stop_attempts >= 3 {
+            return;
+        }
+        self.stop_attempts += 1;
+        let attempt = self.stop_attempts;
+        let pending = self.pending.as_mut().unwrap();
+        pending.sent = Some(self.now);
+        pending.written = false;
+        self.events.push(json!({
+            "elapsedMs":self.now-self.origin,
+            "type":"stopRetry",
+            "attempt":attempt
+        }));
+        self.actions
+            .push(json!({"id":id,"role":role,"bytes":bytes}));
+    }
+    fn latch_stop_unconfirmed(&mut self) {
+        if self.stop_unconfirmed || !self.stop_latched {
+            return;
+        }
+        let reason = self.summary["reason"]
+            .as_str()
+            .unwrap_or("stopUnconfirmed")
+            .to_string();
+        if !matches!(reason.as_str(), "target" | "manual") {
+            self.fault(&reason);
+            return;
+        }
+        self.stop_unconfirmed = true;
+        self.summary["reason"] = json!("stopUnconfirmed");
+        self.summary["stopConfirmed"] = json!(false);
+        self.summary["learningApplied"] = json!(false);
+        self.trained = None;
+        self.queue.clear();
+        self.event("stopUnconfirmed");
+        if self.phase() == "stopping" {
+            self.set_phase("settling");
+        }
     }
     fn fault(&mut self, reason: &str) {
         self.summary["reason"] = json!(reason);
@@ -443,11 +502,18 @@ impl Control {
                 self.heat_poll_at = self.now + 1000.0;
             }
             Kind::Stop => {
-                self.latency["machineStopRttMs"] = json!(rtt);
+                let stop_rtt = if self.stop_first_sent > 0.0 {
+                    reply_time - self.stop_first_sent
+                } else {
+                    rtt
+                };
+                self.latency["machineStopRttMs"] = json!(stop_rtt.max(0.0));
                 self.query(Kind::StopStatus)
             }
             Kind::StopStatus => {
-                if data.len() >= 6 && data[5] == 0 && [0, 2, 4, 6].contains(&data[4]) {
+                if self.stop_unconfirmed {
+                    self.event("lateStopStatus");
+                } else if data.len() >= 6 && data[5] == 0 && [0, 2, 4, 6].contains(&data[4]) {
                     self.summary["stopConfirmed"] = json!(true);
                     self.event("stopConfirmed");
                     let reason = self.summary["reason"]
@@ -463,7 +529,7 @@ impl Control {
                 } else if self.now < self.stop_deadline {
                     self.query(Kind::StopStatus)
                 } else {
-                    self.fault("stopUnconfirmed")
+                    self.latch_stop_unconfirmed();
                 }
             }
         }
@@ -475,7 +541,7 @@ impl Control {
         if error {
             self.pending = None;
             if self.stop_latched {
-                self.fault("stopUnconfirmed")
+                self.latch_stop_unconfirmed()
             } else if self.phase() == "measuring" {
                 self.fault("preflightFailed")
             } else if self.phase() == "preparing" {
@@ -636,10 +702,14 @@ impl Control {
         {
             return;
         }
-        let flow = math::flow(&self.samples[self.brew_sample_start..], t, w);
-        if flow.is_some_and(|v| v > 15.0) {
+        let control_flow = math::flow(&self.samples[self.brew_sample_start..], t, w);
+        if control_flow.is_some_and(|v| v > 15.0) {
             self.exclude_learning("excessFlow");
         }
+        // The model uses the scale's recent reported flow when it is available. The regression
+        // control flow remains the fallback for scales without a flow report.
+        let reported_flow = math::reported_flow_mean(&self.samples[self.brew_sample_start..], t, q);
+        let decision_flow = reported_flow.or(control_flow).map(|v| v.max(0.0));
         self.latency["scaleIntervalMs"] = json!(self.interval);
         self.latency["scaleJitterMs"] = json!(self.jitter);
         self.latency["observedAgeMs"] = json!((self.now - received).max(0.0));
@@ -657,15 +727,16 @@ impl Control {
                 self.event("sustainedOutflowDetected")
             }
         }
-        let features = if let Some(f) = flow.filter(|_| self.summary["flowStartedAtMs"].is_number())
+        let features = if let Some(f) =
+            decision_flow.filter(|_| self.summary["flowStartedAtMs"].is_number())
         {
             Some(math::features(
                 &self.samples[self.brew_sample_start..],
                 t,
                 w,
-                f.max(0.0),
+                f,
+                control_flow,
                 math::num(&self.config, "doseGrams"),
-                &self.latency,
                 (&self.config["preinfusion"], &self.context),
             ))
         } else {
@@ -676,7 +747,7 @@ impl Control {
             elapsed_ms: t,
             weight_grams: w,
             reported_flow: q,
-            control_flow: flow,
+            control_flow,
             predicted_final_grams: predicted,
             latency: self.latency.clone(),
             machine_context: self.context.clone(),
@@ -689,21 +760,32 @@ impl Control {
                 .unwrap_or(0.0)
         );
         self.summary["weightGrams"] = json!(w);
-        self.summary["controlFlow"] = json!(flow);
-        self.summary["predictedFinalGrams"] = json!(predicted);
-        self.summary["predictionFeatures"] = json!(features);
+        self.summary["controlFlow"] = json!(control_flow);
+        self.summary["decisionFlow"] = json!(decision_flow);
+        // The result card shows this prediction. Keep the decision-time value once the stop is
+        // latched; settling samples still update the live weight and duration, but must not replace
+        // the decision that stopped the shot.
+        if !self.stop_latched {
+            self.summary["reportedFlowMean"] = json!(reported_flow);
+            self.summary["predictedFinalGrams"] = json!(predicted);
+            self.summary["predictionFeatures"] = json!(features);
+        }
         self.summary["sampleCount"] = json!(self.samples.len());
         let target = math::num(&self.config, "targetGrams");
         if !self.stop_latched
             && self.summary["extractionStartedAtMs"].is_number()
             && (w >= target
                 || (w >= 0.3
-                    && flow.unwrap_or(0.0) >= 0.1
+                    && decision_flow.unwrap_or(0.0) >= 0.1
                     && predicted.is_some_and(|p| p >= target)))
         {
             self.stop("target")
         }
-        if self.phase() == "settling" {
+        if self.stop_latched
+            && matches!(self.phase(), "stopping" | "settling")
+            && (self.stop_unconfirmed
+                || matches!(self.summary["reason"].as_str(), Some("target" | "manual")))
+        {
             let zero = q.map(|v| v == 0.0).unwrap_or(true);
             if !zero || self.zero.is_some_and(|(_, zw)| (w - zw).abs() >= 0.05) {
                 self.zero = None
@@ -714,6 +796,9 @@ impl Control {
                 .zero
                 .is_some_and(|(since, _)| received - since >= 2500.0)
             {
+                if self.summary["stopConfirmed"] != true {
+                    self.latch_stop_unconfirmed();
+                }
                 self.finish()
             }
         }
@@ -725,13 +810,21 @@ impl Control {
         }
     }
     fn finish(&mut self) {
+        if self.stop_unconfirmed {
+            self.summary["reason"] = json!("stopUnconfirmed");
+            self.summary["stopConfirmed"] = json!(false);
+            self.summary["learningApplied"] = json!(false);
+            self.trained = None;
+        }
         self.set_phase("completed");
         let w = math::num(&self.summary, "weightGrams");
         let error = w - math::num(&self.config, "targetGrams");
         self.summary["finalGrams"] = json!(w);
         self.summary["errorGrams"] = json!(error);
         self.event("zeroFlowHeld2500ms");
-        if let Some((features, residual)) = crate::history::training_example(&self.summary) {
+        if !self.stop_unconfirmed
+            && let Some((features, residual)) = crate::history::training_example(&self.summary)
+        {
             let model = self.model.learn(&features, residual);
             self.summary["learningApplied"] = json!(true);
             self.summary["nextLearnedShots"] = json!(model.learned_shots);
@@ -766,20 +859,31 @@ impl Control {
         {
             self.stop("timeLimit")
         }
+        if !self.stop_unconfirmed
+            && self.stop_attempts < 3
+            && self.pending.as_ref().is_some_and(|p| {
+                p.kind == Kind::Stop
+                    && p.written
+                    && p.reply.is_none()
+                    && p.sent.is_some_and(|t| self.now - t >= 180.0)
+            })
+        {
+            self.retry_stop();
+        }
         if self
             .pending
             .as_ref()
             .is_some_and(|p| p.sent.is_some_and(|t| self.now - t > 2000.0))
         {
             let p = self.pending.take().unwrap();
-            if p.kind == Kind::Stop && p.written {
+            if p.kind == Kind::Stop && p.written && !self.stop_unconfirmed {
                 self.event("stopReceiptMissing");
                 self.not_before = self.now + 180.0;
                 self.query(Kind::StopStatus)
             } else if self.stop_latched {
                 if !p.written {
-                    self.fault("stopUnconfirmed")
-                } else {
+                    self.latch_stop_unconfirmed()
+                } else if !self.stop_unconfirmed {
                     self.not_before = self.now + 180.0;
                     if p.kind == Kind::StopStatus {
                         self.query(Kind::StopStatus);
@@ -794,7 +898,7 @@ impl Control {
             }
         }
         if self.stop_latched && self.phase() == "stopping" && self.now > self.stop_deadline {
-            self.fault("stopUnconfirmed")
+            self.latch_stop_unconfirmed()
         }
         self.advance_heated_start(self.now);
         if self.phase() == "heating"
@@ -810,6 +914,12 @@ impl Control {
             && let Some(mut p) = self.queue.pop_front()
         {
             p.sent = Some(self.now);
+            if p.kind == Kind::Stop {
+                self.stop_attempts += 1;
+                if self.stop_first_sent == 0.0 {
+                    self.stop_first_sent = self.now;
+                }
+            }
             if p.kind == Kind::Start {
                 self.start_deadline = self.now + 5000.0;
                 if self.mode == 2 {
@@ -856,7 +966,11 @@ impl Control {
                 if matches!(self.phase(), "measuring" | "preparing") {
                     self.fault("connectionLost")
                 } else if input["role"] == "machine" {
-                    self.fault("stopUnconfirmed")
+                    if self.stop_latched && self.summary["stopConfirmed"] != true {
+                        self.latch_stop_unconfirmed()
+                    } else if !self.stop_latched {
+                        self.fault("connectionLost")
+                    }
                 } else {
                     self.stop("connectionLost")
                 }
@@ -1322,9 +1436,11 @@ mod tests {
     }
     #[test]
     fn native_receive_predicts_stops_once_and_learns_without_javascript() {
-        let mut c = new();
+        let mut config = config();
+        config["targetGrams"] = json!(38);
+        let mut c = Control::new(config, 0.0).unwrap();
         startup(&mut c);
-        for i in 1..=120 {
+        for i in 1..=200 {
             c.now += 100.0;
             c.weight(i as f64 * 0.2, Some(2.0), false, c.now);
             c.tick();
@@ -1333,7 +1449,9 @@ mod tests {
             }
         }
         assert_eq!(c.summary["reason"], "target");
-        assert!(math::num(&c.summary, "stopWeightGrams") < 20.0);
+        assert!(math::num(&c.summary, "stopWeightGrams") < 38.0);
+        assert!((math::num(&c.summary, "stopDecisionFlow") - 2.0).abs() < 1e-9);
+        assert!((c.summary["stopFeatures"][1].as_f64().unwrap() - 2.0 / 3.0).abs() < 1e-12);
         assert_eq!(c.pending.as_ref().unwrap().kind, Kind::Stop);
         complete(&mut c, 10.0, 2, &[1]);
         send_next(&mut c);
@@ -1341,14 +1459,14 @@ mod tests {
         assert_eq!(c.phase(), "settling");
         let stop_weight = math::num(&c.summary, "stopWeightGrams");
         let mut weight = stop_weight;
-        while weight < 20.0 {
-            weight = (weight + 0.2).min(20.0);
+        while weight < 38.0 {
+            weight = (weight + 0.2).min(38.0);
             c.now += 100.0;
             c.weight(weight, Some(0.0), false, c.now);
         }
         for _ in 0..33 {
             c.now += 100.0;
-            c.weight(20.0, Some(0.0), false, c.now);
+            c.weight(38.0, Some(0.0), false, c.now);
         }
         assert_eq!(c.phase(), "completed");
         assert_eq!(c.summary["learningApplied"], true);
@@ -1364,20 +1482,127 @@ mod tests {
         assert!(c.summary["stopFeatures"].is_array());
     }
     #[test]
-    fn missing_stop_ack_queries_status_without_replaying_mutation() {
+    fn stop_freezes_the_decision_prediction_for_the_result_card() {
+        let mut config = config();
+        config["targetGrams"] = json!(38);
+        let mut c = Control::new(config, 0.0).unwrap();
+        startup(&mut c);
+        for i in 1..=200 {
+            c.now += 100.0;
+            c.weight(i as f64 * 0.2, Some(2.0), false, c.now);
+            c.tick();
+            if c.stop_latched {
+                break;
+            }
+        }
+        assert!(c.stop_latched);
+        assert!(c.summary["predictionFeatures"].is_array());
+        let prediction = c.summary["predictedFinalGrams"].clone();
+        let features = c.summary["predictionFeatures"].clone();
+        let reported = c.summary["reportedFlowMean"].clone();
+        let stop_weight = math::num(&c.summary, "stopWeightGrams");
+
+        c.now += 100.0;
+        c.weight(stop_weight + 1.0, Some(0.0), false, c.now);
+        c.tick();
+
+        assert_eq!(c.summary["predictedFinalGrams"], prediction);
+        assert_eq!(c.summary["predictionFeatures"], features);
+        assert_eq!(c.summary["reportedFlowMean"], reported);
+        assert!(math::num(&c.summary, "weightGrams") > stop_weight);
+    }
+    #[test]
+    fn missing_stop_ack_retries_twice_then_verifies_status() {
+        let mut c = new();
+        startup(&mut c);
+        c.stop("manual");
+        send_next(&mut c);
+        let id = c.pending.as_ref().unwrap().id;
+        let first = c.now;
+        c.apply(&json!({"op":"written","id":id,"nowMs":first+10.0}));
+        assert_eq!(c.stop_attempts, 1);
+
+        c.last_received = first + 190.0;
+        at(&mut c, first + 190.0);
+        assert_eq!(c.stop_attempts, 2);
+        assert_eq!(c.pending.as_ref().unwrap().kind, Kind::Stop);
+
+        c.apply(&json!({"op":"written","id":id,"nowMs":first+200.0}));
+        c.last_received = first + 380.0;
+        at(&mut c, first + 380.0);
+        assert_eq!(c.stop_attempts, 3);
+        c.apply(&json!({"op":"written","id":id,"nowMs":first+390.0}));
+
+        c.last_received = first + 600.0;
+        at(&mut c, first + 600.0);
+        assert_eq!(c.stop_attempts, 3);
+        assert_eq!(
+            c.events.iter().filter(|e| e["type"] == "stopRetry").count(),
+            2
+        );
+
+        c.last_received = first + 2500.0;
+        at(&mut c, first + 2500.0);
+        send_next(&mut c);
+        assert_eq!(c.pending.as_ref().unwrap().kind, Kind::StopStatus);
+        complete(&mut c, 10.0, 0, &[0, 90, 0, 90, 0, 0]);
+        assert_eq!(c.summary["stopConfirmed"], true);
+        assert_eq!(c.phase(), "settling");
+    }
+    #[test]
+    fn unconfirmed_stop_completes_on_zero_flow_without_fault_or_learning() {
+        let mut c = new();
+        startup(&mut c);
+        c.now += 6000.0;
+        c.last_received = c.now;
+        c.weight(5.0, Some(1.0), false, c.now);
+        c.stop("manual");
+        send_next(&mut c);
+        let id = c.pending.as_ref().unwrap().id;
+        let first = c.now;
+        c.apply(&json!({"op":"written","id":id,"nowMs":first+10.0}));
+        c.last_received = first + 200.0;
+        at(&mut c, first + 200.0);
+        c.apply(&json!({"op":"written","id":id,"nowMs":first+210.0}));
+        c.last_received = first + 400.0;
+        at(&mut c, first + 400.0);
+        c.apply(&json!({"op":"written","id":id,"nowMs":first+410.0}));
+
+        for step in 1..=9 {
+            c.now = first + step as f64 * 1000.0;
+            c.weight(5.0, Some(1.0), false, c.now);
+            c.tick();
+        }
+        assert_eq!(c.summary["reason"], "stopUnconfirmed");
+        assert_eq!(c.phase(), "settling");
+        assert_eq!(c.summary["stopConfirmed"], false);
+
+        for step in 0..=25 {
+            c.now = first + 9100.0 + step as f64 * 100.0;
+            c.weight(5.0, Some(0.0), false, c.now);
+        }
+        assert_eq!(c.phase(), "completed");
+        assert_eq!(c.summary["reason"], "stopUnconfirmed");
+        assert_eq!(c.summary["stopConfirmed"], false);
+        assert_eq!(c.summary["finalGrams"], 5.0);
+        assert_eq!(c.summary["learningApplied"], false);
+        assert!(c.trained.is_none());
+        assert!(crate::history::retain_history(&c.summary));
+        assert!(c.events.iter().any(|e| e["type"] == "stopUnconfirmed"));
+    }
+    #[test]
+    fn stop_write_error_latches_unconfirmed_instead_of_faulting() {
         let mut c = new();
         startup(&mut c);
         c.stop("manual");
         send_next(&mut c);
         let id = c.pending.as_ref().unwrap().id;
         let now = c.now + 10.0;
-        c.apply(&json!({"op":"written","id":id,"nowMs":now}));
-        c.last_received = now + 2001.0;
-        at(&mut c, now + 2001.0);
-        send_next(&mut c);
-        assert_eq!(c.pending.as_ref().unwrap().kind, Kind::StopStatus);
-        complete(&mut c, 10.0, 0, &[0, 90, 0, 90, 0, 0]);
-        assert_eq!(c.summary["stopConfirmed"], true);
+        c.apply(&json!({"op":"written","id":id,"error":true,"nowMs":now}));
+        assert_eq!(c.summary["reason"], "stopUnconfirmed");
+        assert_eq!(c.phase(), "settling");
+        assert_eq!(c.summary["stopConfirmed"], false);
+        assert!(c.trained.is_none());
     }
     #[test]
     fn stale_scale_requests_native_stop_and_disconnection_prevents_learning() {
@@ -1388,7 +1613,7 @@ mod tests {
         assert_eq!(c.summary["reason"], "staleScale");
         c.apply(&json!({"op":"disconnected","role":"machine","nowMs":now+1.0}));
         assert_eq!(c.phase(), "fault");
-        assert_eq!(c.summary["reason"], "stopUnconfirmed");
+        assert_eq!(c.summary["reason"], "staleScale");
         assert!(c.trained.is_none());
     }
     #[test]
@@ -1497,7 +1722,9 @@ mod tests {
     }
     #[test]
     fn dot_batched_weight_updates_do_not_interrupt_extraction() {
-        let mut c = new();
+        let mut config = config();
+        config["targetGrams"] = json!(38);
+        let mut c = Control::new(config, 0.0).unwrap();
         startup(&mut c);
         let start = c.now + 100.0;
         // Anonymized notification timings and weights from an interrupted DOT shot.

@@ -200,11 +200,14 @@ internal class NativeExtraction(
         if (state != null) {
             current = JSONObject().put("state", state).put("samples", batch.optJSONArray("samples") ?: JSONArray())
             emit(mapOf("type" to "extraction", "snapshot" to current.toString()))
-            if (state.optBoolean("stopConfirmed") || state.optString("phase") == "fault") {
-                val error = if (state.optString("reason") == "stopUnconfirmed") "stopUnconfirmed" else null
+            if (state.optBoolean("stopConfirmed") ||
+                state.optString("reason") == "stopUnconfirmed" ||
+                state.optString("phase") == "completed" ||
+                state.optString("phase") == "fault"
+            ) {
                 val waiters = stopWaiters.toList()
                 stopWaiters.clear()
-                waiters.forEach { it(error) }
+                waiters.forEach { it(null) }
             }
         }
         batch.optJSONObject("record")?.let { record ->

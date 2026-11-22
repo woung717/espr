@@ -43,6 +43,23 @@ fn shot(id: &str, key: &str, date: &str, stop: f64) -> Value {
     x[1] = 2.0 / 3.0;
     json!({"summary":{"id":id,"modelKey":key,"startedAt":date,"phase":"completed","reason":"target","stopConfirmed":true,"durationMs":20000,"stopFlow":2,"stopWeightGrams":stop,"finalGrams":20,"targetGrams":20,"stopFeatures":x,"model":Model::default()},"samples":[],"events":[{"type":"zeroFlowHeld3000ms"}]})
 }
+fn assert_model_close(actual: Value, expected: &Model) {
+    let actual: Model = serde_json::from_value(actual).unwrap();
+    assert_eq!(actual.learned_shots, expected.learned_shots);
+    for (a, b) in actual
+        .coefficients
+        .iter()
+        .chain(actual.covariance.iter().flatten())
+        .zip(
+            expected
+                .coefficients
+                .iter()
+                .chain(expected.covariance.iter().flatten()),
+        )
+    {
+        assert!((a - b).abs() < 1e-12);
+    }
+}
 #[test]
 fn history_filters_failures_short_shots_and_active_checkpoints_but_preserves_imports() {
     let store = Store::new();
@@ -192,7 +209,7 @@ fn deletion_preserves_current_model_until_explicit_rebuild() {
 fn empty_rebuild_resets_models_and_old_commits_cannot_resurrect_them() {
     let store = Store::new();
     let mut record = shot("one", "pair", "2026-01-01", 17.0);
-    let model = Model::default().learn(&vec![0.5; N], 3.0);
+    let model = Model::default().learn(&[0.5; N], 3.0);
     record["trainedModel"] = json!(model);
     store.write("one.json", &record);
     store.request("historyRetrain", json!({"records":[]}));
@@ -218,51 +235,61 @@ fn new_verified_shot_updates_rebuilt_catalog_once() {
     let model = Model::default().learn(&x, 3.0);
     record["trainedModel"] = json!(model);
     store.request("historyCommitModel", json!({"record":record}));
-    assert_eq!(store.model("pair"), json!(model));
+    assert_model_close(store.model("pair"), &model);
     record["trainedModel"] = json!(Model::default());
     store.request("historyCommitModel", json!({"record":record}));
-    assert_eq!(store.model("pair"), json!(model));
+    assert_model_close(store.model("pair"), &model);
 }
 
 #[test]
-fn schema_six_history_and_catalog_migrate_without_rewriting_original_records() {
+fn legacy_history_replays_with_schema_eight_features_and_old_catalogs_reset() {
     let store = Store::new();
     let mut record = shot("legacy", "pair", "2026-01-01", 17.0);
     let current_x: Vec<f64> =
         serde_json::from_value(record["summary"]["stopFeatures"].clone()).unwrap();
-    let expected = Model::default().learn(&current_x, 3.0);
-    let keep: Vec<_> = (0..32).filter(|i| ![13, 19].contains(i)).collect();
-    let mut old_x = vec![0.0; 32];
-    let mut old_coefficients = vec![0.0; 32];
-    let mut old_covariance = vec![vec![0.0; 32]; 32];
-    old_covariance[13][13] = 0.2;
-    old_covariance[19][19] = 0.2;
+    let keep = [0, 1, 3, 5, 6, 10, 21, 22, 23, 25, 2, 9, 24];
+    let mut old_x = vec![0.0; 30];
     for (i, &old_i) in keep.iter().enumerate() {
         old_x[old_i] = current_x[i];
-        old_coefficients[old_i] = expected.coefficients[i];
-        for (j, &old_j) in keep.iter().enumerate() {
-            old_covariance[old_i][old_j] = expected.covariance[i][j];
-        }
     }
-    let legacy = json!({"version":6,"coefficients":old_coefficients,"covariance":old_covariance,"learnedShots":expected.learned_shots});
-    record["summary"]["model"] = legacy.clone();
+    old_x[1] = 4.0 / 3.0;
+    let legacy_model = json!({
+        "version":7,
+        "coefficients":vec![0.1;30],
+        "covariance":(0..30).map(|i| (0..30).map(|j| if i == j {0.5} else {0.0}).collect::<Vec<_>>()).collect::<Vec<_>>(),
+        "learnedShots":5
+    });
+    record["summary"]["model"] = legacy_model.clone();
     record["summary"]["stopFeatures"] = json!(old_x);
-    record["trainedModel"] = legacy.clone();
+    record["summary"]["stopElapsedMs"] = json!(20000);
+    record["trainedModel"] = legacy_model.clone();
+    record["samples"] = json!([
+        {"elapsedMs":19000,"weightGrams":16.8,"reportedFlow":3.0,"controlFlow":4.0,"predictedFinalGrams":null},
+        {"elapsedMs":19500,"weightGrams":16.9,"reportedFlow":3.0,"controlFlow":4.0,"predictedFinalGrams":null},
+        {"elapsedMs":19900,"weightGrams":17.0,"reportedFlow":3.0,"controlFlow":4.0,"predictedFinalGrams":null}
+    ]);
     store.write("legacy.json", &record);
     let original = fs::read(store.0.join("legacy.json")).unwrap();
-    // Both the pre-catalog fallback and authoritative catalog return the same migrated model.
-    assert_eq!(store.model("pair"), json!(expected));
+
+    // Schema 7 changed both coordinates and the flow input; its learned catalog model resets.
+    assert_eq!(store.model("pair"), json!(Model::default()));
     fs::create_dir_all(store.0.join("models")).unwrap();
     fs::write(
         store.0.join("models/state.json"),
-        json!({"version":1,"models":{"pair":legacy},"seenShotIds":["legacy"]}).to_string(),
+        json!({"version":1,"models":{"pair":legacy_model},"seenShotIds":["legacy"]}).to_string(),
     )
     .unwrap();
-    assert_eq!(store.model("pair"), json!(expected));
+    assert_eq!(store.model("pair"), json!(Model::default()));
+
+    // Retraining replays the old record on the new coordinates and uses reported flow, not the
+    // old control-flow coordinate.
     assert_eq!(
         store.request("historyRetrain", json!({"records":[]}))["trainedShots"],
         1
     );
+    let mut expected_x = current_x;
+    expected_x[1] = 3.0 / 3.0;
+    let expected = Model::default().learn(&expected_x, 3.0);
     assert_eq!(store.model("pair"), json!(expected));
     assert_eq!(fs::read(store.0.join("legacy.json")).unwrap(), original);
 }
@@ -386,10 +413,198 @@ fn saved_failure_inclusion_is_persisted_and_only_changes_models_on_retrain() {
 }
 
 #[test]
+fn unconfirmed_stop_opt_in_trains_only_after_explicit_retrain() {
+    let store = Store::new();
+    let good = shot("good", "pair", "2026-01-01", 17.0);
+    let mut failed = shot("failed", "pair", "2026-01-02", 16.0);
+    failed["summary"]["phase"] = json!("fault");
+    failed["summary"]["reason"] = json!("stopUnconfirmed");
+    failed["summary"]["stopConfirmed"] = json!(false);
+    failed["summary"]["manuallySaved"] = json!(true);
+    failed["summary"]["finalGrams"] = Value::Null;
+    failed["summary"]["weightGrams"] = json!(19.8);
+    failed["summary"]["extractionStartedAtMs"] = json!(10000);
+    failed["summary"]["stopElapsedMs"] = json!(20000);
+    store.write("good.json", &good);
+    store.write("failed.json", &failed);
+
+    // No automatic training: without the explicit opt-in only the completed shot counts.
+    assert_eq!(
+        store.request("historyRetrain", json!({"records":[]}))["trainedShots"],
+        1
+    );
+    let before = store.model("pair");
+
+    let enabled = store.request(
+        "historySetLearningInclusion",
+        json!({"recordPath":store.0.join("failed.json"),"included":true}),
+    );
+    assert_eq!(enabled["record"]["summary"]["includeInRetraining"], true);
+    assert_eq!(enabled["record"]["summary"]["phase"], "fault");
+    assert_eq!(enabled["record"]["summary"]["reason"], "stopUnconfirmed");
+    assert_eq!(enabled["record"]["summary"]["stopConfirmed"], false);
+    assert_eq!(store.model("pair"), before);
+
+    // The manual retrain uses the filled final weight, but the record keeps its failure state.
+    assert_eq!(
+        store.request("historyRetrain", json!({"records":[]}))["trainedShots"],
+        2
+    );
+    let x: Vec<f64> = serde_json::from_value(good["summary"]["stopFeatures"].clone()).unwrap();
+    let actual: Model = serde_json::from_value(store.model("pair")).unwrap();
+    let expected = Model::default().learn(&x, 3.0).learn(&x, 19.8 - 16.0);
+    assert_eq!(actual.learned_shots, 2);
+    for (a, b) in actual
+        .coefficients
+        .iter()
+        .chain(actual.covariance.iter().flatten())
+        .zip(
+            expected
+                .coefficients
+                .iter()
+                .chain(expected.covariance.iter().flatten()),
+        )
+    {
+        assert!((a - b).abs() < 1e-12);
+    }
+
+    // Explicit opt-out returns to the automatic exclusion behavior.
+    store.request(
+        "historySetLearningInclusion",
+        json!({"included":false,"recordPath":store.0.join("failed.json")}),
+    );
+    assert_eq!(
+        store.request("historyRetrain", json!({"records":[]}))["trainedShots"],
+        1
+    );
+    assert_eq!(store.model("pair"), before);
+}
+
+#[test]
+fn completed_target_inclusion_preference_controls_retraining() {
+    let store = Store::new();
+    let first = shot("first", "pair", "2026-01-01", 16.0);
+    let second = shot("second", "pair", "2026-01-02", 17.0);
+    store.write("first.json", &first);
+    store.write("second.json", &second);
+    assert_eq!(
+        store.request("historyRetrain", json!({"records":[]}))["trainedShots"],
+        2
+    );
+    let both = store.model("pair");
+
+    let disabled = store.request(
+        "historySetLearningInclusion",
+        json!({"recordPath":store.0.join("second.json"),"included":false}),
+    );
+    assert_eq!(disabled["record"]["summary"]["includeInRetraining"], false);
+    assert_eq!(disabled["record"]["summary"]["phase"], "completed");
+    assert_eq!(store.model("pair"), both);
+    assert_eq!(
+        store.request("historyRetrain", json!({"records":[]}))["trainedShots"],
+        1
+    );
+    let x: Vec<f64> = serde_json::from_value(first["summary"]["stopFeatures"].clone()).unwrap();
+    let one = Model::default().learn(&x, 4.0);
+    let actual: Model = serde_json::from_value(store.model("pair")).unwrap();
+    assert_eq!(actual.learned_shots, 1);
+    for (a, b) in actual
+        .coefficients
+        .iter()
+        .chain(actual.covariance.iter().flatten())
+        .zip(
+            one.coefficients
+                .iter()
+                .chain(one.covariance.iter().flatten()),
+        )
+    {
+        assert!((a - b).abs() < 1e-12);
+    }
+
+    let enabled = store.request(
+        "historySetLearningInclusion",
+        json!({"recordPath":store.0.join("second.json"),"included":true}),
+    );
+    assert_eq!(enabled["record"]["summary"]["includeInRetraining"], true);
+    assert_eq!(
+        store.request("historyRetrain", json!({"records":[]}))["trainedShots"],
+        2
+    );
+    assert_eq!(store.model("pair"), both);
+}
+
+#[test]
+fn unconfirmed_stop_opt_in_still_requires_a_usable_tail() {
+    let store = Store::new();
+    let mut record = shot("failed", "pair", "2026-01-01", 16.0);
+    record["summary"]["phase"] = json!("fault");
+    record["summary"]["reason"] = json!("stopUnconfirmed");
+    record["summary"]["stopConfirmed"] = json!(false);
+    record["summary"]["manuallySaved"] = json!(true);
+    record["summary"]["finalGrams"] = Value::Null;
+    record["summary"]["weightGrams"] = Value::Null;
+    record["summary"]["extractionStartedAtMs"] = json!(10000);
+    record["summary"]["stopElapsedMs"] = json!(20000);
+    store.write("failed.json", &record);
+    assert_eq!(
+        store.request(
+            "historySetLearningInclusion",
+            json!({"recordPath":store.0.join("failed.json"),"included":true})
+        )["error"],
+        "invalidSetting"
+    );
+
+    // A filled final weight is still rejected when the stop-to-end window is too short.
+    record["summary"]["weightGrams"] = json!(19.8);
+    record["summary"]["extractionStartedAtMs"] = json!(15001);
+    store.write("failed.json", &record);
+    assert_eq!(
+        store.request(
+            "historySetLearningInclusion",
+            json!({"recordPath":store.0.join("failed.json"),"included":true})
+        )["error"],
+        "invalidSetting"
+    );
+}
+
+#[test]
+fn any_manually_saved_failure_can_opt_in_without_verified_stop() {
+    let store = Store::new();
+    let good = shot("good", "pair", "2026-01-01", 17.0);
+    let mut failed = shot("failed", "pair", "2026-01-02", 16.0);
+    failed["summary"]["phase"] = json!("fault");
+    failed["summary"]["reason"] = json!("timeLimit");
+    failed["summary"]["stopConfirmed"] = json!(false);
+    failed["summary"]["manuallySaved"] = json!(true);
+    failed["summary"]["finalGrams"] = Value::Null;
+    failed["summary"]["weightGrams"] = json!(19.8);
+    failed["summary"]["extractionStartedAtMs"] = json!(10000);
+    failed["summary"]["stopElapsedMs"] = json!(20000);
+    store.write("good.json", &good);
+    store.write("failed.json", &failed);
+
+    assert_eq!(
+        store.request("historyRetrain", json!({"records":[]}))["trainedShots"],
+        1
+    );
+    let enabled = store.request(
+        "historySetLearningInclusion",
+        json!({"recordPath":store.0.join("failed.json"),"included":true}),
+    );
+    assert_eq!(enabled["record"]["summary"]["includeInRetraining"], true);
+    assert_eq!(enabled["record"]["summary"]["phase"], "fault");
+    assert_eq!(enabled["record"]["summary"]["reason"], "timeLimit");
+    assert_eq!(enabled["record"]["summary"]["stopConfirmed"], false);
+    assert_eq!(
+        store.request("historyRetrain", json!({"records":[]}))["trainedShots"],
+        2
+    );
+}
+
+#[test]
 fn failure_opt_in_preserves_measurement_and_stop_eligibility_checks() {
     let store = Store::new();
     for (key, value) in [
-        ("stopConfirmed", json!(false)),
         ("stopFeatures", json!([1])),
         ("stopFlow", json!(0.1)),
         ("learningExclusionReason", json!("weightJump")),

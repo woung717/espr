@@ -12,15 +12,7 @@ fn sample(t: f64, w: f64, q: f64) -> Sample {
     }
 }
 fn features(samples: &[Sample], t: f64, w: f64, q: f64, dose: f64) -> Vec<f64> {
-    math::features(
-        samples,
-        t,
-        w,
-        q,
-        dose,
-        &json!({}),
-        (&Value::Null, &json!({})),
-    )
+    math::features(samples, t, w, q, Some(q), dose, (&Value::Null, &json!({})))
 }
 #[test]
 fn sustained_outflow_rejects_single_drop_gaps_and_weight_decreases() {
@@ -74,37 +66,32 @@ fn preinfusion_wait_before_outflow_does_not_change_trajectory_features() {
     assert_eq!(math::onset(&points), Some((0.0, 0.0)));
 }
 #[test]
-fn dose_preinfusion_temperature_pressure_and_latency_are_distinct_features() {
+fn dose_preinfusion_temperature_and_pressure_are_distinct_features() {
     let base = features(&[], 10000.0, 20.0, 2.0, 18.0);
     let dose = features(&[], 10000.0, 20.0, 2.0, 20.0);
-    assert_eq!(base[..10], dose[..10]);
-    assert_ne!(base[10..12], dose[10..12]);
+    assert_eq!(base[..5], dose[..5]);
+    assert_ne!(base[5], dose[5]);
     let configured = math::features(
         &[],
         10000.0,
         20.0,
         2.0,
+        Some(2.0),
         18.0,
-        &json!({"machineStartRttMs":100,"scaleQueryRttMs":50}),
         (
             &json!({"enabled":true,"timeSeconds":5,"waitSeconds":10}),
             &json!({"targetTemperatureC":93,"temperatureC":91,"pressureSetting":7,"temperatureAgeMs":100}),
         ),
     );
-    assert_eq!(base[..12], configured[..12]);
-    assert_eq!(&configured[12..19], &[0.1, 0.0, 0.05, 0.0, 0.0, 0.0, 1.0]);
-    assert_eq!(&configured[19..23], &[1.0, 1.0, 0.5, 1.0]);
-    assert_eq!(
-        &configured[23..],
-        &[0.93, 0.91, 0.7, 100.0 / 30000.0, 1.0, 1.0, 1.0]
-    );
+    assert_eq!(base[..6], configured[..6]);
+    assert_eq!(&configured[6..], &[0.5, 1.0, 0.93, 0.7, 0.0, 0.0, 0.91]);
     assert_eq!(
         Model::default().predict(&base),
         Model::default().predict(&configured)
     );
 }
 #[test]
-fn same_current_flow_and_yield_still_use_the_whole_trajectory() {
+fn restored_control_flow_trend_changes_with_history() {
     let trace = |flows: &[f64]| -> Vec<Sample> {
         flows
             .iter()
@@ -114,17 +101,49 @@ fn same_current_flow_and_yield_still_use_the_whole_trajectory() {
     };
     let a = features(&trace(&[2.0; 6]), 7000.0, 14.0, 2.0, 18.0);
     let b = features(
-        &trace(&[0.3, 0.6, 4.0, 4.0, 3.0, 2.0]),
+        &trace(&[0.3, 0.6, 4.0, 4.0, 3.0, 4.0]),
         7000.0,
         14.0,
         2.0,
         18.0,
     );
     assert_eq!(a[1], b[1]);
-    assert_eq!(a[6], b[6]);
+    assert_eq!(a[4], b[4]);
+    assert_ne!(a[10], b[10]);
     assert_ne!(a, b);
-    let trained = Model::default().learn(&b, 6.0);
-    assert_ne!(trained.predict(&a), trained.predict(&b));
+}
+#[test]
+fn control_flow_trend_uses_a_sample_at_least_one_second_old() {
+    let samples = vec![
+        sample(0.0, 0.0, 2.0),
+        sample(1000.0, 2.0, 2.0),
+        sample(2000.0, 4.0, 4.0),
+    ];
+    assert!((math::control_flow_trend(&samples, 3000.0, 6.0).unwrap() - 2.0).abs() < 1e-12);
+}
+
+#[test]
+fn reported_flow_mean_uses_one_second_and_falls_back_when_too_sparse() {
+    let samples = vec![
+        sample(9100.0, 9.1, 3.0),
+        sample(9500.0, 9.5, 3.3),
+        sample(9800.0, 9.8, 3.6),
+    ];
+    assert!((math::reported_flow_mean(&samples, 10000.0, None).unwrap() - 3.3).abs() < 1e-12);
+    assert!(math::reported_flow_mean(&samples, 12000.0, None).is_none());
+    assert!(math::reported_flow_mean(&[], 10000.0, Some(2.5)).is_none());
+    let zeros = vec![
+        sample(0.0, 0.0, 0.0),
+        sample(200.0, 0.0, 0.0),
+        sample(400.0, 0.0, 0.0),
+    ];
+    assert!(math::reported_flow_mean(&zeros, 600.0, Some(0.0)).is_none());
+    let samples = vec![
+        sample(0.0, 0.0, 2.0),
+        sample(100.0, 0.2, 2.2),
+        sample(200.0, 0.4, 2.4),
+    ];
+    assert!((math::reported_flow_mean(&samples, 600.0, Some(2.6)).unwrap() - 2.3).abs() < 1e-12);
 }
 #[test]
 fn incompatible_or_corrupt_model_resets_to_rust_owned_prior() {

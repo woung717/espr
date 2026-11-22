@@ -53,6 +53,8 @@ export interface DriverOptions {
 interface CommandPolicy {
   keepLinkOnTimeout?: boolean;
   matches?: (message: Message) => boolean;
+  responseTimeoutMs?: number;
+  retryDelayMs?: number;
 }
 interface Pending {
   code: number;
@@ -62,7 +64,7 @@ interface Pending {
   timer: ReturnType<typeof setTimeout>;
 }
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
-/** Serial command/response session. No automatic replay of mutations. Reconnect after timeout. */
+/** Serial command/response session. Stop commands retry; other mutations never replay. */
 export class HappyGoDriver {
   private modelProfile: ModelProfile;
   get model(): ModelProfile {
@@ -297,11 +299,13 @@ export class HappyGoDriver {
       });
       let timer = setTimeout(() => {}, 0);
       let remaining = attempts;
-      const timeout = policy.keepLinkOnTimeout
-        ? Math.min(this.timeoutMs, this.queryTimeoutMs)
-        : attempts > 1
-          ? this.queryTimeoutMs
-          : this.timeoutMs;
+      const timeout =
+        policy.responseTimeoutMs ??
+        (policy.keepLinkOnTimeout
+          ? Math.min(this.timeoutMs, this.queryTimeoutMs)
+          : attempts > 1
+            ? this.queryTimeoutMs
+            : this.timeoutMs);
       const operation: Pending = {
         code: command.responseCode,
         matches: policy.matches,
@@ -331,7 +335,7 @@ export class HappyGoDriver {
           setTimer(
             send,
             Math.max(
-              this.retryDelayMs,
+              policy.retryDelayMs ?? this.retryDelayMs,
               this.minWriteGapMs - (Date.now() - Math.max(this.lastWrite, this.lastResponse)),
             ),
           );
@@ -420,7 +424,15 @@ export class HappyGoDriver {
     return this.execute(commands.setAppointment(this.model.family, value));
   }
   setWork(enabled: boolean, mode?: PcmMode): Promise<CommandResult> {
-    return this.execute(commands.work(this.model.family, enabled, mode));
+    if (enabled) {
+      return this.execute(commands.work(this.model.family, true, mode));
+    }
+    // Stop is idempotent: retry the mutation twice when the 180 ms receipt window elapses.
+    return this.execute(commands.work(this.model.family, false, mode), 3, {
+      keepLinkOnTimeout: true,
+      responseTimeoutMs: 180,
+      retryDelayMs: 0,
+    });
   }
   async setTemperature(value: number, unit: TemperatureUnit = 'celsius'): Promise<CommandResult> {
     const generation = this.generation;
