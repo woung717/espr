@@ -58,6 +58,8 @@ pub struct Control {
     tare_completed_at: Option<f64>,
     machine_probes: Vec<f64>,
     scale_probes: Vec<f64>,
+    machine_idle_streak: u8,
+    machine_running_seen: bool,
     start_deadline: f64,
     heat_poll_at: f64,
     extraction_due_at: Option<f64>,
@@ -176,6 +178,8 @@ impl Control {
             tare_completed_at: None,
             machine_probes: vec![],
             scale_probes: vec![],
+            machine_idle_streak: 0,
+            machine_running_seen: false,
             start_deadline: 0.0,
             extraction_due_at: None,
             heat_poll_at: 0.0,
@@ -269,6 +273,8 @@ impl Control {
         self.summary["extractionDurationMs"] = json!((self.now - received).max(0.0));
         self.summary["flowStartedAtMs"] = Value::Null;
         self.brew_sample_start = self.samples.len();
+        self.machine_idle_streak = 0;
+        self.machine_running_seen = false;
     }
     fn observe_heating(&mut self, data: &[u8], received: f64) {
         if self.phase() != "heating" || self.stop_latched || data.len() < 6 || data[5] != 0 {
@@ -318,6 +324,15 @@ impl Control {
         self.stop_latched = true;
         self.stop_attempts = 0;
         self.summary["reason"] = json!(reason);
+        self.snapshot_stop_decision();
+        self.set_phase("stopping");
+        self.event(&format!("stopRequested:{reason}"));
+        self.queue.clear();
+        self.stop_deadline = self.now + 8000.0;
+        // Keep an already transmitted GATT operation owned until completion. Drop only unsent work.
+        self.enqueue("machine", Kind::Stop, protocol::machine(2, &[self.mode, 0]));
+    }
+    fn snapshot_stop_decision(&mut self) {
         self.summary["stopElapsedMs"] = json!(self.now - self.origin);
         self.summary["stopWeightGrams"] = self.summary["weightGrams"].clone();
         self.summary["stopFlow"] = self.summary["controlFlow"].clone();
@@ -325,12 +340,24 @@ impl Control {
         self.summary["stopFeatures"] = self.summary["predictionFeatures"].clone();
         self.summary["decisionLatency"] = self.latency.clone();
         self.summary["decisionMachineContext"] = self.context.clone();
-        self.set_phase("stopping");
-        self.event(&format!("stopRequested:{reason}"));
+    }
+    // The machine reported standby during extraction twice in a row. Latch the stop at that
+    // moment without another mutation: the pump is already idle, so the state report itself is
+    // the confirmation and a Stop command would be redundant.
+    fn machine_stopped(&mut self) {
+        if self.stop_latched || self.phase() != "extracting" {
+            return;
+        }
+        self.stop_latched = true;
+        self.stop_attempts = 0;
+        self.summary["reason"] = json!("machineStopped");
+        self.snapshot_stop_decision();
+        self.summary["stopConfirmed"] = json!(true);
+        self.set_phase("settling");
+        self.event("stopRequested:machineStopped");
+        self.event("stopConfirmed");
         self.queue.clear();
-        self.stop_deadline = self.now + 8000.0;
-        // Keep an already transmitted GATT operation owned until completion. Drop only unsent work.
-        self.enqueue("machine", Kind::Stop, protocol::machine(2, &[self.mode, 0]));
+        self.zero = None;
     }
     fn retry_stop(&mut self) {
         if self.stop_unconfirmed {
@@ -595,6 +622,18 @@ impl Control {
                     self.stop("invalidSample");
                 }
             }
+            if self.phase() == "extracting" && !self.stop_latched {
+                let state = frame.payload[4];
+                if [1u8, 3, 5].contains(&state) {
+                    self.machine_idle_streak = 0;
+                    self.machine_running_seen = true;
+                } else if [0u8, 2, 4, 6].contains(&state) && self.machine_running_seen {
+                    self.machine_idle_streak += 1;
+                    if self.machine_idle_streak >= 2 {
+                        self.machine_stopped();
+                    }
+                }
+            }
             self.observe_heating(&frame.payload, received);
         }
         if role == "scale" && frame.code == 6 && frame.op != 3 {
@@ -784,7 +823,10 @@ impl Control {
         if self.stop_latched
             && matches!(self.phase(), "stopping" | "settling")
             && (self.stop_unconfirmed
-                || matches!(self.summary["reason"].as_str(), Some("target" | "manual")))
+                || matches!(
+                    self.summary["reason"].as_str(),
+                    Some("target" | "manual" | "machineStopped")
+                ))
         {
             let zero = q.map(|v| v == 0.0).unwrap_or(true);
             if !zero || self.zero.is_some_and(|(_, zw)| (w - zw).abs() >= 0.05) {
@@ -1603,6 +1645,139 @@ mod tests {
         assert_eq!(c.phase(), "settling");
         assert_eq!(c.summary["stopConfirmed"], false);
         assert!(c.trained.is_none());
+    }
+    #[test]
+    fn machine_standby_twice_during_extraction_latches_stop_without_a_new_command() {
+        let mut c = new();
+        startup(&mut c);
+        // Arm the running-state tracker with the machine's extraction state (brew mode: state 3)
+        // and keep the scale reporting across the five seconds history retention requires.
+        c.now += 100.0;
+        c.weight(5.0, Some(1.0), false, c.now);
+        let now = c.now;
+        reply(&mut c, "machine", 0, &[0, 90, 0, 90, 3, 0], now);
+        c.last_received = c.now;
+        assert!(!c.stop_latched);
+        for _ in 0..5 {
+            c.now += 1000.0;
+            c.weight(5.0, Some(1.0), false, c.now);
+        }
+        // One standby report alone is not a stop.
+        c.now += 1040.0;
+        let now = c.now;
+        reply(&mut c, "machine", 0, &[0, 90, 0, 90, 0, 0], now);
+        c.last_received = c.now;
+        assert!(!c.stop_latched);
+        // The second consecutive standby report latches the stop at the machine's own stop.
+        c.now += 1040.0;
+        let now = c.now;
+        reply(&mut c, "machine", 0, &[0, 90, 0, 89, 0, 0], now);
+        c.last_received = c.now;
+        assert!(c.stop_latched);
+        assert_eq!(c.summary["reason"], "machineStopped");
+        assert_eq!(c.phase(), "settling");
+        assert_eq!(c.summary["stopConfirmed"], true);
+        assert_eq!(math::num(&c.summary, "stopWeightGrams"), 5.0);
+        assert_eq!(c.summary["stopElapsedMs"], c.now - c.origin);
+        assert!(
+            c.events
+                .iter()
+                .any(|e| e["type"] == "stopRequested:machineStopped")
+        );
+        assert!(c.events.iter().any(|e| e["type"] == "stopConfirmed"));
+        assert!(
+            !c.events
+                .iter()
+                .any(|e| e["type"] == "commandTransmitted" && e["command"] == "Stop")
+        );
+        assert!(c.queue.is_empty());
+        // Drips keep accumulating after the machine stopped; only stable zero flow finishes.
+        c.now += 100.0;
+        c.weight(6.0, Some(0.0), false, c.now);
+        c.now += 100.0;
+        c.weight(7.0, Some(0.0), false, c.now);
+        for _ in 0..25 {
+            c.now += 100.0;
+            c.weight(7.0, Some(0.0), false, c.now);
+        }
+        assert_eq!(c.phase(), "settling");
+        c.now += 100.0;
+        c.weight(7.0, Some(0.0), false, c.now);
+        assert_eq!(c.phase(), "completed");
+        assert_eq!(c.summary["reason"], "machineStopped");
+        assert_eq!(c.summary["finalGrams"], 7.0);
+        assert_eq!(c.summary["learningApplied"], false);
+        assert!(c.trained.is_none());
+        assert!(crate::history::retain_history(&c.summary));
+    }
+    #[test]
+    fn combined_mode_machine_standby_twice_latches_without_a_new_command() {
+        let mut c = heating();
+        let now = c.heat_poll_at;
+        c.last_received = now;
+        at(&mut c, now);
+        complete(&mut c, 30.0, 0, &[0, 90, 0, 92, 1, 0]);
+        let reached = c.now;
+        for i in 1..=20 {
+            c.now = reached + i as f64 * 100.0;
+            c.weight(0.0, Some(0.0), false, c.now);
+        }
+        assert_eq!(c.phase(), "extracting");
+        // Running state (state 1) arms the tracker after the combined clock starts.
+        c.now += 100.0;
+        c.weight(0.0, Some(0.0), false, c.now);
+        let now = c.now;
+        reply(&mut c, "machine", 0, &[0, 90, 0, 92, 1, 0], now);
+        c.last_received = c.now;
+        c.now += 1040.0;
+        let now = c.now;
+        reply(&mut c, "machine", 0, &[0, 90, 0, 91, 0, 0], now);
+        c.last_received = c.now;
+        assert!(!c.stop_latched);
+        c.now += 1040.0;
+        let now = c.now;
+        reply(&mut c, "machine", 0, &[0, 90, 0, 91, 0, 0], now);
+        c.last_received = c.now;
+        assert!(c.stop_latched);
+        assert_eq!(c.summary["reason"], "machineStopped");
+        assert_eq!(c.phase(), "settling");
+        assert_eq!(c.summary["stopConfirmed"], true);
+        assert!(c.queue.is_empty());
+        assert!(
+            !c.events
+                .iter()
+                .any(|e| e["type"] == "commandTransmitted" && e["command"] == "Stop")
+        );
+    }
+    #[test]
+    fn machine_standby_after_the_app_stop_keeps_the_original_reason() {
+        let mut c = new();
+        startup(&mut c);
+        c.stop("manual");
+        confirm_stop(&mut c);
+        c.last_received = c.now;
+        for state in 0u8..3 {
+            c.now += 100.0;
+            let now = c.now;
+            reply(&mut c, "machine", 0, &[0, 90, 0, 90, state, 0], now);
+            c.last_received = c.now;
+        }
+        assert_eq!(c.summary["reason"], "manual");
+        assert_eq!(c.phase(), "settling");
+        assert_eq!(c.summary["stopConfirmed"], true);
+    }
+    #[test]
+    fn machine_standby_during_heating_does_not_stop_or_start_the_clock() {
+        let mut c = heating();
+        for _ in 0..2 {
+            let now = c.heat_poll_at;
+            c.last_received = now;
+            at(&mut c, now);
+            complete(&mut c, 30.0, 0, &[0, 90, 0, 90, 0, 0]);
+        }
+        assert!(!c.stop_latched);
+        assert_eq!(c.phase(), "heating");
+        assert!(c.summary["extractionStartedAtMs"].is_null());
     }
     #[test]
     fn stale_scale_requests_native_stop_and_disconnection_prevents_learning() {

@@ -103,7 +103,8 @@ pub fn retain_history(summary: &Value) -> bool {
     let reason = summary["reason"].as_str().unwrap_or("");
     if !summary["source"].is_object()
         && reason != "stopUnconfirmed"
-        && (summary["stopConfirmed"] != true || !matches!(reason, "target" | "manual"))
+        && (summary["stopConfirmed"] != true
+            || !matches!(reason, "target" | "manual" | "machineStopped"))
     {
         return false;
     }

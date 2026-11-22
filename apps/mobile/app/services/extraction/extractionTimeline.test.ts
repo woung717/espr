@@ -46,6 +46,9 @@ test("retention excludes errors and sub-five-second extraction without counting 
   }
   expect(shouldRetainExtraction(unconfirmed)).toBe(true)
   expect(shouldRetainExtraction({ ...unconfirmed, stopElapsedMs: 14999 })).toBe(false)
+  const machineStopped = { ...shot, reason: "machineStopped" as const }
+  expect(shouldRetainExtraction(machineStopped)).toBe(true)
+  expect(shouldRetainExtraction({ ...machineStopped, stopConfirmed: false })).toBe(false)
   expect(
     shouldRetainExtraction({
       ...shot,

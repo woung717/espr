@@ -153,6 +153,17 @@ fallback; missing measurements never count as zero. `stopWeightGrams` and `stopE
 describe the stop decision. Non-target stop reasons keep their own fault reasons rather than
 becoming `stopUnconfirmed`.
 
+A machine that reports standby before the app's own stop is treated as the stop itself. During
+extraction, after a running state (1/3/5) has been observed, two consecutive standby states
+(0/2/4/6) latch `reason=machineStopped` at that moment, freeze the stop decision values and enter
+settling directly: no Stop command is transmitted because the pump is already idle, and the state
+report itself sets `stopConfirmed`. The same zero-flow stabilization rule then finishes the shot.
+A single standby report is ignored, standby during heating is ignored, and a shot already stopped
+by the app keeps its original reason. If the state report was wrong and the pump keeps running, the
+existing 60-second post-stop bound still ends the record. `machineStopped` records are retained in
+history but never train automatically; a dying-flow stop has a drip tail, not the residual-flow tail
+the target-stop model learns.
+
 The label is `finalStableWeight - weightAtStopDecision`. Learning requires target-driven stop,
 stop verification, full stabilization, stop flow at least 0.3 g/s, nonnegative residual and absolute
 target error at most 10 g. `stopUnconfirmed` records never train automatically. Normal completed
@@ -240,7 +251,8 @@ records, original timeline for brew-only/imported records).
 Rust regression tests cover fresh-zero verification, inclusive ±0.2 g bounds, out-of-range and
 missing-report retries, legacy tare completion, reply-before-write completion, predictive stop
 and learning without JS, two bounded stop retries, a late receipt from a retry, unconfirmed
-zero-flow completion without fault or learning, stale scale, write failure, stop latching, shutdown
+zero-flow completion without fault or learning, machine-standby stop latching in both modes
+without a new command, stale scale, write failure, stop latching, shutdown
 of a completed result, fragmented/corrupt frames, unit/sensor conversion and TS numerical parity at 1e-10.
 Service tests verify native delegation, suppression of JS commands and no fallback on an old binary.
 The UI/service regression suites, formatter/lint checks, Android native/app builds for arm64-v8a/armeabi-v7a/x86_64, a packaged JNI call on the connected

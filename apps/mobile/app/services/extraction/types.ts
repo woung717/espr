@@ -13,6 +13,7 @@ export type ExtractionReason =
   | "tareFailed"
   | "target"
   | "manual"
+  | "machineStopped"
   | "staleScale"
   | "invalidSample"
   | "cupMoved"

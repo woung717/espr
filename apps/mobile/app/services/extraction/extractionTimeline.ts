@@ -22,7 +22,7 @@ export function shouldRetainExtraction(shot: ExtractionSummary) {
   if (
     !shot.source &&
     shot.reason !== "stopUnconfirmed" &&
-    (!shot.stopConfirmed || !["target", "manual"].includes(shot.reason ?? ""))
+    (!shot.stopConfirmed || !["target", "manual", "machineStopped"].includes(shot.reason ?? ""))
   )
     return false
   const duration =
