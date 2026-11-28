@@ -1,4 +1,5 @@
 import { nativeBle } from "./NativeBle"
+import { isDevelopmentApp } from "../../app/services/devices/devVariant"
 import { EquipmentSession } from "../../app/services/devices/EquipmentSession"
 import { ExtractionStorage } from "../../app/services/extraction/ExtractionStorage"
 import { storage } from "../../app/utils/storage"
@@ -18,5 +19,6 @@ export const deviceSession = nativeBle
         save: (records) => storage.set("espr.registeredDevices.v1", JSON.stringify(records)),
       },
       extractionStore,
+      { devMode: isDevelopmentApp() },
     )
   : null

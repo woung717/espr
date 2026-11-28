@@ -1,7 +1,11 @@
 import { crc16 } from "@espr/blackmirror-ble"
 import { encodeFrame } from "@espr/happygo-ble"
 
-import { EquipmentSession, type SavedDevice } from "./EquipmentSession"
+import {
+  EquipmentSession,
+  type EquipmentSessionOptions,
+  type SavedDevice,
+} from "./EquipmentSession"
 import type {
   BleEvent,
   NativeBle,
@@ -169,7 +173,7 @@ class NativePeer implements NativeBle {
     })
   }
 }
-function setup() {
+function setup(options: EquipmentSessionOptions = {}) {
   const native = new NativePeer()
   let saved: SavedDevice[] = []
   const store = {
@@ -188,7 +192,7 @@ function setup() {
       values.set(key, value)
     },
   })
-  const session = new EquipmentSession(native, store, extractionStore)
+  const session = new EquipmentSession(native, store, extractionStore, options)
   return { native, store, session, extractionStore, values }
 }
 
@@ -726,8 +730,9 @@ test("a lost stop receipt still succeeds when the machine reports stopped", asyn
   await session.dispose()
 })
 
-test("preheat backs up the target, runs heated extraction, and restores it after completion", async () => {
+test("preheat backs up the target and extraction settings, then restores both after completion", async () => {
   const { native, store, session } = setup()
+  native.workParameters = [5, 2, 0, 10, 3, 0, 10, 50, 10, 240, 1, 9]
   native.discover("machine", "machine")
   await session.register("machine", "PCM03SMAX")
   expect((await session.getState()).devices[0].temperatureSettings?.presetWire).toBe(140)
@@ -739,6 +744,12 @@ test("preheat backs up the target, runs heated extraction, and restores it after
     preheatFailed: false,
     preheatTemperature: { value: 80, unit: "celsius" },
     temperatureSettings: { presetWire: 176 },
+    workParameters: {
+      pressure: { value: 8 },
+      soaking: { value: 0 },
+      standstill: { value: 0 },
+      extraction: { value: 200 },
+    },
   })
   expect(native.machineState).toBe(1)
   await expect(session.startOperation("machine", "hotWater")).rejects.toMatchObject({
@@ -760,17 +771,32 @@ test("preheat backs up the target, runs heated extraction, and restores it after
     preheating: false,
     preheatFailed: false,
     temperatureSettings: { presetWire: 140 },
+    workParameters: {
+      pressure: { value: 5 },
+      soaking: { value: 2 },
+      standstill: { value: 3 },
+      extraction: { value: 50 },
+    },
   })
   expect(store.load()[0].preheatTemperature).toEqual({ value: 80, unit: "celsius" })
   await session.dispose()
 })
 
-test("stopping a preheat restores the backed-up target instead of leaving the preheat temperature", async () => {
+test("stopping a preheat restores the backed-up target and extraction settings", async () => {
   const { native, session } = setup()
+  native.workParameters = [5, 2, 0, 10, 3, 0, 10, 50, 10, 240, 1, 9]
   native.discover("machine", "machine")
   await session.register("machine", "PCM03SMAX")
   await session.startPreheat("machine", 85, "celsius")
-  expect((await session.getState()).devices[0].temperatureSettings?.presetWire).toBe(185)
+  expect((await session.getState()).devices[0]).toMatchObject({
+    temperatureSettings: { presetWire: 185 },
+    workParameters: {
+      pressure: { value: 8 },
+      soaking: { value: 0 },
+      standstill: { value: 0 },
+      extraction: { value: 200 },
+    },
+  })
   await session.stopOperation("machine")
   const deadline = Date.now() + 5000
   let device = (await session.getState()).devices[0]
@@ -782,6 +808,34 @@ test("stopping a preheat restores the backed-up target instead of leaving the pr
     operation: "idle",
     preheating: false,
     temperatureSettings: { presetWire: 140 },
+    workParameters: {
+      pressure: { value: 5 },
+      soaking: { value: 2 },
+      standstill: { value: 3 },
+      extraction: { value: 50 },
+    },
+  })
+  await session.dispose()
+})
+
+test("preheat validates the extraction profile before changing any machine setting", async () => {
+  const { native, session } = setup()
+  native.workParameters = [5, 2, 0, 10, 3, 0, 10, 50, 10, 180, 1, 9]
+  native.discover("machine", "machine")
+  await session.register("machine", "PCM03SMAX")
+  const writes = native.written.length
+  await expect(session.startPreheat("machine", 80, "celsius")).rejects.toMatchObject({
+    code: "invalidSetting",
+  })
+  expect(native.written).toHaveLength(writes)
+  expect((await session.getState()).devices[0]).toMatchObject({
+    temperatureSettings: { presetWire: 140 },
+    workParameters: {
+      pressure: { value: 5 },
+      soaking: { value: 2 },
+      standstill: { value: 3 },
+      extraction: { value: 50 },
+    },
   })
   await session.dispose()
 })
@@ -1769,7 +1823,7 @@ test.each(["idle", "running", "background"])(
   },
 )
 
-test("automatic extraction delegates bound identities to native and excludes JS writes", async () => {
+test("automatic extraction binds identities, applies the current profile, and excludes later JS writes", async () => {
   const { native, session } = setup()
   native.discover("machine", "machine")
   native.discover("scale", "scale")
@@ -1804,9 +1858,16 @@ test("automatic extraction delegates bound identities to native and excludes JS 
       machineContext: { targetTemperatureC: 60, temperatureC: 60, pressureSetting: 1 },
     })
     expect(config).not.toHaveProperty("latency")
-    expect(native.written).toHaveLength(writes)
+    expect(config).not.toHaveProperty("profile")
+    expect(native.written.length).toBeGreaterThan(writes)
+    expect((await session.getState()).devices[0].automaticExtractionProfile).toMatchObject({
+      wire: 140,
+      unit: "celsius",
+      parameters: { pressure: 1, soaking: 2, standstill: 3 },
+    })
+    const applied = native.written.length
     await session.refreshBatteries()
-    expect(native.written).toHaveLength(writes)
+    expect(native.written).toHaveLength(applied)
     await expect(session.scaleAction("scale", "tare")).rejects.toMatchObject({
       code: "operationActive",
     })
@@ -1830,13 +1891,365 @@ test("automatic extraction delegates bound identities to native and excludes JS 
       phase: "completed",
       finalGrams: 36,
     })
-    expect(native.written).toHaveLength(writes)
     Object.assign(native, {
       getExtractionHistory: async () => JSON.stringify([summary]),
       getExtractionRecord: async () => JSON.stringify({ summary, samples: [] }),
     })
     expect(await session.getExtractionHistory()).toEqual([summary])
     expect((await session.getExtractionRecord(summary.id))?.summary).toEqual(summary)
+  } finally {
+    await session.dispose()
+  }
+})
+
+test.each(["target", "manual"] as const)(
+  "automatic extraction applies a preset profile and restores it after %s completion",
+  async (reason) => {
+    const { native, store, session } = setup()
+    native.workParameters = [3, 2, 0, 10, 3, 0, 10, 50, 10, 250, 1, 9]
+    native.discover("machine", "machine")
+    native.discover("scale", "scale")
+    await session.register("machine", "PCM03SMAX")
+    await session.register("scale", "BASIC3")
+    try {
+      await session.setWorkParameters("machine", {
+        pressure: 8,
+        soaking: 0,
+        standstill: 0,
+        extraction: 200,
+      })
+      await session.setTemperature("machine", 93, "celsius")
+      await session.savePreset("machine", "Auto profile", 93, "celsius")
+      const preset = (await session.getState()).devices[0].presets![0]
+      await session.setWorkParameters("machine", {
+        pressure: 5,
+        soaking: 2,
+        standstill: 3,
+        extraction: 50,
+      })
+      await session.setTemperature("machine", 80, "celsius")
+      await session.setTemperatureUnit("machine", "fahrenheit")
+      await session.selectAutomaticExtractionPreset("machine", preset.id)
+      expect((await session.getState()).devices[0]).toMatchObject({
+        automaticExtractionProfile: {
+          presetId: preset.id,
+          name: "Auto profile",
+          wire: 199,
+          unit: "celsius",
+          parameters: { pressure: 8, soaking: 0, standstill: 0, extraction: 200 },
+        },
+        temperatureSettings: { presetWire: 176 },
+        temperatureUnit: "fahrenheit",
+        workParameters: {
+          pressure: { value: 5 },
+          soaking: { value: 2 },
+          standstill: { value: 3 },
+          extraction: { value: 50 },
+        },
+      })
+      expect(store.load()[0].lastKnown?.automaticExtractionProfile).toMatchObject({
+        presetId: preset.id,
+        parameters: { pressure: 8, soaking: 0, standstill: 0, extraction: 200 },
+      })
+      const startExtraction = jest.fn(async (_config: string) => {})
+      Object.assign(native, {
+        startExtraction,
+        stopExtraction: async () => {},
+        getExtractionSnapshot: async () => "{}",
+      })
+      const profile = (await session.getState()).devices[0].automaticExtractionProfile!
+      await session.startAutomaticExtraction({
+        machineId: "machine",
+        scaleId: "scale",
+        machineModel: "ignored",
+        scaleModel: "ignored",
+        doseGrams: 18,
+        targetGrams: 36,
+        mode: "hotExtraction",
+        ...(reason === "target" ? { profile } : {}),
+      })
+      expect((await session.getState()).devices[0]).toMatchObject({
+        temperatureSettings: { presetWire: 199 },
+        temperatureUnit: "celsius",
+        workParameters: {
+          pressure: { value: 8 },
+          soaking: { value: 0 },
+          standstill: { value: 0 },
+          extraction: { value: 200 },
+        },
+      })
+      const config = JSON.parse(startExtraction.mock.calls[0][0])
+      expect(config).not.toHaveProperty("profile")
+      expect(config).toMatchObject({
+        machineContext: { targetTemperatureC: 93, pressureSetting: 8 },
+        preinfusion: { enabled: false, timeSeconds: 0, waitSeconds: 0 },
+      })
+      native.emit({
+        type: "extraction",
+        snapshot: JSON.stringify({
+          state: {
+            ...config,
+            id: "profile-shot",
+            startedAt: new Date().toISOString(),
+            phase: "completed",
+            reason,
+            stopConfirmed: true,
+            durationMs: 1000,
+            weightGrams: 36,
+            finalGrams: 36,
+            learningApplied: true,
+            sampleCount: 1,
+          },
+          samples: [],
+        }),
+      })
+      const deadline = Date.now() + 5000
+      let device = (await session.getState()).devices[0]
+      while (
+        (device.temperatureSettings?.presetWire !== 176 ||
+          device.temperatureUnit !== "fahrenheit" ||
+          device.workParameters?.pressure.value !== 5) &&
+        Date.now() < deadline
+      ) {
+        await new Promise((resolve) => setTimeout(resolve, 50))
+        device = (await session.getState()).devices[0]
+      }
+      expect(device).toMatchObject({
+        temperatureSettings: { presetWire: 176 },
+        temperatureUnit: "fahrenheit",
+        workParameters: {
+          pressure: { value: 5 },
+          soaking: { value: 2 },
+          standstill: { value: 3 },
+          extraction: { value: 50 },
+        },
+        automaticExtractionProfile: { presetId: preset.id },
+      })
+    } finally {
+      await session.dispose()
+    }
+  },
+)
+
+test("automatic extraction captures the current settings as the first profile and keeps them", async () => {
+  const { native, store, session } = setup()
+  native.workParameters = [3, 2, 0, 10, 3, 0, 10, 50, 10, 250, 1, 9]
+  native.discover("machine", "machine")
+  native.discover("scale", "scale")
+  await session.register("machine", "PCM03SMAX")
+  await session.register("scale", "BASIC3")
+  try {
+    await session.ensureAutomaticExtractionProfile("machine")
+    const first = (await session.getState()).devices[0].automaticExtractionProfile
+    expect(first).toMatchObject({
+      wire: 140,
+      unit: "celsius",
+      parameters: { pressure: 3, soaking: 2, standstill: 3, extraction: 50 },
+    })
+    expect(store.load()[0].lastKnown?.automaticExtractionProfile).toEqual(first)
+    await session.setWorkParameters("machine", {
+      pressure: 7,
+      soaking: 1,
+      standstill: 2,
+      extraction: 180,
+    })
+    await session.setTemperature("machine", 80, "celsius")
+    await session.ensureAutomaticExtractionProfile("machine")
+    expect((await session.getState()).devices[0].automaticExtractionProfile).toEqual(first)
+  } finally {
+    await session.dispose()
+  }
+})
+
+test("automatic extraction stores an edited profile without writing the machine", async () => {
+  const { native, store, session } = setup()
+  native.workParameters = [3, 2, 0, 10, 3, 0, 10, 50, 10, 250, 1, 9]
+  native.discover("machine", "machine")
+  await session.register("machine", "PCM03SMAX")
+  try {
+    const writes = native.written.length
+    const profile = {
+      wire: 176,
+      unit: "celsius" as const,
+      parameters: { pressure: 3, soaking: 2, standstill: 3, extraction: 50 },
+    }
+    await session.setAutomaticExtractionProfile("machine", profile)
+    expect((await session.getState()).devices[0].automaticExtractionProfile).toEqual(profile)
+    expect(store.load()[0].lastKnown?.automaticExtractionProfile).toEqual(profile)
+    expect(native.written).toHaveLength(writes)
+  } finally {
+    await session.dispose()
+  }
+})
+
+test("automatic extraction validates a preset profile before changing any machine setting", async () => {
+  const { native, session } = setup()
+  native.workParameters = [3, 2, 0, 10, 3, 0, 10, 50, 10, 180, 1, 9]
+  native.discover("machine", "machine")
+  native.discover("scale", "scale")
+  await session.register("machine", "PCM03SMAX")
+  await session.register("scale", "BASIC3")
+  const startExtraction = jest.fn(async (_config: string) => {})
+  Object.assign(native, {
+    startExtraction,
+    stopExtraction: async () => {},
+    getExtractionSnapshot: async () => "{}",
+  })
+  try {
+    const writes = native.written.length
+    await expect(
+      session.startAutomaticExtraction({
+        machineId: "machine",
+        scaleId: "scale",
+        machineModel: "ignored",
+        scaleModel: "ignored",
+        doseGrams: 18,
+        targetGrams: 36,
+        mode: "hotExtraction",
+        profile: {
+          name: "Invalid profile",
+          wire: 199,
+          unit: "celsius",
+          parameters: { pressure: 8, soaking: 0, standstill: 0, extraction: 200 },
+        },
+      }),
+    ).rejects.toMatchObject({ code: "invalidSetting" })
+    expect(native.written).toHaveLength(writes)
+    expect(startExtraction).not.toHaveBeenCalled()
+    expect((await session.getState()).devices[0].temperatureSettings?.presetWire).toBe(140)
+  } finally {
+    await session.dispose()
+  }
+})
+
+test("dev mode simulates automatic extraction without a scale and saves the completed record", async () => {
+  const { native, session } = setup({ devMode: true, devSimulationSpeed: 50 })
+  native.discover("machine", "machine")
+  await session.register("machine", "PCM03SMAX")
+  try {
+    const writes = native.written.length
+    await session.startAutomaticExtraction({
+      machineId: "machine",
+      scaleId: "",
+      machineModel: "ignored",
+      scaleModel: "BASIC3",
+      doseGrams: 18,
+      targetGrams: 36,
+      mode: "hotExtraction",
+    })
+    expect((await session.getState()).devMode).toBe(true)
+    const deadline = Date.now() + 8000
+    let state = await session.getState()
+    while (
+      (!state.automaticExtraction ||
+        !["completed", "fault"].includes(state.automaticExtraction.phase)) &&
+      Date.now() < deadline
+    ) {
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      state = await session.getState()
+    }
+    expect(state.automaticExtraction).toMatchObject({
+      phase: "completed",
+      reason: "target",
+      stopConfirmed: true,
+      learningApplied: false,
+    })
+    expect(state.automaticExtractionSamples?.length).toBeGreaterThan(50)
+    const id = state.automaticExtraction!.id
+    expect((await session.getExtractionHistory()).some((shot) => shot.id === id)).toBe(true)
+    const record = await session.getExtractionRecord(id)
+    expect(record?.summary).toMatchObject({
+      id,
+      phase: "completed",
+      reason: "target",
+      isExample: false,
+    })
+    expect(record?.summary.stopFeatures).toBeUndefined()
+    expect(record?.samples.length).toBeGreaterThan(50)
+    expect(native.written).toHaveLength(writes)
+  } finally {
+    await session.dispose()
+  }
+})
+
+test("dev mode manual stop saves the simulated record", async () => {
+  const { native, session } = setup({ devMode: true, devSimulationSpeed: 10 })
+  native.discover("machine", "machine")
+  await session.register("machine", "PCM03SMAX")
+  try {
+    await session.startAutomaticExtraction({
+      machineId: "machine",
+      scaleId: "",
+      machineModel: "ignored",
+      scaleModel: "BASIC3",
+      doseGrams: 18,
+      targetGrams: 36,
+      mode: "onlyExtraction",
+    })
+    const deadline = Date.now() + 8000
+    let state = await session.getState()
+    while (
+      ((state.automaticExtraction?.durationMs ?? 0) < 6000 ||
+        !state.automaticExtractionSamples?.length) &&
+      Date.now() < deadline
+    ) {
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      state = await session.getState()
+    }
+    await session.stopAutomaticExtraction()
+    state = await session.getState()
+    expect(state.automaticExtraction).toMatchObject({
+      phase: "completed",
+      reason: "manual",
+    })
+    const id = state.automaticExtraction!.id
+    expect((await session.getExtractionHistory()).some((shot) => shot.id === id)).toBe(true)
+    expect((await session.getExtractionRecord(id))?.summary.reason).toBe("manual")
+  } finally {
+    await session.dispose()
+  }
+})
+
+test("dev mode simulates automatic extraction without any connected device", async () => {
+  const { session } = setup({ devMode: true, devSimulationSpeed: 50 })
+  try {
+    await session.startAutomaticExtraction({
+      machineId: "dev-machine",
+      scaleId: "dev-simulation",
+      machineModel: "PCM03SMAX",
+      scaleModel: "BASIC3",
+      doseGrams: 18,
+      targetGrams: 36,
+      mode: "hotExtraction",
+    })
+    const initial = await session.getState()
+    expect(initial.devMode).toBe(true)
+    expect(initial.automaticExtraction).toMatchObject({
+      phase: "starting",
+      machineId: "dev-machine",
+      scaleId: "dev-simulation",
+      machineContext: { targetTemperatureC: 93, pressureSetting: 8 },
+      preinfusion: { enabled: false, timeSeconds: 0, waitSeconds: 0 },
+    })
+    const deadline = Date.now() + 8000
+    let state = initial
+    while (
+      (!state.automaticExtraction ||
+        !["completed", "fault"].includes(state.automaticExtraction.phase)) &&
+      Date.now() < deadline
+    ) {
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      state = await session.getState()
+    }
+    expect(state.automaticExtraction).toMatchObject({
+      phase: "completed",
+      reason: "target",
+      machineId: "dev-machine",
+      learningApplied: false,
+    })
+    const id = state.automaticExtraction!.id
+    expect((await session.getExtractionHistory()).some((shot) => shot.id === id)).toBe(true)
+    expect((await session.getExtractionRecord(id))?.summary.id).toBe(id)
   } finally {
     await session.dispose()
   }

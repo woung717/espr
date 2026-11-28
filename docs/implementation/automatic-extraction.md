@@ -132,17 +132,59 @@ disconnect and the existing overall time limit still apply. Tare command rejecti
 or missing protocol receipt remain command failures, distinct from zero verification retries.
 
 The automatic extraction header places a borderless overflow menu to the right of history.
-Its Machine settings item opens the same `EquipmentControls` settings sheet used by the
-machine card, including presets and serialized automatic saving. Manual operation buttons
-are hidden in this entry point. Settings require a connected machine and are unavailable
-during automatic extraction or a start/stop request. Closing the sheet preserves pending
-settings saves; its additional refresh timer only runs while the sheet is open.
+Its only item is Load preset. Selecting a preset does not write the machine immediately; it
+stores a temporary extraction profile on the saved machine record through the last-known
+display cache, so the same temperature with its unit, pressure, pre-infusion times and
+extraction time reappear after the app restarts. When no profile exists, entering the setup
+screen captures the machine's current temperature, unit and work parameters as that profile
+and stores it; starting extraction repeats that capture only as a fallback. Later starts reuse
+the stored profile even if the machine's current settings changed in the meantime. The setup
+screen separates the read-only machine-temperature and scale-weight card from the automatic
+extraction settings. The settings list shows target temperature, pressure, extraction time,
+pre-infusion time and wait time; tapping any value opens a draft editor laid out like the
+machine extraction settings and scrolled to that value's control. Saving the draft stores the
+profile only in the phone-side last-known display cache. The editor never writes work
+parameters, temperature, unit or any other machine setting. The setup card no longer shows a profile name, bookmark, Change preset
+action or temporary-profile caption; presets remain available from the overflow menu.
+Outside the
+development simulation path, every start backs up the current Fahrenheit wire target, display
+unit and work parameters, validates the complete profile, applies it through the verified
+readback path, and then starts the native session. Completion and manual stop restore the
+backup with the same idle/command readiness rules and three-attempt bound used by preheat. A
+nearly full-screen sheet opens when the shot starts and holds the whole extraction view:
+phase, elapsed time, current yield, target yield, flow, target progress, the details, the
+brewing curve and, on failure, the save action. The sheet cannot be dismissed while the shot
+is running; the stop action is the only way out. When the shot completes the same sheet
+switches to the result and stays until Back to setup is pressed. The setup settings, dose and
+target steppers, mode choice and start control stay disabled while a shot is active. The menu
+still does not expose the full machine settings sheet.
+
+Development builds (`__DEV__` or an application id ending in `_dev`) may run automatic
+extraction without a connected machine or scale. The app header shows a `Dev` badge beside the
+wordmark, and the setup screen no longer displays a development-mode caption. The setup screen
+remains available and uses
+93 °C, pressure 8, pre-infusion time 0, pre-infusion wait 0 and extraction time 200 when neither
+a stored profile nor machine readback is available. This simulation path performs no BLE
+writes and never starts or stops a machine; a connected machine only supplies last-known
+context. It resamples up to twelve recent non-example, non-simulated records, trims any
+idle lead-in before measurable outflow and any long settled plateau after the recorded
+stop, applies one shot-level time warp with a low-frequency wobble, and replays the
+resulting monotonic weight curve at an accelerated rate. Every simulated shot starts with
+a two-second idle lead-in; the replayed pour then eases in over roughly a second, so the
+flow climbs from zero instead of jumping to its working rate. The simulated stop follows
+the source curve's stop position with a small random offset. Reported and control flow
+come from a moving average of that curve with a bounded per-sample slope, so the synthetic
+signal does not jitter like noise.
+The scale reading shows the simulated yield while the shot is on screen and no real scale
+value is available. Completed and manual-stop records are written to the legacy MMKV
+extraction store, appear in history, carry a `devSimulation` event, omit stop features and
+remain ineligible for automatic learning or retraining.
 
 Stop is latched once predicted final yield reaches target after measurable outflow, or measured
 yield reaches target. The shot never restarts automatically. Dose is restricted to 1–40 g and target
-to 1–200 g. Scale staleness over 1.5 s, invalid measurements, overload, cup movement, a four-minute
-shot limit, connection loss or background entry requests a stop and excludes learning. Post-stop
-observation is bounded to 60 seconds.
+to 1–200 g. Scale staleness over 1.5 s, invalid measurements, overload, cup movement, a five-minute
+shot limit from the shot origin, connection loss or background entry requests a stop and excludes
+learning. Post-stop observation is bounded to two minutes after the stop.
 
 A target or manual stop whose machine state is not confirmed within eight seconds is recorded as
 `completed` with `reason=stopUnconfirmed`, not as a fault. The eight-second latch is final: a later
@@ -191,7 +233,8 @@ There is no automatic history eviction.
 
 Dose/target share a row with a small colon. Tare runs automatically before each start. During and
 after extraction, live/final yield, flow, prediction, graph, error and learning state remain visible.
-Back to setup explicitly dismisses the result; switching tabs keeps it. The header list icon opens
+On the result, extraction error, dose/target and the decision prediction share one compact summary
+row, and the learning state appears as an icon beside the phase. Back to setup explicitly dismisses the result; switching tabs keeps it. The header list icon opens
 history in a modal with drill-down detail. One synthetic example is display-only and never trained.
 
 The automatic tab remains reachable while disconnected. Setup shows a connection placeholder

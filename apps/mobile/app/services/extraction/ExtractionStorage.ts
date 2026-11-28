@@ -5,9 +5,12 @@ interface KeyValueStore {
   set(key: string, value: string): void
   delete(key: string): void
 }
-/** Legacy MMKV reader. New shots/models are stored by the native host; writes only recover old interruptions. */
+/** Legacy MMKV store. New shots/models live in the native host; this also keeps dev simulations. */
 export class ExtractionStorage implements ExtractionStore {
   constructor(private readonly storage: KeyValueStore) {}
+  saveShot(record: ExtractionRecord) {
+    this.writeShot(record)
+  }
   deleteShot(id: string) {
     // Remove the index entry first so a partial old checkpoint cannot reappear in history.
     this.storage.set(
@@ -33,7 +36,7 @@ export class ExtractionStorage implements ExtractionStore {
       return []
     }
   }
-  private saveRecoveredShot(record: ExtractionRecord) {
+  private writeShot(record: ExtractionRecord) {
     this.storage.set(`espr.extraction.shot.v1.${record.summary.id}`, JSON.stringify(record))
     this.storage.set(
       `espr.extraction.summary.v1.${record.summary.id}`,
@@ -76,7 +79,7 @@ export class ExtractionStorage implements ExtractionStore {
         type: "processRestarted:physicalOutcomeUnknown",
         elapsedMs: record.summary.durationMs,
       })
-      this.saveRecoveredShot(record)
+      this.writeShot(record)
     }
   }
 }

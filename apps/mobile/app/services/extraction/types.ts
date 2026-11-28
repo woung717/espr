@@ -66,9 +66,24 @@ export interface PreinfusionSettings {
   timeSeconds: number
   waitSeconds: number
 }
+/** Snapshot of the preset selected for automatic extraction. */
+export interface ExtractionProfile {
+  presetId?: string
+  name?: string
+  wire: number
+  unit: "celsius" | "fahrenheit"
+  parameters: {
+    pressure: number
+    soaking: number
+    standstill: number
+    extraction?: number
+  }
+}
 export interface ExtractionConfig {
   machineContext?: MachineExtractionContext
   preinfusion?: PreinfusionSettings
+  /** Temporary extraction recipe selected from the machine's saved presets. */
+  profile?: ExtractionProfile
   machineId: string
   scaleId: string
   machineModel: string
@@ -166,6 +181,7 @@ export interface ModelRebuildResult {
   excludedShots: number
 }
 export interface ExtractionStore {
+  saveShot?(record: ExtractionRecord): void
   deleteShot(id: string): void
   loadModel(key: string): PredictionModel | undefined
   listShots(): ExtractionSummary[]

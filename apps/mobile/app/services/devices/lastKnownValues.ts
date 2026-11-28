@@ -9,6 +9,7 @@ const keys = [
   "machineError",
   "temperatureSettings",
   "workParameters",
+  "automaticExtractionProfile",
   "appointment",
   "clockSyncedAt",
   "unit",
@@ -29,6 +30,11 @@ export function updateLastKnown(previous: LastKnownValues = {}, patch: Partial<D
   if (next.temperatureSettings)
     next.temperatureSettings = { ...next.temperatureSettings, raw: new Uint8Array() }
   if (next.workParameters) next.workParameters = { ...next.workParameters, raw: new Uint8Array() }
+  if (next.automaticExtractionProfile)
+    next.automaticExtractionProfile = {
+      ...next.automaticExtractionProfile,
+      parameters: { ...next.automaticExtractionProfile.parameters },
+    }
   return next
 }
 

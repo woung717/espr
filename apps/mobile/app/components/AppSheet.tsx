@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react"
+import { useEffect, useRef, useState, type ReactNode, type Ref } from "react"
 import {
   Modal,
   Pressable,
@@ -30,6 +30,7 @@ export function AppSheet({
   error,
   toast,
   scroll = true,
+  scrollRef,
   contentContainerStyle,
   panelStyle,
   disabled = false,
@@ -45,6 +46,7 @@ export function AppSheet({
   error?: string
   toast?: string
   scroll?: boolean
+  scrollRef?: Ref<ScrollView>
   contentContainerStyle?: StyleProp<ViewStyle>
   panelStyle?: StyleProp<ViewStyle>
   disabled?: boolean
@@ -109,6 +111,7 @@ export function AppSheet({
                 )}
                 {scroll ? (
                   <ScrollView
+                    ref={scrollRef}
                     contentContainerStyle={[styles.content, contentContainerStyle]}
                     keyboardShouldPersistTaps="handled"
                   >

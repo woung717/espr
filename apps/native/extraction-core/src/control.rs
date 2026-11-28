@@ -4,6 +4,8 @@ use crate::{
 };
 use serde_json::{Value, json};
 use std::collections::VecDeque;
+const SHOT_LIMIT_MS: f64 = 300_000.0;
+const POST_STOP_LIMIT_MS: f64 = 120_000.0;
 #[derive(Clone, PartialEq, Debug)]
 enum Kind {
     MachineProbe,
@@ -894,10 +896,10 @@ impl Control {
         {
             self.stop("staleScale")
         }
-        if self.now - self.origin > 240000.0
+        if self.now - self.origin > SHOT_LIMIT_MS
             || self.summary["stopElapsedMs"]
                 .as_f64()
-                .is_some_and(|t| self.now - self.origin - t > 60000.0)
+                .is_some_and(|t| self.now - self.origin - t > POST_STOP_LIMIT_MS)
         {
             self.stop("timeLimit")
         }
@@ -1334,6 +1336,37 @@ mod tests {
         assert!(c.queue.is_empty());
         assert!(!c.events.iter().any(|e| e["command"] == "Tare"));
         assert!(c.trained.is_none());
+    }
+    #[test]
+    fn shot_limit_is_five_minutes_from_the_origin() {
+        let mut c = new();
+        startup(&mut c);
+        c.now = c.origin + 299_999.0;
+        c.last_received = c.now;
+        c.tick();
+        assert_ne!(c.summary["reason"], "timeLimit");
+        c.now = c.origin + 300_001.0;
+        c.last_received = c.now;
+        c.tick();
+        assert_eq!(c.summary["reason"], "timeLimit");
+        assert_eq!(c.phase(), "stopping");
+    }
+    #[test]
+    fn post_stop_observation_is_limited_to_two_minutes() {
+        let mut c = new();
+        startup(&mut c);
+        c.stop("manual");
+        confirm_stop(&mut c);
+        let stopped = c.origin + math::num(&c.summary, "stopElapsedMs");
+        c.now = stopped + 119_999.0;
+        c.last_received = c.now;
+        c.tick();
+        assert_ne!(c.summary["reason"], "timeLimit");
+        c.now = stopped + 120_001.0;
+        c.last_received = c.now;
+        c.tick();
+        assert_eq!(c.summary["reason"], "timeLimit");
+        assert_eq!(c.phase(), "fault");
     }
     #[test]
     fn preflight_write_failure_and_invalid_reply_abort_without_starting() {

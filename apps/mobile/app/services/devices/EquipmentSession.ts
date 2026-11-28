@@ -14,6 +14,7 @@ import {
   type TemperatureUnit,
   type PcmMode,
   type WorkParameters,
+  type WorkParameterSettings,
   type Appointment,
   commands,
 } from "@espr/happygo-ble"
@@ -36,13 +37,18 @@ import type {
   SessionSnapshot,
 } from "../../../modules/device-session/types"
 import { MACHINE_MODELS, SCALE_MODELS } from "../../../modules/device-session/types"
+import { createSyntheticExtraction, DEV_DEFAULT_PROFILE } from "../extraction/devSimulation"
 import { shouldRetainExtraction } from "../extraction/extractionTimeline"
 import { machineExtractionContext } from "../extraction/machineContext"
 import { NativeExtractionController } from "../extraction/NativeExtractionController"
 import { modelKey } from "../extraction/types"
 import type {
   ExtractionConfig,
+  ExtractionProfile,
+  ExtractionRecord,
+  ExtractionSample,
   ExtractionStore,
+  ExtractionSummary,
   ModelRebuildResult,
   PredictionModel,
 } from "../extraction/types"
@@ -67,6 +73,21 @@ export interface RegistrationStore {
   load(): SavedDevice[]
   save(devices: SavedDevice[]): void
 }
+export interface EquipmentSessionOptions {
+  /** Dev builds simulate automatic extraction when no scale is ready. */
+  devMode?: boolean
+  /** Playback multiplier for synthetic samples. */
+  devSimulationSpeed?: number
+}
+type DevSimulation = {
+  token: number
+  timer?: ReturnType<typeof setTimeout>
+  record?: ExtractionRecord
+  samples: ExtractionSample[]
+  index: number
+  summary: ExtractionSummary
+  published?: boolean
+}
 type Connection = {
   token: string
   driver: HappyGoDriver | BlackMirrorDriver
@@ -86,6 +107,8 @@ const RETRYABLE_CONNECT: ReadonlySet<SessionErrorCode> = new Set([
 ])
 const runningStates: Record<PcmMode, number> = { hotExtraction: 1, hotWater: 5, onlyExtraction: 3 }
 const stoppedStates = new Set([0, 2, 4, 6])
+/** Preheat runs a fixed extraction profile, then restores the machine's previous settings. */
+const PREHEAT_PARAMETERS = { pressure: 8, soaking: 0, standstill: 0, extraction: 200 } as const
 let sequence = 0
 const emptyTelemetry = Object.freeze({
   initializing: false,
@@ -129,6 +152,26 @@ function isMachinePreset(value: unknown): value is MachinePreset {
   )
 }
 
+function workParametersFrom(settings: WorkParameterSettings): WorkParameters {
+  return {
+    pressure: settings.pressure.value,
+    soaking: settings.soaking.value,
+    standstill: settings.standstill.value,
+    ...(settings.extraction ? { extraction: settings.extraction.value } : {}),
+  }
+}
+
+function profileFromCurrent(device: DeviceRecord): ExtractionProfile {
+  const bounds = device.temperatureSettings
+  const work = device.workParameters
+  if (!bounds || !work) throw new SessionFailure("deviceUnavailable")
+  return {
+    wire: bounds.presetWire,
+    unit: device.temperatureUnit ?? "celsius",
+    parameters: workParametersFrom(work),
+  }
+}
+
 function validatePresetParameters(device: DeviceRecord, parameters: WorkParameters) {
   const work = device.workParameters
   if (!work || (parameters.extraction !== undefined && !work.extraction))
@@ -154,6 +197,7 @@ export class EquipmentSession implements DeviceSession {
   private foreground = true
   private readonly automatic: NativeExtractionController
   private state: SessionSnapshot = {
+    devMode: false,
     scanning: false,
     bluetoothState: "unknown",
     candidates: [],
@@ -168,9 +212,24 @@ export class EquipmentSession implements DeviceSession {
   private readonly backgroundReads = new Map<string, Promise<void>>()
   private readonly preheats = new Map<
     string,
-    { wire: number; phase: "starting" | "running"; attempts: number }
+    {
+      wire: number
+      parameters: WorkParameters
+      phase: "starting" | "running"
+      attempts: number
+    }
   >()
   private readonly preheatTimers = new Map<string, ReturnType<typeof setTimeout>>()
+  private automaticRestore?: {
+    machineId: string
+    wire: number
+    unit: TemperatureUnit
+    parameters: WorkParameters
+    attempts: number
+  }
+  private automaticRestoreTimer?: ReturnType<typeof setTimeout>
+  private devSimulation?: DevSimulation
+  private devSequence = 0
   private readonly changingCategories = new Set<DeviceRecord["category"]>()
   private get changingEquipment() {
     return this.changingCategories.size > 0
@@ -194,7 +253,9 @@ export class EquipmentSession implements DeviceSession {
     private readonly native: NativeBle,
     private readonly store: RegistrationStore,
     private readonly extractionStore?: ExtractionStore,
+    private readonly options: EquipmentSessionOptions = {},
   ) {
+    this.state.devMode = options.devMode === true
     try {
       const savedDevices = store.load()
       this.state.devices = savedDevices
@@ -240,6 +301,7 @@ export class EquipmentSession implements DeviceSession {
     this.automatic = new NativeExtractionController(native, (summary, samples) => {
       this.state.automaticExtraction = summary
       this.state.automaticExtractionSamples = samples
+      if (summary.phase === "completed" || summary.phase === "fault") this.queueAutomaticRestore()
       this.emit()
     })
     this.nativeSubscription = native.addListener("onEvent", (event) => this.onNative(event))
@@ -296,8 +358,9 @@ export class EquipmentSession implements DeviceSession {
   }
   async startAutomaticExtraction(config: ExtractionConfig) {
     if (this.disposed || !this.foreground) throw new SessionFailure("deviceUnavailable")
-    if (this.automatic?.active || this.activeOperation())
+    if (this.automatic?.active || this.automaticRestore || this.devSimulation || this.preheats.size)
       throw new SessionFailure("operationActive")
+    if (!this.options.devMode && this.activeOperation()) throw new SessionFailure("operationActive")
     if (
       !Number.isFinite(config.doseGrams) ||
       config.doseGrams < 1 ||
@@ -308,6 +371,27 @@ export class EquipmentSession implements DeviceSession {
       !["hotExtraction", "onlyExtraction"].includes(config.mode)
     )
       throw new SessionFailure("invalidSetting")
+    const { profile, ...baseConfig } = config
+    const candidateMachine = this.selectedDevice("machine")
+    const machineReady =
+      !!candidateMachine &&
+      candidateMachine.id === config.machineId &&
+      candidateMachine.state === "ready" &&
+      !candidateMachine.initializing &&
+      !candidateMachine.commandPending &&
+      candidateMachine.operation === "idle" &&
+      !this.activeOperation()
+    const candidateScale = this.selectedDevice("scale")
+    const scaleReady =
+      !!candidateScale &&
+      candidateScale.id === config.scaleId &&
+      candidateScale.state === "ready" &&
+      !candidateScale.initializing &&
+      !candidateScale.commandPending
+    if (this.options.devMode && (!machineReady || !scaleReady)) {
+      await this.startDevAutomaticExtraction(config, baseConfig)
+      return
+    }
     const checkAvailable = () => {
       const machine = this.selectedDevice("machine")
       const scale = this.selectedDevice("scale")
@@ -332,61 +416,381 @@ export class EquipmentSession implements DeviceSession {
     const selected = checkAvailable()
     const machineConnection = this.connections.get(selected.machine.id)
     const scaleConnection = this.connections.get(selected.scale.id)
-    await this.automatic.start(async () => {
-      // Reserve automatic control before draining queries so no new reads or commands can race.
+    try {
+      await this.automatic.start(async () => {
+        // Reserve automatic control before draining queries so no new reads or commands can race.
+        await Promise.all([...this.backgroundReads.values()])
+        if (this.disposed || !this.foreground) throw new SessionFailure("deviceUnavailable")
+        if (this.activeOperation()) throw new SessionFailure("operationActive")
+        const { machine, scale } = checkAvailable()
+        if (
+          this.connections.get(machine.id) !== machineConnection ||
+          this.connections.get(scale.id) !== scaleConnection
+        )
+          throw new SessionFailure("deviceUnavailable")
+        const current = this.device(machine.id) ?? machine
+        const stored =
+          current.automaticExtractionProfile ?? current.lastKnown?.automaticExtractionProfile
+        const recipe = profile ?? stored ?? profileFromCurrent(current)
+        await this.applyAutomaticRecipe(current, recipe)
+        if (!stored) this.savePatch(current.id, { automaticExtractionProfile: recipe })
+        const bound = this.device(machine.id) ?? machine
+        // Bind actual connected identities, never caller-provided model metadata.
+        const actual = {
+          ...baseConfig,
+          machineModel: machine.model,
+          scaleModel: scale.model,
+          machineFirmware: machine.firmware,
+          scaleFirmware: scale.firmware,
+          sensor: scale.sensor,
+          machineContext: machineExtractionContext(bound, performance.now()),
+          preinfusion: bound.workParameters
+            ? {
+                enabled: bound.workParameters.soaking.value > 0,
+                timeSeconds: bound.workParameters.soaking.value,
+                waitSeconds: bound.workParameters.standstill.value,
+              }
+            : undefined,
+        }
+        const machineToken = this.connections.get(machine.id)?.token
+        const scaleToken = this.connections.get(scale.id)?.token
+        if (!machineToken || !scaleToken || (!scale.unit && scale.model !== "OLD_DOUBLE"))
+          throw new SessionFailure("deviceUnavailable")
+        const key = modelKey(actual)
+        return {
+          ...actual,
+          id: `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`,
+          startedAt: new Date().toISOString(),
+          machineToken,
+          scaleToken,
+          unit: scale.unit ?? "g",
+          modelKey: key,
+          model: this.extractionStore?.loadModel(key),
+        }
+      })
+    } catch (error) {
+      await this.restoreAutomaticSettings().catch(() => {})
+      throw error
+    }
+  }
+
+  private async startDevAutomaticExtraction(
+    config: ExtractionConfig,
+    baseConfig: Omit<ExtractionConfig, "profile">,
+  ) {
+    const machine = this.selectedDevice("machine")
+    const token = ++this.devSequence
+    const run: DevSimulation = {
+      token,
+      index: 0,
+      samples: [],
+      summary: {
+        ...baseConfig,
+        id: `${Date.now()}-dev-pending`,
+        startedAt: new Date().toISOString(),
+        phase: "starting",
+        durationMs: 0,
+        weightGrams: 0,
+        controlFlow: null,
+        predictedFinalGrams: null,
+        stopConfirmed: false,
+        model: { version: 9, coefficients: [], covariance: [], learnedShots: 0 },
+        modelKey: "",
+        learningApplied: false,
+        sampleCount: 0,
+      },
+    }
+    this.devSimulation = run
+    try {
       await Promise.all([...this.backgroundReads.values()])
       if (this.disposed || !this.foreground) throw new SessionFailure("deviceUnavailable")
-      if (this.activeOperation()) throw new SessionFailure("operationActive")
-      const { machine, scale } = checkAvailable()
-      if (
-        this.connections.get(machine.id) !== machineConnection ||
-        this.connections.get(scale.id) !== scaleConnection
-      )
-        throw new SessionFailure("deviceUnavailable")
-      // Bind actual connected identities, never caller-provided model metadata.
-      const actual = {
-        ...config,
-        machineModel: machine.model,
-        scaleModel: scale.model,
-        machineFirmware: machine.firmware,
-        scaleFirmware: scale.firmware,
-        sensor: scale.sensor,
-        machineContext: machineExtractionContext(machine, performance.now()),
-        preinfusion: machine.workParameters
-          ? {
-              enabled: machine.workParameters.soaking.value > 0,
-              timeSeconds: machine.workParameters.soaking.value,
-              waitSeconds: machine.workParameters.standstill.value,
-            }
-          : undefined,
+      // Dev playback never writes or operates a machine. A connected machine only
+      // supplies the last-known/default context if no profile was supplied.
+      const current =
+        machine && machine.state === "ready" ? (this.device(machine.id) ?? machine) : undefined
+      const stored =
+        machine?.automaticExtractionProfile ?? machine?.lastKnown?.automaticExtractionProfile
+      let recipe = config.profile ?? stored
+      if (!recipe && current?.temperatureSettings && current.workParameters)
+        recipe = profileFromCurrent(current)
+      recipe ??= DEV_DEFAULT_PROFILE
+      if (machine && !stored) this.savePatch(machine.id, { automaticExtractionProfile: recipe })
+      const targetTemperatureC = Math.round((recipe.wire - 32) / 1.8)
+      const measured = current?.temperature
+      const machineContext = {
+        targetTemperatureC,
+        temperatureC: measured != null && Number.isFinite(measured) ? measured : targetTemperatureC,
+        pressureSetting: recipe.parameters.pressure,
+        temperatureAgeMs: 0,
       }
-      const machineToken = this.connections.get(machine.id)?.token
-      const scaleToken = this.connections.get(scale.id)?.token
-      if (!machineToken || !scaleToken || (!scale.unit && scale.model !== "OLD_DOUBLE"))
-        throw new SessionFailure("deviceUnavailable")
+      const preinfusion = {
+        enabled: recipe.parameters.soaking > 0,
+        timeSeconds: recipe.parameters.soaking,
+        waitSeconds: recipe.parameters.standstill,
+      }
+      const actual = {
+        ...baseConfig,
+        machineId: machine?.id ?? (config.machineId || "dev-machine"),
+        machineModel: machine?.model ?? (config.machineModel || "PCM03SMAX"),
+        scaleId: config.scaleId || "dev-simulation",
+        scaleModel: config.scaleModel || "BASIC3",
+        machineFirmware: machine?.firmware ?? "dev-simulation",
+        scaleFirmware: "dev-simulation",
+        sensor: undefined,
+        machineContext,
+        preinfusion,
+      }
       const key = modelKey(actual)
-      return {
+      const summary: ExtractionSummary = {
         ...actual,
         id: `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`,
         startedAt: new Date().toISOString(),
-        machineToken,
-        scaleToken,
-        unit: scale.unit ?? "g",
+        phase: "starting",
+        durationMs: 0,
+        weightGrams: 0,
+        controlFlow: null,
+        predictedFinalGrams: null,
+        stopConfirmed: false,
+        model: this.extractionStore?.loadModel(key) ?? {
+          version: 9,
+          coefficients: [],
+          covariance: [],
+          learnedShots: 0,
+        },
         modelKey: key,
-        model: this.extractionStore?.loadModel(key),
+        learningApplied: false,
+        sampleCount: 0,
       }
+      run.summary = summary
+      this.automatic.receive(JSON.stringify({ state: summary, samples: [] }))
+      run.published = true
+      const history = await this.devHistoryRecords().catch(() => [])
+      if (this.devSimulation?.token !== run.token || this.disposed || !this.foreground) return
+      const record = createSyntheticExtraction({
+        config: actual,
+        profile: recipe,
+        machineContext: actual.machineContext,
+        preinfusion: actual.preinfusion,
+        machineId: actual.machineId,
+        machineModel: actual.machineModel,
+        scaleId: actual.scaleId,
+        scaleModel: actual.scaleModel,
+        machineFirmware: actual.machineFirmware,
+        scaleFirmware: actual.scaleFirmware,
+        model: summary.model,
+        modelKey: key,
+        history,
+      })
+      run.record = record
+      run.samples = record.samples
+      run.summary = record.summary
+      run.index = 0
+      this.scheduleDevTick(run, 0)
+    } catch (error) {
+      if (this.devSimulation?.token === run.token) {
+        if (run.published)
+          this.automatic.receive(
+            JSON.stringify({
+              state: {
+                ...run.summary,
+                phase: "fault",
+                reason: "startFailed",
+                stopConfirmed: false,
+                durationMs: 0,
+                weightGrams: 0,
+                sampleCount: 0,
+              },
+              samples: [],
+            }),
+          )
+        this.devSimulation = undefined
+      }
+      await this.restoreAutomaticSettings().catch(() => {})
+      throw error
+    }
+  }
+  private async devHistoryRecords() {
+    const records: ExtractionRecord[] = []
+    for (const summary of (await this.getExtractionHistory()).slice(0, 12)) {
+      const record = await this.getExtractionRecord(summary.id).catch(() => undefined)
+      if (record?.samples.length) records.push(record)
+    }
+    return records
+  }
+  private get devInterval() {
+    const speed = Math.min(50, Math.max(1, this.options.devSimulationSpeed ?? 4))
+    return Math.max(1, Math.round(100 / speed))
+  }
+  private scheduleDevTick(run: DevSimulation, delay = this.devInterval) {
+    if (this.devSimulation !== run) return
+    run.timer = setTimeout(() => this.devTick(run), delay)
+  }
+  private devTick(run: DevSimulation) {
+    if (this.devSimulation !== run || !run.record) return
+    run.timer = undefined
+    const record = run.record
+    if (run.index >= record.samples.length) {
+      this.devSimulation = undefined
+      this.saveDevRecord(record)
+      this.automatic.receive(JSON.stringify({ state: record.summary, samples: record.samples }))
+      return
+    }
+    const sample = record.samples[run.index]
+    const live: ExtractionSummary = {
+      ...record.summary,
+      phase: "extracting",
+      durationMs: sample.elapsedMs,
+      weightGrams: sample.weightGrams,
+      controlFlow: sample.controlFlow,
+      predictedFinalGrams: sample.predictedFinalGrams,
+      stopConfirmed: false,
+      finalGrams: undefined,
+      errorGrams: undefined,
+      stopElapsedMs: undefined,
+      stopWeightGrams: undefined,
+      stopFlow: undefined,
+      sampleCount: run.index + 1,
+    }
+    this.automatic.receive(
+      JSON.stringify({ state: live, samples: record.samples.slice(0, run.index + 1) }),
+    )
+    run.index += 1
+    this.scheduleDevTick(run)
+  }
+  private saveDevRecord(record: ExtractionRecord) {
+    try {
+      this.extractionStore?.saveShot?.(record)
+    } catch {
+      this.state.error = "storageFailed"
+      this.emit()
+    }
+  }
+  private stopDevSimulation(reason: "manual" | "background" | "connectionLost") {
+    const run = this.devSimulation
+    if (!run) return
+    if (run.timer) clearTimeout(run.timer)
+    this.devSimulation = undefined
+    this.devSequence += 1
+    if (!run.record) {
+      if (run.published)
+        this.automatic.receive(
+          JSON.stringify({
+            state: {
+              ...run.summary,
+              phase: reason === "manual" ? "completed" : "fault",
+              reason,
+              stopConfirmed: reason === "manual",
+              sampleCount: 0,
+            },
+            samples: [],
+          }),
+        )
+      return
+    }
+    const samples = run.record.samples.slice(0, Math.max(1, run.index))
+    const last = samples[samples.length - 1]
+    const summary: ExtractionSummary = {
+      ...run.record.summary,
+      phase: reason === "manual" ? "completed" : "fault",
+      reason,
+      durationMs: last.elapsedMs,
+      weightGrams: last.weightGrams,
+      finalGrams: last.weightGrams,
+      errorGrams: last.weightGrams - (run.record.summary.targetGrams ?? 0),
+      controlFlow: last.controlFlow,
+      predictedFinalGrams: last.predictedFinalGrams,
+      stopConfirmed: reason === "manual",
+      stopElapsedMs: last.elapsedMs,
+      stopWeightGrams: last.weightGrams,
+      stopFlow: Math.max(0, last.reportedFlow ?? 0),
+      sampleCount: samples.length,
+      learningApplied: false,
+    }
+    const record = { ...run.record, summary, samples }
+    this.saveDevRecord(record)
+    this.automatic.receive(JSON.stringify({ state: summary, samples }))
+  }
+
+  async selectAutomaticExtractionPreset(id: string, presetId: string) {
+    if (this.activeOperation() || this.automatic?.active || this.automaticRestore)
+      throw new SessionFailure("operationActive")
+    const device = this.device(id)
+    if (!device || device.category !== "machine" || !device.registered)
+      throw new SessionFailure("deviceUnavailable")
+    const preset = device.presets?.find((item) => item.id === presetId)
+    if (!preset) throw new SessionFailure("invalidSetting")
+    this.savePatch(id, {
+      automaticExtractionProfile: {
+        presetId: preset.id,
+        name: preset.name,
+        wire: preset.wire,
+        unit: preset.unit,
+        parameters: { ...preset.parameters },
+      },
     })
   }
 
+  /**
+   * Stores a manual automatic-extraction profile in the phone-side display cache.
+   * It is applied only when a shot starts and never written to the machine here.
+   */
+  async setAutomaticExtractionProfile(id: string, profile: ExtractionProfile) {
+    if (this.activeOperation() || this.automatic?.active || this.automaticRestore)
+      throw new SessionFailure("operationActive")
+    const device = this.device(id)
+    const bounds = device?.temperatureSettings
+    const work = device?.workParameters
+    if (!device || device.category !== "machine" || !device.registered || !bounds || !work)
+      throw new SessionFailure("deviceUnavailable")
+    const parameters = { ...profile.parameters }
+    validatePresetParameters(device, parameters)
+    const value =
+      profile.unit === "fahrenheit" ? profile.wire : Math.round((profile.wire - 32) / 1.8)
+    const range = temperatureRange(bounds.minWire, bounds.maxWire, profile.unit)
+    if (value < range.min || value > range.max) throw new SessionFailure("invalidSetting")
+    this.savePatch(id, {
+      automaticExtractionProfile: {
+        wire: profile.wire,
+        unit: profile.unit,
+        parameters,
+      },
+    })
+  }
+
+  /** First automatic-extraction entry captures the machine's current settings. */
+  async ensureAutomaticExtractionProfile(id: string) {
+    if (this.activeOperation() || this.automatic?.active || this.automaticRestore) return
+    const device = this.device(id)
+    if (
+      !device ||
+      device.category !== "machine" ||
+      !device.registered ||
+      device.state !== "ready" ||
+      device.automaticExtractionProfile ||
+      device.lastKnown?.automaticExtractionProfile
+    )
+      return
+    this.savePatch(id, { automaticExtractionProfile: profileFromCurrent(device) })
+  }
+
   async stopAutomaticExtraction() {
+    if (this.devSimulation) {
+      this.stopDevSimulation("manual")
+      return
+    }
     await this.automatic?.stop("manual")
   }
   async suspendAutomaticExtraction() {
     this.foreground = false
+    if (this.devSimulation) {
+      this.stopDevSimulation("background")
+      return
+    }
     await this.automatic?.stop("background")
   }
   private checkAutomaticLink(id: string) {
     const shot = this.state.automaticExtraction
+    if (this.devSimulation) return
     if (this.automatic?.active && (shot?.machineId === id || shot?.scaleId === id))
       void this.automatic.stop("connectionLost")
   }
@@ -616,7 +1020,10 @@ export class EquipmentSession implements DeviceSession {
       const wasPoweredOn = this.state.bluetoothState === "poweredOn"
       this.state.scanning = event.scanning
       this.state.bluetoothState = event.bluetoothState
-      if (event.bluetoothState !== "poweredOn") void this.automatic?.stop("connectionLost")
+      if (event.bluetoothState !== "poweredOn") {
+        if (this.devSimulation) this.stopDevSimulation("connectionLost")
+        else void this.automatic?.stop("connectionLost")
+      }
       this.emit()
       if (!wasPoweredOn && event.bluetoothState === "poweredOn") void this.resume().catch(() => {})
     } else if (event.type === "scanError") {
@@ -1016,12 +1423,19 @@ export class EquipmentSession implements DeviceSession {
     })
   }
   async setWorkParameters(id: string, parameters: WorkParameters) {
-    if (this.automatic?.active) throw new SessionFailure("operationActive")
-    if (this.activeOperation() || this.automatic?.active)
+    if (this.activeOperation() || this.automatic?.active || this.automaticRestore)
       throw new SessionFailure("operationActive")
+    await this.writeWorkParameters(id, parameters)
+  }
+  /** Applies a recipe while the native automatic session is reserved. */
+  private async writeWorkParameters(
+    id: string,
+    parameters: WorkParameters,
+    allowAutomatic = false,
+  ) {
     const value = { ...parameters }
     await this.machineCommand(id, async (driver) => {
-      if (this.activeOperation() || this.automatic?.active)
+      if (this.activeOperation() || (!allowAutomatic && this.automatic?.active))
         throw new SessionFailure("operationActive")
       const extraction = this.device(id)?.workParameters?.extraction
       if (
@@ -1103,7 +1517,7 @@ export class EquipmentSession implements DeviceSession {
   private async startMachineOperation(id: string, mode: PcmMode) {
     if (!["hotExtraction", "hotWater", "onlyExtraction"].includes(mode))
       throw new SessionFailure("invalidSetting")
-    if (this.activeOperation()) throw new SessionFailure("operationActive")
+    if (this.activeOperation() || this.automaticRestore) throw new SessionFailure("operationActive")
     await this.machineCommand(id, async (driver) => {
       await driver.getDeviceState()
       if (this.activeOperation() || driver.status?.errorCode !== 0)
@@ -1119,8 +1533,13 @@ export class EquipmentSession implements DeviceSession {
     })
   }
   async stopOperation(id: string) {
-    if (this.automatic?.active && this.state.automaticExtraction?.machineId === id)
+    if (this.automatic?.active && this.state.automaticExtraction?.machineId === id) {
+      if (this.devSimulation) {
+        this.stopDevSimulation("manual")
+        return
+      }
       return this.automatic.stop("manual")
+    }
     await this.stopMachineOperation(id)
   }
   private async stopMachineOperation(id: string) {
@@ -1198,9 +1617,11 @@ export class EquipmentSession implements DeviceSession {
     }
   }
   private savePatch(id: string, patch: Partial<DeviceRecord>) {
-    const updated = this.state.devices.map((device) =>
-      device.id === id ? { ...device, ...patch } : device,
-    )
+    const updated = this.state.devices.map((device) => {
+      if (device.id !== id) return device
+      const lastKnown = updateLastKnown(device.lastKnown, patch)
+      return { ...device, ...patch, lastKnown }
+    })
     try {
       this.store.save(
         updated.filter((device) => device.registered).map((device) => this.saved(device)),
@@ -1218,10 +1639,18 @@ export class EquipmentSession implements DeviceSession {
     return driver
   }
   async setTemperature(id: string, value: number, unit: TemperatureUnit) {
-    if (this.activeOperation() || this.automatic?.active)
+    if (this.activeOperation() || this.automatic?.active || this.automaticRestore)
       throw new SessionFailure("operationActive")
+    await this.writeTemperature(id, value, unit)
+  }
+  private async writeTemperature(
+    id: string,
+    value: number,
+    unit: TemperatureUnit,
+    allowAutomatic = false,
+  ) {
     await this.machineCommand(id, async (driver) => {
-      if (this.activeOperation() || this.automatic?.active)
+      if (this.activeOperation() || (!allowAutomatic && this.automatic?.active))
         throw new SessionFailure("operationActive")
       const receipt = await driver.setTemperature(value, unit)
       if (receipt.response.kind !== "temperatureSettings") await driver.getTemperatureSettings()
@@ -1231,34 +1660,50 @@ export class EquipmentSession implements DeviceSession {
     })
   }
   /**
-   * Backs up the current target, runs one heated-extraction cycle at the chosen
-   * preheat temperature, then restores the exact backed-up target from the
-   * completion (or manual stop) status.
+   * Backs up the current target and extraction settings, runs one heated-extraction
+   * cycle at the chosen preheat temperature, then restores both from the completion
+   * (or manual stop) status.
    */
   async startPreheat(id: string, value: number, unit: TemperatureUnit) {
-    if (this.activeOperation() || this.automatic?.active)
+    if (this.activeOperation() || this.automatic?.active || this.automaticRestore)
       throw new SessionFailure("operationActive")
     const device = this.device(id)
     const bounds = device?.temperatureSettings
+    const work = device?.workParameters
     if (
       !device ||
       device.category !== "machine" ||
       !device.registered ||
       device.state !== "ready" ||
-      !bounds
+      !bounds ||
+      !work
     )
       throw new SessionFailure("deviceUnavailable")
     const range = temperatureRange(bounds.minWire, bounds.maxWire, unit)
     if (!Number.isFinite(value) || value < range.min || value > range.max)
       throw new SessionFailure("invalidSetting")
+    const parameters: WorkParameters = {
+      pressure: PREHEAT_PARAMETERS.pressure,
+      soaking: PREHEAT_PARAMETERS.soaking,
+      standstill: PREHEAT_PARAMETERS.standstill,
+      ...(work.extraction ? { extraction: PREHEAT_PARAMETERS.extraction } : {}),
+    }
+    validatePresetParameters(device, parameters)
     if (this.preheats.has(id)) throw new SessionFailure("operationActive")
-    const backup: { attempts: number; phase: "starting" | "running"; wire: number } = {
+    const backup: {
+      attempts: number
+      parameters: WorkParameters
+      phase: "starting" | "running"
+      wire: number
+    } = {
       attempts: 0,
+      parameters: workParametersFrom(work),
       phase: "starting",
       wire: bounds.presetWire,
     }
     this.preheats.set(id, backup)
     try {
+      await this.setWorkParameters(id, parameters)
       await this.setTemperature(id, value, unit)
       this.savePatch(id, {
         preheatFailed: false,
@@ -1305,7 +1750,8 @@ export class EquipmentSession implements DeviceSession {
     this.preheats.delete(id)
     try {
       // The original wire value is always Fahrenheit, so this restores the
-      // exact target the machine reported before the preheat temperature.
+      // exact target and extraction settings the machine reported before preheat.
+      await this.setWorkParameters(id, backup.parameters)
       await this.setTemperature(id, backup.wire, "fahrenheit")
       this.patch(id, { preheating: false, preheatFailed: false })
     } catch (error) {
@@ -1319,6 +1765,84 @@ export class EquipmentSession implements DeviceSession {
         this.emit()
       }
     }
+  }
+  private queueAutomaticRestore(delay = 250) {
+    if (!this.automaticRestore || this.automaticRestoreTimer) return
+    this.automaticRestoreTimer = setTimeout(() => {
+      this.automaticRestoreTimer = undefined
+      void this.restoreAutomaticSettings()
+    }, delay)
+  }
+  private retryAutomaticRestore(
+    backup: {
+      machineId: string
+      wire: number
+      unit: TemperatureUnit
+      parameters: WorkParameters
+      attempts: number
+    },
+    error: SessionErrorCode,
+  ) {
+    backup.attempts += 1
+    if (backup.attempts < 3) {
+      this.automaticRestore = backup
+      this.queueAutomaticRestore(1000)
+      return
+    }
+    this.automaticRestore = undefined
+    this.state.error = error
+    this.emit()
+  }
+  private async restoreAutomaticSettings() {
+    const backup = this.automaticRestore
+    if (!backup) return
+    const device = this.device(backup.machineId)
+    if (!device || device.state !== "ready") {
+      this.retryAutomaticRestore(backup, "deviceUnavailable")
+      return
+    }
+    if (
+      device.operation !== "idle" ||
+      this.activeOperation() ||
+      this.automatic?.active ||
+      this.preheats.has(backup.machineId) ||
+      this.pendingCommands.has(backup.machineId)
+    ) {
+      this.queueAutomaticRestore(1000)
+      return
+    }
+    this.automaticRestore = undefined
+    try {
+      // Restore the exact Fahrenheit wire target plus every extraction setting
+      // the temporary preset replaced, and only then return the display unit.
+      await this.writeWorkParameters(backup.machineId, backup.parameters)
+      await this.writeTemperature(backup.machineId, backup.wire, "fahrenheit")
+      this.savePatch(backup.machineId, { temperatureUnit: backup.unit })
+    } catch (error) {
+      this.retryAutomaticRestore(backup, sessionErrorCode(error))
+    }
+  }
+  /** Applies a preset only for the automatic shot; its caller restores it afterward. */
+  private async applyAutomaticRecipe(machine: DeviceRecord, preset: ExtractionProfile) {
+    const bounds = machine.temperatureSettings
+    const work = machine.workParameters
+    if (!bounds || !work) throw new SessionFailure("deviceUnavailable")
+    const parameters = { ...preset.parameters }
+    validatePresetParameters(machine, parameters)
+    const value = preset.unit === "fahrenheit" ? preset.wire : Math.round((preset.wire - 32) / 1.8)
+    const range = temperatureRange(bounds.minWire, bounds.maxWire, preset.unit)
+    if (value < range.min || value > range.max) throw new SessionFailure("invalidSetting")
+    this.automaticRestore = {
+      attempts: 0,
+      machineId: machine.id,
+      parameters: workParametersFrom(work),
+      unit: machine.temperatureUnit ?? "celsius",
+      wire: bounds.presetWire,
+    }
+    await this.writeWorkParameters(machine.id, parameters, true)
+    await this.writeTemperature(machine.id, value, preset.unit, true)
+    if (machine.temperatureUnit !== preset.unit)
+      this.savePatch(machine.id, { temperatureUnit: preset.unit })
   }
   async setTemperatureUnit(id: string, unit: TemperatureUnit) {
     if (!this.device(id)?.registered || !["celsius", "fahrenheit"].includes(unit))
@@ -1364,7 +1888,7 @@ export class EquipmentSession implements DeviceSession {
     })
   }
   async applyPreset(id: string, presetId: string) {
-    if (this.activeOperation() || this.automatic?.active)
+    if (this.activeOperation() || this.automatic?.active || this.automaticRestore)
       throw new SessionFailure("operationActive")
     const preset = this.device(id)?.presets?.find((item) => item.id === presetId)
     if (!isMachinePreset(preset)) throw new SessionFailure("invalidSetting")
@@ -1602,14 +2126,20 @@ export class EquipmentSession implements DeviceSession {
     this.preheats.delete(id)
   }
   async dispose() {
-    await this.automatic?.stop("background")
+    if (this.devSimulation) this.stopDevSimulation("background")
+    else await this.automatic?.stop("background")
     this.persistDisplayCache()
     this.disposed = true
+    if (this.devSimulation?.timer) clearTimeout(this.devSimulation.timer)
+    this.devSimulation = undefined
+    this.devSequence += 1
     for (const timer of this.reconnectTimers.values()) clearTimeout(timer)
     this.reconnectTimers.clear()
     for (const timer of this.preheatTimers.values()) clearTimeout(timer)
     this.preheatTimers.clear()
     this.preheats.clear()
+    if (this.automaticRestoreTimer) clearTimeout(this.automaticRestoreTimer)
+    this.automaticRestoreTimer = undefined
     for (const id of this.legacyTimers.keys()) this.clearLegacyTimer(id)
     this.scaleTimerEdges.clear()
     this.nativeSubscription.remove()

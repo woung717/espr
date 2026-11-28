@@ -44,6 +44,7 @@ afterEach(() => {
 function nativeSession(initial?: Partial<SessionSnapshot>) {
   let listener: ((state: SessionSnapshot) => void) | undefined
   const state: SessionSnapshot = {
+    devMode: false,
     scanning: false,
     bluetoothState: "poweredOn",
     candidates: [],
@@ -60,6 +61,57 @@ function nativeSession(initial?: Partial<SessionSnapshot>) {
       excludedShots: 0,
     })),
     startAutomaticExtraction: jest.fn(async () => {}),
+    selectAutomaticExtractionPreset: jest.fn(async (id, presetId) => {
+      state.devices = state.devices.map((device) => {
+        if (device.id !== id) return device
+        const preset = device.presets?.find((item) => item.id === presetId)
+        if (!preset) return device
+        return {
+          ...device,
+          automaticExtractionProfile: {
+            presetId: preset.id,
+            name: preset.name,
+            wire: preset.wire,
+            unit: preset.unit,
+            parameters: { ...preset.parameters },
+          },
+        }
+      })
+      listener?.({ ...state })
+    }),
+    ensureAutomaticExtractionProfile: jest.fn(async (id) => {
+      state.devices = state.devices.map((device) => {
+        if (
+          device.id !== id ||
+          device.automaticExtractionProfile ||
+          device.lastKnown?.automaticExtractionProfile ||
+          !device.temperatureSettings ||
+          !device.workParameters
+        )
+          return device
+        const work = device.workParameters
+        return {
+          ...device,
+          automaticExtractionProfile: {
+            wire: device.temperatureSettings.presetWire,
+            unit: device.temperatureUnit ?? "celsius",
+            parameters: {
+              pressure: work.pressure.value,
+              soaking: work.soaking.value,
+              standstill: work.standstill.value,
+              ...(work.extraction ? { extraction: work.extraction.value } : {}),
+            },
+          },
+        }
+      })
+      listener?.({ ...state })
+    }),
+    setAutomaticExtractionProfile: jest.fn(async (id, profile) => {
+      state.devices = state.devices.map((device) =>
+        device.id === id ? { ...device, automaticExtractionProfile: profile } : device,
+      )
+      listener?.({ ...state })
+    }),
     stopAutomaticExtraction: jest.fn(async () => {}),
     suspendAutomaticExtraction: jest.fn(async () => {}),
     getExtractionHistory: jest.fn(async () => []),
@@ -1684,6 +1736,65 @@ const connectedExtractionDevices: SessionSnapshot["devices"] = [
   },
 ]
 
+const profileExtractionDevices: SessionSnapshot["devices"] = [
+  {
+    id: "machine",
+    name: "Machine",
+    model: "PCM03SMAX",
+    category: "machine",
+    registered: true,
+    selected: true,
+    state: "ready",
+    operation: "idle",
+    temperatureUnit: "fahrenheit",
+    temperatureSettings: {
+      kind: "temperatureSettings",
+      minWire: 100,
+      maxWire: 200,
+      presetWire: 176,
+      raw: new Uint8Array(),
+    },
+    workParameters: {
+      kind: "workParameters",
+      pressure: { min: 1, max: 9, value: 5 },
+      soaking: { min: 0, max: 10, value: 2 },
+      standstill: { min: 0, max: 10, value: 3 },
+      extraction: { min: 10, max: 250, value: 50 },
+      extended: true,
+      raw: new Uint8Array(),
+    },
+    presets: [
+      {
+        id: "morning",
+        createdAt: new Date().toISOString(),
+        name: "Morning",
+        wire: 196,
+        unit: "celsius",
+        parameters: { pressure: 7, soaking: 1, standstill: 2, extraction: 180 },
+      },
+    ],
+    lastKnown: {
+      automaticExtractionProfile: {
+        presetId: "last-shot",
+        name: "Last shot",
+        wire: 199,
+        unit: "celsius",
+        parameters: { pressure: 8, soaking: 0, standstill: 0, extraction: 200 },
+      },
+    },
+  },
+  {
+    id: "scale",
+    name: "Scale",
+    model: "BASIC3",
+    category: "scale",
+    registered: true,
+    selected: true,
+    state: "ready",
+    weightGrams: 0,
+  },
+]
+
 test("tapping a scale weight between 10 and 22 g saves it as the automatic extraction dose", async () => {
   const bridge = nativeSession({
     devices: connectedExtractionDevices.map((device) =>
@@ -1824,6 +1935,255 @@ test("the automatic extraction tab starts with selected equipment and preserves 
   expect(bridge.session.stopAutomaticExtraction).not.toHaveBeenCalled()
 })
 
+test("automatic extraction loads the last preset profile and shows live progress in a modal", async () => {
+  const bridge = nativeSession({ devices: profileExtractionDevices })
+  const view = show(bridge.session)
+  await act(async () => {})
+  fireEvent.press(view.getByRole("tab", { name: "Automatic extraction" }))
+  await view.findByText("Target yield (g)")
+  expect(view.getByTestId("automatic-recipe-temperature").props.children).toBe("93°C")
+  expect(view.getByTestId("automatic-recipe-pressure").props.children).toBe("8")
+  expect(view.getByTestId("automatic-recipe-time").props.children).toBe("200 s")
+  fireEvent.press(view.getByLabelText("Automatic extraction menu"))
+  expect(view.queryByRole("button", { name: "Extraction settings" })).toBeNull()
+  fireEvent.press(view.getByRole("button", { name: "Load preset" }))
+  fireEvent.press(await view.findByRole("button", { name: "Load preset: Morning" }))
+  await waitFor(() =>
+    expect(bridge.session.selectAutomaticExtractionPreset).toHaveBeenCalledWith(
+      "machine",
+      "morning",
+    ),
+  )
+  expect(view.getByTestId("automatic-recipe-temperature").props.children).toBe("91°C")
+  expect(view.getByTestId("automatic-recipe-pressure").props.children).toBe("7")
+  expect(view.getByTestId("automatic-recipe-time").props.children).toBe("180 s")
+  expect(bridge.session.applyPreset).not.toHaveBeenCalled()
+  await waitFor(() =>
+    expect(
+      view.getByRole("button", { name: "Start extraction" }).props.accessibilityState.disabled,
+    ).toBe(false),
+  )
+  fireEvent.press(view.getByRole("button", { name: "Start extraction" }))
+  await waitFor(() =>
+    expect(bridge.session.startAutomaticExtraction).toHaveBeenCalledWith(
+      expect.objectContaining({
+        machineId: "machine",
+        profile: expect.objectContaining({
+          presetId: "morning",
+          name: "Morning",
+          parameters: { pressure: 7, soaking: 1, standstill: 2, extraction: 180 },
+        }),
+      }),
+    ),
+  )
+  const shot: ExtractionSummary = {
+    id: "profile-live",
+    machineId: "machine",
+    scaleId: "scale",
+    machineModel: "PCM03SMAX",
+    scaleModel: "BASIC3",
+    doseGrams: 18,
+    targetGrams: 36,
+    mode: "hotExtraction",
+    startedAt: new Date().toISOString(),
+    phase: "preparing",
+    durationMs: 0,
+    weightGrams: 0,
+    controlFlow: null,
+    predictedFinalGrams: null,
+    stopConfirmed: false,
+    model: exampleExtraction().summary.model,
+    modelKey: "test",
+    learningApplied: false,
+    sampleCount: 0,
+  }
+  bridge.emit({ automaticExtraction: shot, automaticExtractionSamples: [] })
+  expect(await view.findByText("Extraction progress")).toBeTruthy()
+  expect(view.queryByText("Applied extraction settings")).toBeNull()
+  expect(view.getByText("Taring scale and checking zero…")).toBeTruthy()
+  bridge.emit({ automaticExtraction: { ...shot, phase: "completed" } })
+  await waitFor(() => expect(view.queryByText("Extraction progress")).toBeNull())
+})
+
+test("automatic extraction edits its phone-side profile without writing the machine", async () => {
+  const bridge = nativeSession({ devices: profileExtractionDevices })
+  const view = show(bridge.session)
+  await act(async () => {})
+  fireEvent.press(view.getByRole("tab", { name: "Automatic extraction" }))
+  await view.findByText("Target yield (g)")
+  fireEvent.press(view.getByLabelText("Target temperature: 93°C"))
+  expect(await view.findByText("Automatic extraction settings")).toBeTruthy()
+  fireEvent.press(view.getByRole("button", { name: "Save" }))
+  await waitFor(() =>
+    expect(bridge.session.setAutomaticExtractionProfile).toHaveBeenCalledWith("machine", {
+      wire: 199,
+      unit: "celsius",
+      parameters: { pressure: 8, soaking: 0, standstill: 0, extraction: 200 },
+    }),
+  )
+  expect(bridge.session.setWorkParameters).not.toHaveBeenCalled()
+  expect(bridge.session.setTemperature).not.toHaveBeenCalled()
+  await waitFor(() => expect(view.queryByText("Automatic extraction settings")).toBeNull())
+})
+
+test("automatic extraction captures the current settings on first use", async () => {
+  const [machine, scale] = profileExtractionDevices
+  const bridge = nativeSession({
+    devices: [
+      {
+        ...machine,
+        automaticExtractionProfile: undefined,
+        lastKnown: undefined,
+      },
+      scale,
+    ],
+  })
+  const view = show(bridge.session)
+  await act(async () => {})
+  fireEvent.press(view.getByRole("tab", { name: "Automatic extraction" }))
+  await view.findByText("Target yield (g)")
+  await waitFor(() =>
+    expect(bridge.session.ensureAutomaticExtractionProfile).toHaveBeenCalledWith("machine"),
+  )
+  expect(view.getByTestId("automatic-recipe-temperature").props.children).toBe("176°F")
+  expect(view.getByTestId("automatic-recipe-pressure").props.children).toBe("5")
+  expect(view.getByTestId("automatic-recipe-time").props.children).toBe("50 s")
+})
+
+test("a dev app starts automatic extraction without a scale", async () => {
+  const bridge = nativeSession({
+    devMode: true,
+    devices: [profileExtractionDevices[0]],
+  })
+  const view = show(bridge.session)
+  await act(async () => {})
+  fireEvent.press(view.getByRole("tab", { name: "Automatic extraction" }))
+  await view.findByText("Target yield (g)")
+  expect(view.queryByTestId("automatic-connection-placeholder")).toBeNull()
+  expect(view.getByTestId("dev-badge")).toBeTruthy()
+  expect(view.queryByText(/Connect a machine and scale/)).toBeNull()
+  await waitFor(() =>
+    expect(
+      view.getByRole("button", { name: "Start extraction" }).props.accessibilityState.disabled,
+    ).toBe(false),
+  )
+  fireEvent.press(view.getByRole("button", { name: "Start extraction" }))
+  await waitFor(() =>
+    expect(bridge.session.startAutomaticExtraction).toHaveBeenCalledWith(
+      expect.objectContaining({
+        machineId: "machine",
+        scaleId: "dev-simulation",
+        scaleModel: "BASIC3",
+      }),
+    ),
+  )
+})
+
+test("a dev app starts automatic extraction without any connected device", async () => {
+  const bridge = nativeSession({ devMode: true, devices: [] })
+  const view = show(bridge.session)
+  await act(async () => {})
+  fireEvent.press(view.getByRole("tab", { name: "Automatic extraction" }))
+  await view.findByText("Target yield (g)")
+  expect(view.queryByTestId("automatic-connection-placeholder")).toBeNull()
+  expect(view.getByTestId("automatic-recipe-temperature").props.children).toBe("93°C")
+  expect(view.getByTestId("automatic-recipe-pressure").props.children).toBe("8")
+  expect(view.getByTestId("automatic-recipe-time").props.children).toBe("200 s")
+  expect(view.getByTestId("dev-badge")).toBeTruthy()
+  expect(view.queryByText(/Connect a machine and scale/)).toBeNull()
+  await waitFor(() =>
+    expect(
+      view.getByRole("button", { name: "Start extraction" }).props.accessibilityState.disabled,
+    ).toBe(false),
+  )
+  fireEvent.press(view.getByRole("button", { name: "Start extraction" }))
+  await waitFor(() =>
+    expect(bridge.session.startAutomaticExtraction).toHaveBeenCalledWith(
+      expect.objectContaining({
+        machineId: "dev-machine",
+        scaleId: "dev-simulation",
+        machineModel: "PCM03SMAX",
+        scaleModel: "BASIC3",
+        profile: expect.objectContaining({
+          wire: 199,
+          unit: "celsius",
+          parameters: { pressure: 8, soaking: 0, standstill: 0, extraction: 200 },
+        }),
+      }),
+    ),
+  )
+})
+
+test("a release app does not show the Dev badge", async () => {
+  const bridge = nativeSession()
+  const view = show(bridge.session)
+  await act(async () => {})
+  expect(view.queryByTestId("dev-badge")).toBeNull()
+})
+
+test("a release app without a stored profile shows no dev default settings", async () => {
+  const bridge = nativeSession({ devices: connectedExtractionDevices })
+  const view = show(bridge.session)
+  await act(async () => {})
+  fireEvent.press(view.getByRole("tab", { name: "Automatic extraction" }))
+  await view.findByText("Target yield (g)")
+  expect(view.getByTestId("automatic-recipe-temperature").props.children).toBe("—")
+  expect(view.getByTestId("automatic-recipe-pressure").props.children).toBe("—")
+  expect(view.getByTestId("automatic-recipe-time").props.children).toBe("—")
+  expect(view.queryByText("Dev default settings")).toBeNull()
+  fireEvent.press(view.getByLabelText("Target temperature: —"))
+  expect(view.queryByText("Automatic extraction settings")).toBeNull()
+})
+
+test("a dev simulation updates the scale reading from the synthetic yield", async () => {
+  const shot: ExtractionSummary = {
+    id: "dev-live",
+    machineId: "dev-machine",
+    scaleId: "dev-simulation",
+    machineModel: "PCM03SMAX",
+    scaleModel: "BASIC3",
+    doseGrams: 18,
+    targetGrams: 36,
+    mode: "onlyExtraction",
+    startedAt: new Date().toISOString(),
+    phase: "extracting",
+    durationMs: 1000,
+    weightGrams: 3.2,
+    controlFlow: 2.4,
+    predictedFinalGrams: 7.6,
+    stopConfirmed: false,
+    model: exampleExtraction().summary.model,
+    modelKey: "test",
+    learningApplied: false,
+    sampleCount: 2,
+  }
+  const bridge = nativeSession({
+    devMode: true,
+    devices: [],
+    automaticExtraction: shot,
+    automaticExtractionSamples: [],
+  })
+  const view = show(bridge.session)
+  await act(async () => {})
+  fireEvent.press(view.getByRole("tab", { name: "Automatic extraction" }))
+  await act(async () => {})
+  expect(view.getByText("Extraction progress")).toBeTruthy()
+  expect(view.getByTestId("automatic-yield").props.children).toBe("3.2 g")
+  fireEvent.press(view.getByTestId("sheet-scrim"))
+  expect(view.getByText("Extraction progress")).toBeTruthy()
+  bridge.emit({
+    automaticExtraction: { ...shot, durationMs: 1400, weightGrams: 4.1, controlFlow: 2.8 },
+  })
+  expect(view.getByTestId("automatic-yield").props.children).toBe("4.1 g")
+  expect(view.getByTestId("automatic-flow").props.children).toBe("2.8 g/s")
+  bridge.emit({
+    automaticExtraction: { ...shot, phase: "completed", weightGrams: 36, finalGrams: 36 },
+  })
+  await act(async () => {})
+  fireEvent.press(view.getByRole("button", { name: "Back to setup" }))
+  expect(view.getByLabelText("Scale: 0.0 g")).toBeTruthy()
+})
+
 test("leaving the foreground requests a stop through the session controller", async () => {
   const bridge = nativeSession()
   const view = show(bridge.session)
@@ -1876,7 +2236,10 @@ test("automatic extraction renders live yield, flow and curves without waiting f
   await act(async () => {})
   bridge.emit({ automaticExtraction: { ...shot, phase: "measuring" } })
   expect(view.getByText("Measuring communication response…")).toBeTruthy()
-  expect(view.queryByText("Start extraction")).toBeNull()
+  expect(
+    view.getByTestId("automatic-start", { includeHiddenElements: true }).props.accessibilityState
+      .disabled,
+  ).toBe(true)
   bridge.emit({ automaticExtraction: { ...shot, phase: "fault", reason: "preflightFailed" } })
   expect(view.getByText("Communication check failed. Extraction was not started.")).toBeTruthy()
   bridge.emit({ automaticExtraction: shot })
@@ -1957,11 +2320,14 @@ test("completed extraction keeps its live graph until Back to setup is pressed",
   })
   await act(async () => {})
   expect(view.getByLabelText("Yield and Flow graph")).toBe(graph)
-  expect(view.getByText("36.0 g")).toBeTruthy()
+  expect(view.getByTestId("automatic-yield").props.children).toBe("36.0 g")
   expect(view.getByText("0.0 g/s")).toBeTruthy()
   expect(view.getByText("Complete")).toBeTruthy()
-  expect(view.queryByText("Dose (g)")).toBeNull()
-  expect(view.queryByText("Start extraction")).toBeNull()
+  expect(view.getByText("Extraction result")).toBeTruthy()
+  expect(view.getByLabelText("Used for learning")).toBeTruthy()
+  expect(view.getByText("Extraction error")).toBeTruthy()
+  expect(view.getByText("Dose / target")).toBeTruthy()
+  expect(view.getByText("Predicted final")).toBeTruthy()
   fireEvent.press(view.getByRole("button", { name: "Back to setup" }))
   expect(view.getByText("Dose (g)")).toBeTruthy()
   expect(view.getByText("Target yield (g)")).toBeTruthy()
@@ -1979,7 +2345,10 @@ test("completed extraction keeps its live graph until Back to setup is pressed",
   })
   await act(async () => {})
   expect(view.getByLabelText("Yield and Flow graph")).toBeTruthy()
-  expect(view.queryByText("Dose (g)")).toBeNull()
+  expect(
+    view.getByTestId("automatic-start", { includeHiddenElements: true }).props.accessibilityState
+      .disabled,
+  ).toBe(true)
 })
 
 test("extraction history opens from the header into a modal with a synthetic example and detail graph", async () => {

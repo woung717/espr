@@ -11,19 +11,21 @@ export function MachinePresetList({
   presets,
   t,
   disabled,
+  hint,
   onApply,
   onRemove,
 }: {
   presets: MachinePreset[]
   t: ControlProps["t"]
   disabled: boolean
+  hint?: string
   onApply: (presetId: string) => void
   onRemove: (presetId: string) => void
 }) {
   const { colors } = useAppTheme().theme
   return (
     <View style={styles.list}>
-      <Text text={t.presetHint} size="xs" style={{ color: colors.textDim }} />
+      <Text text={hint ?? t.presetHint} size="xs" style={{ color: colors.textDim }} />
       {!presets.length && <Text text={t.noPresets} />}
       {[...presets]
         .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))

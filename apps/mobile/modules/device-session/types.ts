@@ -10,6 +10,7 @@ import type {
 import type { SessionErrorCode } from "../../app/services/devices/SessionFailure"
 import type {
   ExtractionConfig,
+  ExtractionProfile,
   ExtractionRecord,
   ExtractionSummary,
   ExtractionSample,
@@ -45,6 +46,7 @@ export interface DeviceRecord {
   workParameters?: WorkParameterSettings | null
   temperatureSettings?: TemperatureSettings | null
   temperatureUnit?: TemperatureUnit
+  automaticExtractionProfile?: ExtractionProfile | null
   preheatTemperature?: PreheatTemperature | null
   preheating?: boolean
   preheatFailed?: boolean
@@ -86,6 +88,7 @@ export type LastKnownValues = Pick<
   | "machineError"
   | "temperatureSettings"
   | "workParameters"
+  | "automaticExtractionProfile"
   | "appointment"
   | "clockSyncedAt"
   | "unit"
@@ -102,6 +105,8 @@ export interface Candidate {
 export interface SessionSnapshot {
   automaticExtraction?: ExtractionSummary
   automaticExtractionSamples?: ExtractionSample[]
+  /** Development builds may simulate automatic extraction without a scale. */
+  devMode: boolean
 
   scanning: boolean
   bluetoothState: "poweredOn" | "poweredOff" | "unauthorized" | "unsupported" | "unknown"
@@ -115,6 +120,9 @@ export interface DeviceSession {
   deleteExtractionRecord(id: string): Promise<void>
   retrainExtractionModels(): Promise<ModelRebuildResult>
   startAutomaticExtraction(config: ExtractionConfig): Promise<void>
+  selectAutomaticExtractionPreset(id: string, presetId: string): Promise<void>
+  setAutomaticExtractionProfile(id: string, profile: ExtractionProfile): Promise<void>
+  ensureAutomaticExtractionProfile(id: string): Promise<void>
   stopAutomaticExtraction(): Promise<void>
   suspendAutomaticExtraction(): Promise<void>
   getExtractionHistory(): Promise<ExtractionSummary[]>

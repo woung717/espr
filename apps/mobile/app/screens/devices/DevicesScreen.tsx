@@ -239,6 +239,7 @@ const ko: typeof en = {
   },
 }
 const empty: SessionSnapshot = {
+  devMode: false,
   scanning: false,
   bluetoothState: "unknown",
   candidates: [],
@@ -700,6 +701,14 @@ export function DevicesScreen({ session = deviceSession }: { session?: DeviceSes
               <Feather name="coffee" size={18} color={colors.machineText} />
             </View>
             <Text text="ESPR" weight="bold" style={[styles.brandText, textStyle]} />
+            {state.devMode && (
+              <View
+                testID="dev-badge"
+                style={[styles.devBadge, { backgroundColor: colors.tintInactive }]}
+              >
+                <Text text="Dev" size="xxs" weight="semiBold" style={{ color: colors.tint }} />
+              </View>
+            )}
           </View>
           <View style={styles.headerActions}>
             <Pressable
@@ -984,6 +993,13 @@ const styles = StyleSheet.create({
     width: "100%",
   },
   currentTemperature: { alignItems: "center", flex: 1, flexDirection: "row", gap: 10, minWidth: 0 },
+  devBadge: {
+    alignItems: "center",
+    borderRadius: 6,
+    justifyContent: "center",
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+  },
   fill: { flex: 1 },
   header: { alignItems: "center", flexDirection: "row", flexShrink: 1, gap: 9 },
   headerActions: { alignItems: "center", flexDirection: "row", gap: 8 },
