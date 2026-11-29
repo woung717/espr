@@ -227,10 +227,15 @@ export function AutomaticExtractionPanel({
       ensuredProfile.current = undefined
     })
   }, [currentWork, localProfile, machine, session, settingsEditable, storedProfile, targetWire])
+  // The setup stays visible while a connected device is busy. Readiness is a
+  // separate gate for the start button, so temporary command writes and a
+  // running shot never look like a lost Bluetooth connection.
+  const machineConnected = !!machine && machine.state === "ready" && !machine.initializing
+  const scaleConnected = !!scale && scale.state === "ready" && !scale.initializing
   const connected =
     !!session &&
     (devMode || state.bluetoothState === "poweredOn") &&
-    (devMode || (machineReady && scaleReady))
+    (devMode || (machineConnected && scaleConnected))
   const setupContent = connected
   const ready =
     connected &&

@@ -1886,6 +1886,31 @@ test("automatic extraction responds to connection changes without losing the ent
   fireEvent.changeText(view.getByDisplayValue("20"), "18")
 })
 
+test.each(["commandPending", "running"] as const)(
+  "automatic setup stays visible while the connected machine is busy (%s)",
+  async (busy) => {
+    const bridge = nativeSession({ devices: connectedExtractionDevices })
+    const view = show(bridge.session)
+    await loaded(bridge)
+    fireEvent.press(view.getByRole("tab", { name: "Automatic extraction" }))
+    await view.findByText("Dose (g)")
+    bridge.emit({
+      devices: connectedExtractionDevices.map((device) =>
+        device.category === "machine"
+          ? busy === "commandPending"
+            ? { ...device, commandPending: true }
+            : { ...device, operation: "running" as const }
+          : device,
+      ),
+    })
+    expect(view.queryByTestId("automatic-connection-placeholder")).toBeNull()
+    expect(view.getByText("Dose (g)")).toBeTruthy()
+    expect(
+      view.getByRole("button", { name: "Start extraction" }).props.accessibilityState.disabled,
+    ).toBe(true)
+  },
+)
+
 test("the automatic extraction tab starts with selected equipment and preserves the equipment tab", async () => {
   const bridge = nativeSession({
     devices: [
