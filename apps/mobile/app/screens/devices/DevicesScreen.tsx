@@ -19,6 +19,8 @@ import { Button } from "@/components/Button"
 import { DeviceImage } from "@/components/DeviceImage"
 import { TemperatureGauge } from "@/components/TemperatureGauge"
 import { Text } from "@/components/Text"
+import type { Translations } from "@/i18n"
+import { translationsFor } from "@/i18n"
 import { sessionErrorCode } from "@/services/devices/SessionFailure"
 import { useAppTheme } from "@/theme/context"
 import { requestPermissions } from "@/utils/requestBluetoothPermissions"
@@ -68,176 +70,6 @@ function batteryIcon(percent: number | null | undefined, charging: boolean) {
   return (charging ? chargingBatteryIcons : batteryIcons)[level]
 }
 
-const en = {
-  equipmentTab: "Equipment",
-  automaticTab: "Automatic extraction",
-  intro: "Register an espresso machine or scale to get started.",
-  machine: "Espresso machine",
-  scale: "Scale",
-  addMachine: "Add Espresso Machine",
-  addScale: "Add Scale",
-  scan: "Find nearby devices",
-  scanning: "Searching…",
-  stopScan: "Stop searching",
-  none: "No devices found yet. Turn on your equipment, keep it nearby, and try again.",
-  select: "The model will be detected after connecting.",
-  save: "Connect and register",
-  connect: "Connect",
-  ready: "Connected",
-  disconnected: "Disconnected",
-  connecting: "Connecting…",
-  pairing: "Complete system pairing…",
-  verifying: "Checking model and settings…",
-  failed: "Connection failed",
-  waiting: "Waiting for device data",
-  missing: "No device registered",
-  notReady: "Bluetooth is not ready",
-  settings: "Open settings",
-  machineSettings: "Extraction settings",
-  loadPreset: "Load preset",
-  appointment: "Extraction schedule",
-  menu: "Device menu",
-  collapse: "Collapse card",
-  expand: "Expand card",
-  disconnect: "Disconnect",
-  remove: "Unregister",
-  cancel: "Cancel",
-  native: "Install the iOS or Android development build to use Bluetooth.",
-  back: "Back to home",
-  language: "Language",
-  theme: "Appearance",
-  system: "System",
-  light: "Light",
-  dark: "Dark",
-  temperature: "Temperature",
-  currentTemperature: "Current temperature",
-  targetTemperature: "Target temperature",
-  weight: "Weight",
-  timer: "Scale timer",
-  appTimer: "App timer",
-  battery: "Battery",
-  charging: "Charging",
-  charged: "Fully charged",
-  machineErrors: [
-    "Normal",
-    "Dry heating",
-    "Battery overheating",
-    "Heating circuit fault",
-    "Low battery during heating",
-    "Low battery",
-  ],
-  overload: "Scale overload report",
-  notAvailable: "Not available",
-  errors: {
-    operationActive: "Stop the machine and confirm its state before changing equipment.",
-    stopUnconfirmed: "Stop is unconfirmed. Check the machine directly and reconnect.",
-    operationUnconfirmed: "The machine has not confirmed the operation. Read its state.",
-    invalidSetting: "Enter a valid value within the device range.",
-    unauthorized: "Allow Bluetooth permissions in Settings, then try again.",
-    poweredOff: "Turn on Bluetooth and try again.",
-    unknown: "Bluetooth is initializing. Please try again.",
-    unsupported: "Bluetooth LE is not supported on this device.",
-    modelMismatch: "The device model could not be verified. Check the connection and retry.",
-    pairingFailed: "Pairing did not complete. Confirm the system prompt and retry.",
-    timeout: "The device did not respond in time. Keep it nearby and retry.",
-    invalidData: "The device returned invalid information. Reconnect and retry.",
-    unknownUnit: "The scale returned an unknown unit. Check the scale settings and retry.",
-    gattUnavailable: "The required Bluetooth services are unavailable. Reconnect and retry.",
-    storageFailed: "Device registration could not be saved. Please retry.",
-    scanFailed: "Search failed. Check Bluetooth permissions and try again.",
-    categoryBusy: "A device of this type is already connected.",
-    alreadyRegistered: "This device is already connected.",
-    deviceUnavailable: "The device is unavailable. Search again with the device nearby.",
-    connectionFailed: "Connection failed. Close other apps using this device and retry.",
-    unsupportedModel: "This model is not supported in the current app.",
-    unexpected: "Something went wrong. Check Bluetooth and try again.",
-  },
-}
-const ko: typeof en = {
-  equipmentTab: "기기",
-  automaticTab: "자동 추출",
-  intro: "에스프레소 머신이나 저울을 등록하고 시작하세요.",
-  machine: "에스프레소 머신",
-  scale: "저울",
-  addMachine: "에스프레소 머신 추가",
-  addScale: "저울 추가",
-  scan: "주변 기기 검색",
-  scanning: "검색 중…",
-  stopScan: "검색 중지",
-  none: "아직 발견한 기기가 없습니다. 기기 전원을 켜고 가까이에서 다시 검색하세요.",
-  select: "연결 후 기기에서 모델을 자동으로 확인합니다.",
-  save: "연결하고 등록",
-  connect: "연결",
-  ready: "연결됨",
-  disconnected: "연결 끊김",
-  connecting: "연결 중…",
-  pairing: "시스템 페어링을 완료하세요…",
-  verifying: "모델과 설정 확인 중…",
-  failed: "연결 실패",
-  waiting: "기기 데이터를 기다리는 중",
-  missing: "등록된 기기 없음",
-  notReady: "Bluetooth가 준비되지 않았습니다",
-  settings: "설정 열기",
-  machineSettings: "추출 설정",
-  loadPreset: "프리셋 불러오기",
-  appointment: "추출 예약",
-  menu: "기기 메뉴",
-  collapse: "카드 접기",
-  expand: "카드 펼치기",
-  disconnect: "연결 끊기",
-  remove: "등록 해제",
-  cancel: "취소",
-  native: "Bluetooth를 사용하려면 iOS 또는 Android 개발 빌드를 설치하세요.",
-  back: "홈으로 돌아가기",
-  language: "언어",
-  theme: "테마",
-  system: "기기 설정",
-  light: "라이트",
-  dark: "다크",
-  temperature: "온도",
-  currentTemperature: "현재 온도",
-  targetTemperature: "목표 온도",
-  weight: "무게",
-  timer: "저울 타이머",
-  appTimer: "앱 타이머",
-  battery: "배터리",
-  charging: "충전 중",
-  charged: "충전 완료",
-  machineErrors: [
-    "정상",
-    "물 부족 가열",
-    "배터리 과열",
-    "가열 회로 이상",
-    "가열 중 배터리 부족",
-    "배터리 부족",
-  ],
-  overload: "저울 과부하 보고",
-  notAvailable: "정보 없음",
-  errors: {
-    operationActive: "머신을 정지하고 상태를 확인한 뒤 기기를 변경하세요.",
-    stopUnconfirmed: "정지가 확인되지 않았습니다. 기기를 직접 확인하고 다시 연결하세요.",
-    operationUnconfirmed: "기기가 작동을 확인하지 않았습니다. 상태를 다시 읽으세요.",
-    invalidSetting: "기기 범위 안의 올바른 값을 입력하세요.",
-    unauthorized: "설정에서 Bluetooth 권한을 허용한 뒤 다시 시도하세요.",
-    poweredOff: "Bluetooth를 켜고 다시 시도하세요.",
-    unknown: "Bluetooth를 준비하고 있습니다. 잠시 후 다시 시도하세요.",
-    unsupported: "이 기기는 Bluetooth LE를 지원하지 않습니다.",
-    modelMismatch: "기기 모델을 확인하지 못했습니다. 연결을 확인하고 다시 시도하세요.",
-    pairingFailed: "페어링을 완료하지 못했습니다. 시스템 요청을 확인하고 다시 시도하세요.",
-    timeout: "기기가 제시간에 응답하지 않았습니다. 가까이에서 다시 시도하세요.",
-    invalidData: "기기 정보가 올바르지 않습니다. 다시 연결해 주세요.",
-    unknownUnit: "저울 단위를 확인할 수 없습니다. 저울 설정을 확인하고 다시 시도하세요.",
-    gattUnavailable: "필요한 Bluetooth 서비스를 찾지 못했습니다. 다시 연결하세요.",
-    storageFailed: "등록 정보를 저장하지 못했습니다. 다시 시도하세요.",
-    scanFailed: "검색에 실패했습니다. Bluetooth 권한을 확인하고 다시 시도하세요.",
-    categoryBusy: "같은 종류의 기기가 이미 연결되어 있습니다.",
-    alreadyRegistered: "이미 연결된 기기입니다.",
-    deviceUnavailable: "기기를 찾을 수 없습니다. 가까이에서 다시 검색하세요.",
-    connectionFailed: "연결에 실패했습니다. 이 기기를 사용하는 다른 앱을 닫고 다시 시도하세요.",
-    unsupportedModel: "현재 앱에서 지원하지 않는 모델입니다.",
-    unexpected: "문제가 발생했습니다. Bluetooth를 확인하고 다시 시도하세요.",
-  },
-}
 const empty: SessionSnapshot = {
   devMode: false,
   scanning: false,
@@ -252,6 +84,7 @@ const RegisteredCard = memo(function RegisteredCard({
   session,
   busy,
   t,
+  korean,
   onConnect,
   locked,
   onUnregister,
@@ -261,7 +94,8 @@ const RegisteredCard = memo(function RegisteredCard({
   device: DeviceRecord
   session: DeviceSession | null
   busy: boolean
-  t: typeof en
+  t: Translations["devices"]
+  korean: boolean
   locked: boolean
   onConnect: (device: DeviceRecord) => void
   onUnregister: (device: DeviceRecord) => void
@@ -517,7 +351,7 @@ const RegisteredCard = memo(function RegisteredCard({
           <EquipmentControls
             device={device}
             session={session}
-            korean={t === ko}
+            korean={korean}
             locked={locked}
             settingsOpen={settingsOpen}
             temperatureOnly={temperatureOnly}
@@ -540,10 +374,13 @@ export function DevicesScreen({ session = deviceSession }: { session?: DeviceSes
   const [themePreference] = useMMKVString("ignite.themeScheme", storage)
   // Resolved once per language change: getLocales() is a synchronous native call
   // and this screen re-renders at the scale's measurement rate.
-  const t = useMemo(
-    () => ((language ?? getLocales()[0]?.languageCode) === "ko" ? ko : en),
-    [language],
-  )
+  const { t, korean } = useMemo(() => {
+    const resolvedLanguage = language ?? getLocales()[0]?.languageCode
+    return {
+      t: translationsFor(resolvedLanguage).devices,
+      korean: resolvedLanguage?.split("-")[0] === "ko",
+    }
+  }, [language])
   const [state, setState] = useState(empty)
   const [tab, setTab] = useState<"equipment" | "automatic">("equipment")
   const [adding, setAdding] = useState<"machine" | "scale" | null>(null)
@@ -765,7 +602,7 @@ export function DevicesScreen({ session = deviceSession }: { session?: DeviceSes
           <AutomaticExtractionPanel
             session={session}
             state={state}
-            korean={t === ko}
+            korean={korean}
             onConnect={() => setTab("equipment")}
             title={t.automaticTab}
             titleStyle={styles.screenTitle}
@@ -839,6 +676,7 @@ export function DevicesScreen({ session = deviceSession }: { session?: DeviceSes
                   session={session}
                   busy={["connecting", "pairing", "verifying"].includes(device.state)}
                   t={t}
+                  korean={korean}
                   onConnect={connect}
                   onUnregister={unregister}
                   onDisconnect={disconnect}

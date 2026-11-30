@@ -15,6 +15,7 @@ import { useMMKVBoolean } from "react-native-mmkv"
 import { AppSheet } from "@/components/AppSheet"
 import { Button } from "@/components/Button"
 import { Text } from "@/components/Text"
+import { translationsFor } from "@/i18n"
 import { exampleExtraction } from "@/services/extraction/exampleExtraction"
 import { extractionTimeline } from "@/services/extraction/extractionTimeline"
 import type { ExtractionRecord, ExtractionSummary } from "@/services/extraction/types"
@@ -23,7 +24,6 @@ import { storage } from "@/utils/storage"
 
 import { BrewingCurve } from "./BrewingCurve"
 import { chartTime } from "./chartGeometry"
-import { extractionLabels } from "./extractionLabels"
 import type { DeviceSession } from "../../../modules/device-session/types"
 
 const example = exampleExtraction()
@@ -58,7 +58,8 @@ export function ExtractionHistoryModal({
   onClose(): void
 }) {
   const { colors } = useAppTheme().theme
-  const common = korean ? extractionLabels.ko : extractionLabels.en
+  const translations = translationsFor(korean ? "ko" : "en")
+  const common = translations.extraction
   const [history, setHistory] = useState<ExtractionSummary[]>([])
   const [selected, setSelected] = useState<ExtractionSummary>()
   const [record, setRecord] = useState<ExtractionRecord>()
@@ -77,67 +78,7 @@ export function ExtractionHistoryModal({
     [],
   )
   const [hideExample, setHideExample] = useMMKVBoolean("espr.extraction.hideExample.v1", storage)
-  const t = korean
-    ? {
-        title: "추출 기록",
-        includeInRetraining: "재학습에 포함",
-        inclusionEnabled: "다음 재학습부터 포함됩니다.",
-        inclusionDisabled: "다음 재학습부터 제외됩니다.",
-        deleteRecord: "기록 삭제",
-        deleteTitle: "추출 기록을 삭제할까요?",
-        deleteBody:
-          "삭제한 기록은 복구할 수 없습니다. 현재 모델은 유지되며, 재학습하면 남은 기록만 반영됩니다.",
-        cancel: "취소",
-        train: "모델 재학습",
-        training: "학습 중…",
-        mutationFailed: "작업을 완료하지 못했습니다. 다시 시도하세요.",
-        updated: (shots: number) => `모델 갱신 완료 · 기록 ${shots}개`,
-        back: "기록 목록으로",
-        example: "예시 기록",
-        loadFailed: "기록을 불러오지 못했습니다.",
-        retry: "다시 시도",
-        dose: "투입량",
-        target: "목표",
-        final: "최종 추출량",
-        error: "목표 오차",
-        time: "추출 시간",
-        trained: "학습 반영",
-        included: "재학습 포함",
-        excluded: "학습 제외",
-        complete: "완료",
-        interrupted: "중단됨",
-        progress: "진행 중",
-      }
-    : {
-        title: "Extraction history",
-        includeInRetraining: "Include in retraining",
-        inclusionEnabled: "Will be included the next time you retrain.",
-        inclusionDisabled: "Will be excluded the next time you retrain.",
-        deleteRecord: "Delete record",
-        deleteTitle: "Delete this extraction record?",
-        deleteBody:
-          "This cannot be undone. The current model is kept; retraining uses only the remaining records.",
-        cancel: "Cancel",
-        train: "Retrain model",
-        training: "Training…",
-        mutationFailed: "Unable to complete the operation. Please try again.",
-        updated: (shots: number) => `Model updated · ${shots} records`,
-        back: "Back to history",
-        example: "Example extraction",
-        loadFailed: "Unable to load the record.",
-        retry: "Retry",
-        dose: "Dose",
-        target: "Target",
-        final: "Final yield",
-        error: "Target error",
-        time: "Duration",
-        trained: "Used for learning",
-        included: "In retraining",
-        excluded: "Excluded from learning",
-        complete: "Complete",
-        interrupted: "Interrupted",
-        progress: "In progress",
-      }
+  const t = translations.extractionHistory
   useEffect(() => {
     let mounted = true
     setLoading(true)
@@ -202,7 +143,7 @@ export function ExtractionHistoryModal({
     setFeedback(undefined)
     try {
       const result = await session.retrainExtractionModels()
-      setFeedback(t.updated(result.trainedShots))
+      setFeedback(t.updated.replace("{{shots}}", String(result.trainedShots)))
       setRetry((value) => value + 1)
     } catch {
       setMutationFailed(true)
@@ -351,12 +292,7 @@ export function ExtractionHistoryModal({
           style={[styles.notice, { color: colors.error }]}
         />
       )}
-      {loading && (
-        <ActivityIndicator
-          accessibilityLabel={korean ? "기록 불러오는 중" : "Loading history"}
-          color={colors.tint}
-        />
-      )}
+      {loading && <ActivityIndicator accessibilityLabel={t.loading} color={colors.tint} />}
       {failed && (
         <View style={styles.failure}>
           <Text text={t.loadFailed} accessibilityRole="alert" />
@@ -452,6 +388,7 @@ export function ExtractionHistoryModal({
               samples={record.samples}
               stopElapsedMs={record.summary.stopElapsedMs}
               timeOriginMs={timeline?.originMs}
+              korean={korean}
             />
             <View
               style={[
@@ -459,7 +396,7 @@ export function ExtractionHistoryModal({
                 { borderColor: colors.border, backgroundColor: colors.surface },
               ]}
             >
-              <Text text={korean ? "추출 설정" : "Extraction settings"} preset="bold" size="sm" />
+              <Text text={t.settings} preset="bold" size="sm" />
               <View style={styles.metrics}>
                 <DetailMetric
                   label={t.dose}
@@ -479,18 +416,18 @@ export function ExtractionHistoryModal({
                   ]}
                 >
                   <DetailMetric
-                    label={korean ? "측정 온도" : "Measured temperature"}
+                    label={t.measuredTemperature}
                     value={`${machine.temperatureC ?? "—"} °C`}
                   />
                   <DetailMetric
-                    label={korean ? "목표 온도" : "Target temperature"}
+                    label={t.targetTemperature}
                     value={`${machine.targetTemperatureC ?? "—"} °C`}
                   />
                 </View>
               )}
               {record.summary.source?.temperatureC != null && (
                 <DetailMetric
-                  label={korean ? "기록 온도" : "Recorded temperature"}
+                  label={t.recordedTemperature}
                   value={`${record.summary.source.temperatureC} °C`}
                 />
               )}
@@ -504,13 +441,13 @@ export function ExtractionHistoryModal({
                 >
                   {machine?.pressureSetting != null && (
                     <DetailMetric
-                      label={korean ? "압력 설정" : "Pressure setting"}
+                      label={t.pressureSetting}
                       value={String(machine.pressureSetting)}
                     />
                   )}
                   {record.summary.mode != null && (
                     <DetailMetric
-                      label={korean ? "추출 모드" : "Extraction mode"}
+                      label={t.extractionMode}
                       value={record.summary.mode === "hotExtraction" ? common.heated : common.brew}
                     />
                   )}

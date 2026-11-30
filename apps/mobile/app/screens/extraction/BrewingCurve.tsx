@@ -4,6 +4,7 @@ import { Feather } from "@expo/vector-icons"
 import { SafeAreaView } from "react-native-safe-area-context"
 
 import { Text } from "@/components/Text"
+import { translationsFor } from "@/i18n"
 import type { ExtractionSample } from "@/services/extraction/types"
 import { useAppTheme } from "@/theme/context"
 
@@ -38,15 +39,18 @@ interface Props {
   samples: ExtractionSample[]
   stopElapsedMs?: number
   timeOriginMs?: number | null
+  korean?: boolean
 }
 
 /** Dual-axis brewing plot with touch inspection and a responsive fullscreen layout. */
 export const BrewingCurve = memo(function BrewingCurve(props: Props) {
   const { styles } = useChartStyle()
+  const labels = translationsFor(props.korean ? "ko" : "en").brewingCurve
   const [expanded, setExpanded] = useState(false)
   const origin = props.timeOriginMs === undefined ? 0 : props.timeOriginMs
   const plotProps = {
     samples: chartTimeline(props.samples, origin),
+    korean: props.korean,
     stopElapsedMs:
       origin == null || props.stopElapsedMs == null
         ? undefined
@@ -69,14 +73,14 @@ export const BrewingCurve = memo(function BrewingCurve(props: Props) {
       >
         <SafeAreaView style={styles.fullscreen}>
           <View style={styles.fullscreenHeader}>
-            <Text text="Brewing Data" preset="bold" style={styles.heading} />
+            <Text text={labels.title} preset="bold" style={styles.heading} />
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="Close graph"
+              accessibilityLabel={labels.closeAccessibility}
               onPress={() => setExpanded(false)}
               style={styles.close}
             >
-              <Text text="Close" size="xs" style={styles.closeText} />
+              <Text text={labels.close} size="xs" style={styles.closeText} />
             </Pressable>
           </View>
           <Plot {...plotProps} tall />
@@ -90,8 +94,10 @@ function Plot({
   stopElapsedMs,
   onExpand,
   tall = false,
+  korean = false,
 }: Props & { onExpand?(): void; tall?: boolean }) {
   const { ink, styles } = useChartStyle()
+  const labels = translationsFor(korean ? "ko" : "en").brewingCurve
   const [width, setWidth] = useState(0)
   const [showYield, setShowYield] = useState(true)
   const [showFlow, setShowFlow] = useState(true)
@@ -132,7 +138,7 @@ function Plot({
     })
   return (
     <View style={[styles.card, tall && styles.fullscreenCard]}>
-      {!tall && <Text text="Brewing Data" preset="bold" style={styles.heading} />}
+      {!tall && <Text text={labels.title} preset="bold" style={styles.heading} />}
       <View style={styles.legend}>
         {(["yield", "flow"] as const).map((kind) => {
           const visible = kind === "yield" ? showYield : showFlow
@@ -140,7 +146,7 @@ function Plot({
             <Pressable
               key={kind}
               accessibilityRole="button"
-              accessibilityLabel={kind === "yield" ? "Yield curve" : "Flow curve"}
+              accessibilityLabel={kind === "yield" ? labels.yieldCurve : labels.flowCurve}
               accessibilityState={{ selected: visible }}
               onPress={() => (kind === "yield" ? setShowYield(!showYield) : setShowFlow(!showFlow))}
               style={[
@@ -152,7 +158,7 @@ function Plot({
               ]}
             >
               <Text
-                text={kind === "yield" ? "Yield" : "Flow (yield)"}
+                text={kind === "yield" ? labels.yield : labels.flow}
                 size="xs"
                 style={{ color: colorFor(kind) }}
               />
@@ -162,7 +168,7 @@ function Plot({
         {onExpand && (
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="Expand graph"
+            accessibilityLabel={labels.expand}
             onPress={onExpand}
             style={styles.expand}
           >
@@ -175,7 +181,7 @@ function Plot({
         onLayout={(e) => setAxesHeight(e.nativeEvent.layout.height)}
       >
         <View style={[styles.axisLabels, { height }]}>
-          <Text text="g" style={[styles.axisText, styles.unit]} />
+          <Text text={labels.grams} style={[styles.axisText, styles.unit]} />
           {[1, 2, 3, 4].map((i) => (
             <Text
               key={i}
@@ -187,15 +193,15 @@ function Plot({
         <View style={styles.middle}>
           <View
             accessible
-            accessibilityLabel="Yield and Flow graph"
+            accessibilityLabel={labels.graph}
             onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
             style={[styles.plot, { height }]}
           >
             {[1, 2, 3, 4].map((i) => (
               <View key={i} style={[styles.grid, { top: (height * i) / 5 }]} />
             ))}
-            <View accessibilityLabel="yield curve" pointerEvents="none" />
-            <View accessibilityLabel="flow curve" pointerEvents="none" />
+            <View accessibilityLabel={labels.yieldCurveMarker} pointerEvents="none" />
+            <View accessibilityLabel={labels.flowCurveMarker} pointerEvents="none" />
             <CurveLines
               samples={selected}
               width={width}
@@ -215,7 +221,7 @@ function Plot({
             )}
             <View
               accessible
-              accessibilityLabel="Inspect graph"
+              accessibilityLabel={labels.inspect}
               onStartShouldSetResponder={() => true}
               onResponderGrant={(e) => inspect(e.nativeEvent.locationX)}
               onResponderMove={(e) => inspect(e.nativeEvent.locationX)}
@@ -236,7 +242,7 @@ function Plot({
                   />
                 ))}
                 <View
-                  accessibilityLabel="Graph data tooltip"
+                  accessibilityLabel={labels.tooltip}
                   onLayout={(e) => setBubbleHeight(e.nativeEvent.layout.height)}
                   style={[
                     styles.tooltip,
@@ -250,11 +256,11 @@ function Plot({
                 >
                   <Text text={chartTime(focused.elapsedMs)} style={styles.tooltipTime} />
                   <Text
-                    text={`Yield  ${focused.weightGrams.toFixed(1)} g`}
+                    text={`${labels.yield}  ${focused.weightGrams.toFixed(1)} ${labels.grams}`}
                     style={[styles.tooltipValue, { color: ink.yield }]}
                   />
                   <Text
-                    text={`Flow  ${focused.flowGramsPerSecond?.toFixed(1) ?? "—"} g/s`}
+                    text={`${labels.flowShort}  ${focused.flowGramsPerSecond?.toFixed(1) ?? "—"} ${labels.flowUnit}`}
                     style={[styles.tooltipValue, { color: ink.flow }]}
                   />
                   <View
@@ -277,7 +283,7 @@ function Plot({
           </View>
         </View>
         <View style={[styles.axisLabels, { height }]}>
-          <Text text="g/s" style={[styles.axisText, styles.unit]} />
+          <Text text={labels.flowUnit} style={[styles.axisText, styles.unit]} />
           {[1, 2, 3, 4].map((i) => (
             <Text
               key={i}

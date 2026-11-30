@@ -8,6 +8,8 @@ import "intl-pluralrules"
 import en, { Translations } from "./en"
 import ko from "./ko"
 
+export type { Translations }
+
 const fallbackLocale = "en-US"
 
 const systemLocales = Localization.getLocales()
@@ -58,6 +60,16 @@ export const initI18n = async () => {
  */
 
 export type TxKeyPath = RecursiveKeyOf<Translations>
+
+/**
+ * Returns the full label tree for a language tag. The label trees are the same
+ * objects registered as i18next resources, so screens can keep using typed
+ * nested labels while every string lives in `en.ts`/`ko.ts`.
+ */
+export const translationsFor = (language: string | null | undefined): Translations => {
+  const primaryTag = language?.split("-")[0]
+  return primaryTag === "ko" ? ko : en
+}
 
 // via: https://stackoverflow.com/a/65333050
 type RecursiveKeyOf<TObj extends object> = {

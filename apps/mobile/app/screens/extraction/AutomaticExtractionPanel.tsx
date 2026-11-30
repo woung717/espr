@@ -14,6 +14,7 @@ import { AppSheet } from "@/components/AppSheet"
 import { Button } from "@/components/Button"
 import { Text } from "@/components/Text"
 import { TextField } from "@/components/TextField"
+import { translationsFor } from "@/i18n"
 import { DEV_DEFAULT_PROFILE } from "@/services/extraction/devSimulation"
 import { doseRange, doseStorageKey } from "@/services/extraction/dose"
 import { extractionTimeline } from "@/services/extraction/extractionTimeline"
@@ -28,13 +29,8 @@ import {
 import { BrewingCurve } from "./BrewingCurve"
 import { chartTime } from "./chartGeometry"
 import { ExtractionHistoryModal } from "./ExtractionHistoryModal"
-import { extractionLabels as labels } from "./extractionLabels"
 import type { DeviceSession, SessionSnapshot } from "../../../modules/device-session/types"
-import {
-  en as equipmentEn,
-  ko as equipmentKo,
-  temperature as displayTemperature,
-} from "../devices/equipment/controls"
+import { temperature as displayTemperature } from "../devices/equipment/controls"
 import { MachinePresetList } from "../devices/equipment/MachinePresetList"
 
 interface RecipeValues {
@@ -74,8 +70,9 @@ export function AutomaticExtractionPanel({
   titleStyle?: StyleProp<TextStyle>
 }) {
   const { colors } = useAppTheme().theme
-  const t = korean ? labels.ko : labels.en
-  const equipmentT = korean ? equipmentKo : equipmentEn
+  const translations = translationsFor(korean ? "ko" : "en")
+  const t = translations.extraction
+  const equipmentT = translations.equipment
   const [savedDose, saveDose] = useMMKVString(doseStorageKey, storage)
   const initialDose =
     savedDose != null && Number(savedDose) >= doseRange.min && Number(savedDose) <= doseRange.max
@@ -942,6 +939,7 @@ export function AutomaticExtractionPanel({
                     ? record.samples
                     : []
               }
+              korean={korean}
               stopElapsedMs={shot.stopElapsedMs}
               timeOriginMs={timeline?.originMs}
             />

@@ -3,15 +3,11 @@ import { StyleSheet, View, type LayoutChangeEvent, type ScrollView } from "react
 import { temperatureRange, temperatureToWire } from "@espr/happygo-ble"
 
 import { Button } from "@/components/Button"
+import { translationsFor } from "@/i18n"
 import type { ExtractionProfile } from "@/services/extraction/types"
 
-import { extractionLabels as labels } from "./extractionLabels"
 import type { DeviceRecord } from "../../../modules/device-session/types"
-import {
-  en as equipmentEn,
-  ko as equipmentKo,
-  temperature as displayTemperature,
-} from "../devices/equipment/controls"
+import { temperature as displayTemperature } from "../devices/equipment/controls"
 import { NumberPicker } from "../devices/equipment/NumberPicker"
 import { ValueSlider } from "../devices/equipment/ValueSlider"
 
@@ -48,8 +44,9 @@ export function AutomaticExtractionSettings({
   scrollRef: RefObject<ScrollView | null>
   onSave: (profile: ExtractionProfile) => void
 }) {
-  const t = korean ? labels.ko : labels.en
-  const equipmentT = korean ? equipmentKo : equipmentEn
+  const translations = translationsFor(korean ? "ko" : "en")
+  const t = translations.extraction
+  const equipmentT = translations.equipment
   const unit = profile.unit
   const fahrenheit = unit === "fahrenheit"
   const temperatureBounds = machine?.temperatureSettings
