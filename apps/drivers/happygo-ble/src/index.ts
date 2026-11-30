@@ -1,4 +1,4 @@
-export * from './base64';
+export { type DriverClock, systemClock } from './clock';
 export * from './commands';
 export * from './driver';
 export * from './models';

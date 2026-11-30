@@ -1,8 +1,8 @@
 // Host React Native app example. Permissions and PoweredOn must be established first.
 
-import { type DriverEvent, HappyGoDriver, type ModelId } from '@espr/happygo-ble';
-import { PlxTransport } from '@espr/happygo-ble/ble-plx';
 import type { BleManager } from 'react-native-ble-plx';
+import { type DriverEvent, HappyGoDriver, type ModelId } from '../src';
+import { PlxTransport } from '../src/ble-plx';
 
 export async function createHappyGoSession(
   manager: BleManager,

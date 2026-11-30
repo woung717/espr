@@ -1,3 +1,4 @@
+import { type DriverClock, systemClock } from './clock';
 import {
   type Appointment,
   type Command,
@@ -9,6 +10,13 @@ import {
   temperatureToWire,
   type WorkParameters,
 } from './commands';
+import {
+  CommandExchange,
+  type CommandExchangeHost,
+  type CommandPolicy,
+  type CommandResult,
+  type Pending,
+} from './exchange';
 import { type ModelId, type ModelProfile, profile } from './models';
 import {
   encodeFrame,
@@ -26,16 +34,13 @@ import {
   type WorkParameterSettings,
 } from './responses';
 import type { BleTransport, Unsubscribe } from './transport';
+
+export type { CommandResult } from './exchange';
 export class DisconnectedError extends Error {
   override name = 'DisconnectedError';
 }
 export class CommandTimeoutError extends Error {
   override name = 'CommandTimeoutError';
-}
-export interface CommandResult {
-  command: string;
-  message: Message;
-  response: Response;
 }
 export type DriverEvent =
   | { type: 'connection'; connected: boolean }
@@ -49,21 +54,10 @@ export interface DriverOptions {
   queryAttempts?: number;
   queryTimeoutMs?: number;
   retryDelayMs?: number;
+  /** Pause after the identity read during initialize; the hardware needs 40ms. */
+  initializePauseMs?: number;
+  clock?: DriverClock;
 }
-interface CommandPolicy {
-  keepLinkOnTimeout?: boolean;
-  matches?: (message: Message) => boolean;
-  responseTimeoutMs?: number;
-  retryDelayMs?: number;
-}
-interface Pending {
-  code: number;
-  matches?: (message: Message) => boolean;
-  resolve: (value: { message: Message; response: Response }) => void;
-  reject: (error: Error) => void;
-  timer: ReturnType<typeof setTimeout>;
-}
-const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 /** Serial command/response session. Stop commands retry; other mutations never replay. */
 export class HappyGoDriver {
   private modelProfile: ModelProfile;
@@ -86,6 +80,8 @@ export class HappyGoDriver {
   private readonly queryAttempts: number;
   private readonly queryTimeoutMs: number;
   private readonly retryDelayMs: number;
+  private readonly initializePauseMs: number;
+  private readonly clock: DriverClock;
   private workSettings?: WorkParameterSettings;
   private tempSettings?: TemperatureSettings;
   private latestStatus?: Status;
@@ -100,6 +96,8 @@ export class HappyGoDriver {
     this.queryAttempts = options.queryAttempts ?? 1;
     this.queryTimeoutMs = options.queryTimeoutMs ?? this.timeoutMs;
     this.retryDelayMs = options.retryDelayMs ?? 100;
+    this.initializePauseMs = options.initializePauseMs ?? 40;
+    this.clock = options.clock ?? systemClock;
     if (!Number.isFinite(this.timeoutMs) || this.timeoutMs <= 0) {
       throw new RangeError('Invalid timeoutMs');
     }
@@ -114,6 +112,9 @@ export class HappyGoDriver {
     }
     if (!Number.isFinite(this.retryDelayMs) || this.retryDelayMs < 0) {
       throw new RangeError('Invalid retryDelayMs');
+    }
+    if (!Number.isFinite(this.initializePauseMs) || this.initializePauseMs < 0) {
+      throw new RangeError('Invalid initializePauseMs');
     }
     this.decoder = new FrameDecoder((error) => {
       this.assembler.reset();
@@ -203,7 +204,7 @@ export class HappyGoDriver {
     const pending = this.pending;
     this.pending = undefined;
     if (pending) {
-      clearTimeout(pending.timer);
+      this.clock.clearTimeout(pending.timer);
       pending.reject(error);
     }
     this.emit({ type: 'connection', connected: false });
@@ -256,7 +257,7 @@ export class HappyGoDriver {
           pending.code === message.command &&
           (!pending.matches || pending.matches(message))
         ) {
-          this.lastResponse = Date.now();
+          this.lastResponse = this.clock.now();
           pending.resolve({ message, response });
         }
         this.emit({ type: 'response', message, response });
@@ -277,138 +278,72 @@ export class HappyGoDriver {
     // Snapshot mutable payload before the operation is queued.
     const data = encodeFrame(command.code, command.payload);
     const result = this.tail.then(async () => {
-      if (!this.connected || generation !== this.generation) {
-        throw new DisconnectedError('Session ended');
-      }
-      while (Date.now() - Math.max(this.lastWrite, this.lastResponse) < this.minWriteGapMs) {
-        await sleep(
-          this.minWriteGapMs - (Date.now() - Math.max(this.lastWrite, this.lastResponse)),
-        );
-      }
-      if (!this.connected || generation !== this.generation) {
-        throw new DisconnectedError('Session ended');
-      }
-      let resolve!: Pending['resolve'], reject!: Pending['reject'];
-      const reply = new Promise<{ message: Message; response: Response }>((res, rej) => {
-        resolve = res;
-        reject = rej;
-      });
-      let cancel!: (error: Error) => void;
-      const cancelled = new Promise<never>((_, rej) => {
-        cancel = rej;
-      });
-      let timer = setTimeout(() => {}, 0);
-      let remaining = attempts;
-      const timeout =
-        policy.responseTimeoutMs ??
-        (policy.keepLinkOnTimeout
-          ? Math.min(this.timeoutMs, this.queryTimeoutMs)
-          : attempts > 1
-            ? this.queryTimeoutMs
-            : this.timeoutMs);
-      const operation: Pending = {
-        code: command.responseCode,
-        matches: policy.matches,
-        resolve,
-        reject: (error) => {
-          reject(error);
-          cancel(error);
+      const host: CommandExchangeHost = {
+        timeoutMs: this.timeoutMs,
+        queryTimeoutMs: this.queryTimeoutMs,
+        isOpen: () => this.connected && generation === this.generation,
+        waitForGap: async () => {
+          while (
+            this.clock.now() - Math.max(this.lastWrite, this.lastResponse) <
+            this.minWriteGapMs
+          ) {
+            await this.clock.sleep(
+              this.minWriteGapMs - (this.clock.now() - Math.max(this.lastWrite, this.lastResponse)),
+            );
+          }
         },
-        timer,
+        gapDelay: (retryDelay) =>
+          Math.max(
+            retryDelay,
+            this.minWriteGapMs - (this.clock.now() - Math.max(this.lastWrite, this.lastResponse)),
+          ),
+        beginWrite: () => {
+          this.lastWrite = this.clock.now();
+        },
+        write: (bytes) => this.transport.write(bytes),
+        fail: (error) => this.fail(error),
+        install: (pending) => {
+          this.pending = pending;
+        },
+        clear: (pending) => {
+          if (this.pending === pending) {
+            this.pending = undefined;
+          }
+        },
+        emitTx: (name, bytes) => this.emit({ type: 'tx', command: name, data: bytes }),
+        disconnectedError: () => new DisconnectedError('Session ended'),
+        timeoutError: (keepLinkOnTimeout) =>
+          new CommandTimeoutError(
+            `${command.name} timed out${keepLinkOnTimeout ? '' : '; reconnect before issuing further commands'}`,
+          ),
       };
-      const setTimer = (action: () => void, delay: number) => {
-        clearTimeout(timer);
-        timer = setTimeout(action, delay);
-        operation.timer = timer;
-      };
-      const timeoutError = () =>
-        new CommandTimeoutError(
-          `${command.name} timed out${policy.keepLinkOnTimeout ? '' : '; reconnect before issuing further commands'}`,
-        );
-      let written: Promise<void> = Promise.resolve();
-      let writeCompleted = false;
-      // Keep the pending response installed while resending. A late notification from
-      // an earlier attempt still resolves the command instead of falling into a gap.
-      const resend = () => {
-        remaining -= 1;
-        if (remaining > 0 && generation === this.generation && this.connected) {
-          setTimer(
-            send,
-            Math.max(
-              policy.retryDelayMs ?? this.retryDelayMs,
-              this.minWriteGapMs - (Date.now() - Math.max(this.lastWrite, this.lastResponse)),
-            ),
-          );
-        } else if (policy.keepLinkOnTimeout && writeCompleted) {
-          operation.reject(timeoutError());
-        } else {
-          this.fail(timeoutError());
-        }
-      };
-      const send = () => {
-        if (!this.connected || generation !== this.generation) {
-          reject(new DisconnectedError('Session ended'));
-          return;
-        }
-        this.lastWrite = Date.now();
-        this.emit({ type: 'tx', command: command.name, data: data.slice() });
-        // Observe every write immediately. A disconnect can reject reply while a write is pending.
-        written = Promise.resolve()
-          .then(() => {
-            if (!this.connected || generation !== this.generation) {
-              throw new DisconnectedError('Session ended');
-            }
-            return this.transport.write(data);
-          })
-          .then(() => {
-            writeCompleted = true;
-          })
-          .catch((error) => {
-            if (generation === this.generation) {
-              this.fail(error instanceof Error ? error : new Error(String(error)));
-            }
-            reject(error);
-          });
-        setTimer(resend, timeout);
-      };
-      this.pending = operation;
-      // Install before write: a notification can precede the native write promise resolution.
-      send();
-      try {
-        const [, value] = await Promise.race([Promise.all([written, reply]), cancelled]);
-        return { command: command.name, ...value };
-      } finally {
-        clearTimeout(timer);
-        if (this.pending === operation) {
-          this.pending = undefined;
-        }
-      }
+      return new CommandExchange(command, data, attempts, policy, host, this.clock).run();
     });
     this.tail = result.catch(() => {});
     return result;
   }
-  getDeviceInfo(): Promise<CommandResult> {
+  async getDeviceInfo(): Promise<CommandResult> {
     return this.execute(commands.deviceInfo(), this.queryAttempts);
   }
-  getDeviceState(): Promise<CommandResult> {
+  async getDeviceState(): Promise<CommandResult> {
     return this.execute(commands.deviceState(), this.queryAttempts);
   }
-  getAppointment(): Promise<CommandResult> {
-    return this.execute(commands.appointment(this.model.family), this.queryAttempts);
+  async getAppointment(): Promise<CommandResult> {
+    return this.execute(commands.appointment(), this.queryAttempts);
   }
-  getTodayCups(): Promise<CommandResult> {
-    return this.execute(commands.todayCups(this.model.family), this.queryAttempts);
+  async getTodayCups(): Promise<CommandResult> {
+    return this.execute(commands.todayCups(), this.queryAttempts);
   }
-  getHistory(): Promise<CommandResult> {
+  async getHistory(): Promise<CommandResult> {
     return this.execute(commands.history(), this.queryAttempts);
   }
-  clearHistory(): Promise<CommandResult> {
+  async clearHistory(): Promise<CommandResult> {
     return this.execute(commands.history(true));
   }
-  getTemperatureSettings(): Promise<CommandResult> {
+  async getTemperatureSettings(): Promise<CommandResult> {
     return this.execute(commands.temperatureSettings(), this.queryAttempts);
   }
-  getWorkParameters(): Promise<CommandResult> {
+  async getWorkParameters(): Promise<CommandResult> {
     return this.execute(commands.workParameters(), this.queryAttempts);
   }
   async resetSettings(): Promise<CommandResult> {
@@ -417,18 +352,18 @@ export class HappyGoDriver {
     this.tempSettings = undefined;
     return result;
   }
-  syncTime(date = new Date(), zone: 'local' | 'utc' = 'local'): Promise<CommandResult> {
+  async syncTime(date = new Date(), zone: 'local' | 'utc' = 'local'): Promise<CommandResult> {
     return this.execute(commands.setTime(date, zone), this.queryAttempts);
   }
-  setAppointment(value: Appointment): Promise<CommandResult> {
-    return this.execute(commands.setAppointment(this.model.family, value));
+  async setAppointment(value: Appointment): Promise<CommandResult> {
+    return this.execute(commands.setAppointment(value));
   }
-  setWork(enabled: boolean, mode?: PcmMode): Promise<CommandResult> {
+  async setWork(enabled: boolean, mode: PcmMode): Promise<CommandResult> {
     if (enabled) {
-      return this.execute(commands.work(this.model.family, true, mode));
+      return this.execute(commands.work(true, mode));
     }
     // Stop is idempotent: retry the mutation twice when the 180 ms receipt window elapses.
-    return this.execute(commands.work(this.model.family, false, mode), 3, {
+    return this.execute(commands.work(false, mode), 3, {
       keepLinkOnTimeout: true,
       responseTimeoutMs: 180,
       retryDelayMs: 0,
@@ -454,7 +389,7 @@ export class HappyGoDriver {
       );
     }
     try {
-      return await this.execute(commands.temperature(this.model.family, wire), 1, {
+      return await this.execute(commands.temperature(wire), 1, {
         keepLinkOnTimeout: true,
         matches: (message) =>
           message.payload.length > 0 && temperatureMatchesWire(message.payload[0], value, unit),
@@ -529,7 +464,7 @@ export class HappyGoDriver {
     // The original PCM flow spaces every query by 40ms. A query written immediately
     // after a response can be ignored.
     const pause = async () => {
-      await sleep(40);
+      await this.clock.sleep(this.initializePauseMs);
       ensureSession();
     };
     const info = await this.getDeviceInfo();

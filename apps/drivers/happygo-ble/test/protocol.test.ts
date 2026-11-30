@@ -1,22 +1,32 @@
-const { test } = require('node:test');
-const assert = require('node:assert/strict');
-const d = require('../dist');
-const arr = (x) => [...x];
-const rx = (code, payload = [], fragment = 0) => d.encodeFrame(code, payload, 0x7e, fragment);
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import type { Appointment, Fragment } from '../src';
+import * as d from '../src';
+import { fromBase64, toBase64 } from '../src/base64';
+
+const arr = (x: Iterable<number>) => [...x];
+const rx = (code: number, payload: ArrayLike<number> = [], fragment: Fragment = 0) =>
+  d.encodeFrame(code, payload, 0x7e, fragment);
 
 test('independent known frame vectors and PCM commands', () => {
   assert.equal(d.hex(d.encodeFrame(8)), '7f 00 05 8c 08');
   assert.equal(d.hex(d.encodeFrame(0)), '7f 00 05 84 00');
   assert.equal(d.hex(d.encodeFrame(2, [60])), '7f 00 06 c3 02 3c');
-  assert.equal(d.commands.temperature('pcm', 140).code, 0x16);
-  assert.deepEqual(arr(d.commands.work('pcm', true, 'hotExtraction').payload), [1, 1]);
-  assert.deepEqual(arr(d.commands.work('pcm', false, 'onlyExtraction').payload), [2, 0]);
-  assert.deepEqual(arr(d.commands.work('pcm', true, 'hotWater').payload), [0, 1]);
-  assert.deepEqual(arr(d.commands.work('pcm', false, 'hotExtraction').payload), [1, 0]);
-  assert.deepEqual(arr(d.commands.work('pcm', false, 'hotWater').payload), [0, 0]);
-  assert.throws(() => d.commands.work('pcm', true));
+  assert.equal(d.commands.temperature(140).code, 0x16);
+  assert.deepEqual(arr(d.commands.work(true, 'hotExtraction').payload), [1, 1]);
+  assert.deepEqual(arr(d.commands.work(false, 'onlyExtraction').payload), [2, 0]);
+  assert.deepEqual(arr(d.commands.work(true, 'hotWater').payload), [0, 1]);
+  assert.deepEqual(arr(d.commands.work(false, 'hotExtraction').payload), [1, 0]);
+  assert.deepEqual(arr(d.commands.work(false, 'hotWater').payload), [0, 0]);
+  // Runtime guard: untyped JS callers may omit the required mode.
+  // @ts-expect-error asserting the JS boundary rejects a missing mode
+  assert.throws(() => d.commands.work(true));
   assert.equal(d.temperatureToWire(60, 'celsius'), 140);
+  assert.equal(d.temperatureFromWire(140, 'celsius'), 60);
+  assert.equal(d.temperatureFromWire(140, 'fahrenheit'), 140);
+  assert.equal(d.temperatureDisplay(93, 'fahrenheit'), 199.4);
   assert.throws(() => d.temperatureToWire(NaN, 'celsius'));
+  assert.throws(() => d.temperatureFromWire(NaN, 'celsius'));
   assert.throws(() => d.encodeFrame(2, [256]));
 });
 
@@ -33,9 +43,23 @@ test('clock field order, 2020 epoch and Dart Monday=1 Sunday=7', () => {
 });
 
 test('appointment wire payload and firmware work parameter variants', () => {
-  const a = { mode: 2, hour: 23, minute: 59, tip: 'alarm', beepIndex: 3, enabled: true };
-  assert.deepEqual(arr(d.commands.setAppointment('pcm', a).payload), [2, 23, 59, 1, 3, 1]);
-  assert.throws(() => d.commands.setAppointment('pcm', { ...a, hour: 24 }));
+  const a: Appointment = {
+    mode: 'onlyExtraction',
+    hour: 23,
+    minute: 59,
+    tip: 'alarm',
+    beepIndex: 3,
+    enabled: true,
+  };
+  assert.deepEqual(arr(d.commands.setAppointment(a).payload), [2, 23, 59, 1, 3, 1]);
+  // Untyped JS callers may still pass the wire index.
+  assert.deepEqual(
+    arr(d.commands.setAppointment({ ...a, mode: 1 } as unknown as Appointment).payload),
+    [1, 23, 59, 1, 3, 1],
+  );
+  assert.equal(d.pcmModeFromIndex(0), 'hotExtraction');
+  assert.throws(() => d.pcmModeFromIndex(3));
+  assert.throws(() => d.commands.setAppointment({ ...a, hour: 24 }));
   assert.deepEqual(
     arr(d.commands.setWorkParameters({ pressure: 1, soaking: 2, standstill: 3 }, false).payload),
     [1, 2, 3],
@@ -104,6 +128,17 @@ test('protocol fragments kept separate per command, orphan/expiry/overflow rejec
   assert.throws(() => push(8, [1, 2, 3], 3));
 });
 
+test('PCM running and stopped state helpers are exhaustive', () => {
+  assert.equal(d.modeForStateCode(1), 'hotExtraction');
+  assert.equal(d.modeForStateCode(5), 'hotWater');
+  assert.equal(d.modeForStateCode(3), 'onlyExtraction');
+  for (const code of [0, 2, 4, 6]) {
+    assert.equal(d.modeForStateCode(code), undefined);
+    assert.equal(d.isStoppedState(code), true);
+  }
+  assert.equal(d.isStoppedState(null), false);
+});
+
 test('all known model profiles and no suffix-based exact model guess', () => {
   assert.equal(d.MODEL_IDS.length, 5);
   for (const id of d.MODEL_IDS) {
@@ -114,6 +149,7 @@ test('all known model profiles and no suffix-based exact model guess', () => {
   assert.equal(d.identifyAdvertisement('Unrelated'), undefined);
   assert.equal(d.identifyProject('PCM03SMAX'), 'PCM03SMAX');
   assert.equal(d.identifyProject('PCM03SMAXP'), 'PCM03SMAXP');
+  // @ts-expect-error asserting the runtime guard for an unknown model id
   assert.throws(() => d.profile('UNKNOWN'));
 });
 
@@ -121,11 +157,11 @@ test('base64 vectors compared against independent Node implementation', () => {
   for (let n = 0; n < 257; n++) {
     const input = Uint8Array.from({ length: n }, (_, i) => (i * 61 + n) & 255);
     const expected = Buffer.from(input).toString('base64');
-    assert.equal(d.toBase64(input), expected);
-    assert.deepEqual(d.fromBase64(expected), input);
+    assert.equal(toBase64(input), expected);
+    assert.deepEqual(fromBase64(expected), input);
   }
-  assert.throws(() => d.fromBase64('!bad!'));
-  assert.throws(() => d.fromBase64('A'));
+  assert.throws(() => fromBase64('!bad!'));
+  assert.throws(() => fromBase64('A'));
 });
 
 test('response PCM status offsets, enums and battery boundaries', () => {

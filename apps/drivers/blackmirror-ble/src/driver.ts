@@ -1,3 +1,4 @@
+import { type DriverClock, systemClock } from './clock';
 import {
   type ModelId,
   type ModelProfile,
@@ -71,6 +72,8 @@ export interface DriverOptions {
   legacySensor?: LegacySensor;
   /** Must return monotonic milliseconds. Defaults to performance.now(). */
   now?: () => number;
+  /** Timer source for deterministic tests; defaults to the host clock. */
+  clock?: DriverClock;
 }
 interface Pending {
   op: number;
@@ -78,7 +81,6 @@ interface Pending {
   resolve: (response: Response | undefined) => void;
   reject: (error: Error) => void;
 }
-const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 const asError = (error: unknown): Error =>
   error instanceof Error ? error : new Error(String(error));
 /** Original queue response wait: 1500ms per attempt, queries resend once. */
@@ -111,6 +113,7 @@ export class BlackMirrorDriver {
   private readonly timeoutMs: number;
   private readonly gapMs: number;
   private readonly now: () => number;
+  private readonly clock: DriverClock;
   constructor(
     readonly transport: BleTransport,
     model: ModelId,
@@ -128,7 +131,8 @@ export class BlackMirrorDriver {
     if (!Number.isFinite(this.gapMs) || this.gapMs < 0) {
       throw new RangeError('Invalid minWriteGapMs');
     }
-    this.now = options.now ?? (() => performance.now());
+    this.clock = options.clock ?? systemClock;
+    this.now = options.now ?? (() => this.clock.now());
     if (!Number.isFinite(this.now())) {
       throw new TypeError('Invalid monotonic clock');
     }
@@ -390,7 +394,7 @@ export class BlackMirrorDriver {
       // This guard also cancels standard reads and legacy writes with no wire ACK.
       const guard: Pending = { op: -1, code: -1, resolve: () => {}, reject: cancel };
       this.pending = guard;
-      const timer = setTimeout(() => {
+      const timer = this.clock.setTimeout(() => {
         if (generation === this.generation) {
           this.fail(new CommandTimeoutError('Command timed out; reconnect required'));
         }
@@ -398,7 +402,7 @@ export class BlackMirrorDriver {
       try {
         return await Promise.race([Promise.resolve().then(() => task(generation)), cancelled]);
       } finally {
-        clearTimeout(timer);
+        this.clock.clearTimeout(timer);
         if (generation === this.generation) {
           this.pending = undefined;
         }
@@ -424,7 +428,7 @@ export class BlackMirrorDriver {
     return this.enqueue(async (generation) => {
       const wait = this.gapMs - (this.now() - this.lastWrite);
       if (wait > 0) {
-        await sleep(wait);
+        await this.clock.sleep(wait);
       }
       this.checkSession(generation);
       const guard = this.pending as Pending;
@@ -474,9 +478,9 @@ export class BlackMirrorDriver {
           let cancelAttempt = (): void => {};
           try {
             const attempt = new Promise<boolean>((res) => {
-              const timer = setTimeout(() => res(false), RESPONSE_WAIT_MS);
+              const timer = this.clock.setTimeout(() => res(false), RESPONSE_WAIT_MS);
               cancelAttempt = () => {
-                clearTimeout(timer);
+                this.clock.clearTimeout(timer);
                 res(false);
               };
             });
@@ -530,55 +534,55 @@ export class BlackMirrorDriver {
     }
     return this.execute(name, modernCode, payload);
   }
-  getModel(): Promise<CommandResult> {
+  async getModel(): Promise<CommandResult> {
     return this.query(0x13, 'getModel');
   }
-  getUnit(): Promise<CommandResult> {
+  async getUnit(): Promise<CommandResult> {
     return this.query(6, 'getUnit');
   }
-  getBattery(): Promise<CommandResult> {
+  async getBattery(): Promise<CommandResult> {
     return this.query(5, 'getBattery');
   }
-  getTimer(): Promise<CommandResult> {
+  async getTimer(): Promise<CommandResult> {
     return this.query(2, 'getTimer');
   }
-  getMode(): Promise<CommandResult> {
+  async getMode(): Promise<CommandResult> {
     return this.query(8, 'getMode');
   }
-  getName(): Promise<CommandResult> {
+  async getName(): Promise<CommandResult> {
     return this.query(0xc, 'getName');
   }
-  getFirmware(): Promise<CommandResult> {
+  async getFirmware(): Promise<CommandResult> {
     return this.query(0x10, 'getFirmware');
   }
-  getSerial(): Promise<CommandResult> {
+  async getSerial(): Promise<CommandResult> {
     return this.query(0x12, 'getSerial');
   }
-  getPrecision(): Promise<CommandResult> {
+  async getPrecision(): Promise<CommandResult> {
     return this.query(0x18, 'getPrecision');
   }
-  getSound(): Promise<CommandResult> {
+  async getSound(): Promise<CommandResult> {
     if (!this.model.hasScreen) {
       throw new Error('Sound control not exposed for DOT');
     }
     return this.query(7, 'getSound');
   }
-  getStandby(): Promise<CommandResult> {
+  async getStandby(): Promise<CommandResult> {
     return this.query(0x16, 'getStandby');
   }
-  getSensitivity(): Promise<CommandResult> {
+  async getSensitivity(): Promise<CommandResult> {
     return this.query(0x17, 'getSensitivity');
   }
-  getPowderControl(): Promise<CommandResult> {
+  async getPowderControl(): Promise<CommandResult> {
     return this.query(4, 'getPowderControl');
   }
-  getSaturation(): Promise<CommandResult> {
+  async getSaturation(): Promise<CommandResult> {
     if (!this.model.saturation) {
       throw new Error('ESPRO-only operation');
     }
     return this.query(9, 'getSaturation');
   }
-  getBrightness(): Promise<CommandResult> {
+  async getBrightness(): Promise<CommandResult> {
     if (!this.model.brightness) {
       throw new Error('ESPRO-only operation');
     }
@@ -668,16 +672,16 @@ export class BlackMirrorDriver {
       this.initializing = false;
     }
   }
-  tare(): Promise<CommandResult> {
+  async tare(): Promise<CommandResult> {
     return this.write('tare', 0xd, Uint8Array.of(0, 0), 0, new Uint8Array());
   }
-  startTimer(): Promise<CommandResult> {
+  async startTimer(): Promise<CommandResult> {
     return this.write('startTimer', 2, Uint8Array.of(1), 8, new Uint8Array());
   }
-  pauseTimer(): Promise<CommandResult> {
+  async pauseTimer(): Promise<CommandResult> {
     return this.write('pauseTimer', 2, Uint8Array.of(2), 9, new Uint8Array());
   }
-  resetTimer(): Promise<CommandResult> {
+  async resetTimer(): Promise<CommandResult> {
     return this.write('resetTimer', 2, Uint8Array.of(3), 10, new Uint8Array());
   }
   async setUnit(unit: WeightUnit): Promise<CommandResult> {
@@ -711,7 +715,7 @@ export class BlackMirrorDriver {
       }
     }
   }
-  setSound(enabled: boolean): Promise<CommandResult> {
+  async setSound(enabled: boolean): Promise<CommandResult> {
     if (typeof enabled !== 'boolean') {
       throw new TypeError('Expected boolean');
     }
@@ -720,7 +724,7 @@ export class BlackMirrorDriver {
     }
     return this.write('setSound', 7, Uint8Array.of(enabled ? 1 : 0), 0x10);
   }
-  setName(name: string): Promise<CommandResult> {
+  async setName(name: string): Promise<CommandResult> {
     if (typeof name !== 'string' || !name.length || name.includes('\0')) {
       throw new TypeError('Invalid name');
     }
@@ -731,7 +735,7 @@ export class BlackMirrorDriver {
     return this.write('setName', 0xc, bytes, 0xb, Uint8Array.from([bytes.length, ...bytes]));
   }
   /** Raw device stage; does not implement the original app's automatic brew/restore state machine. */
-  setModeStage(mode: 1 | 2 | 3, stage: number): Promise<CommandResult> {
+  async setModeStage(mode: 1 | 2 | 3, stage: number): Promise<CommandResult> {
     this.modern();
     integer(mode, 1, 3, 'mode');
     integer(stage, 0, mode === 1 ? 0 : 5, 'stage');
@@ -740,46 +744,46 @@ export class BlackMirrorDriver {
     }
     return this.write('setModeStage', 8, Uint8Array.of(mode, stage));
   }
-  setBrightness(value: number): Promise<CommandResult> {
+  async setBrightness(value: number): Promise<CommandResult> {
     if (!this.model.brightness) {
       throw new Error('ESPRO-only operation');
     }
     integer(value, 0, 100, 'brightness');
     return this.write('setBrightness', 0x25, Uint8Array.of(value));
   }
-  setPrecisionRaw(value: 1 | 10): Promise<CommandResult> {
+  async setPrecisionRaw(value: 1 | 10): Promise<CommandResult> {
     this.modern();
     if (value !== 1 && value !== 10) {
       throw new RangeError('Precision must be 1 or 10');
     }
     return this.write('setPrecisionRaw', 0x18, Uint8Array.of(value));
   }
-  setTimingStandbyRaw(value: number): Promise<CommandResult> {
+  async setTimingStandbyRaw(value: number): Promise<CommandResult> {
     this.modern();
     integer(value, 0, 65535, 'timing standby');
     return this.write('setTimingStandbyRaw', 0x16, Uint8Array.of(value >>> 8, value & 255, 0, 0));
   }
-  setSensitivityRaw(value: number): Promise<CommandResult> {
+  async setSensitivityRaw(value: number): Promise<CommandResult> {
     this.modern();
     integer(value, 1, 255, 'sensitivity');
     return this.write('setSensitivityRaw', 0x17, Uint8Array.of(5, value));
   }
-  setRatioEnabled(enabled: boolean): Promise<CommandResult> {
+  async setRatioEnabled(enabled: boolean): Promise<CommandResult> {
     this.modern();
     if (typeof enabled !== 'boolean') {
       throw new TypeError('Expected boolean');
     }
     return this.write('setRatioEnabled', 4, Uint8Array.of(enabled ? 255 : 1, 0, 0, 0, 0));
   }
-  clearPowderWeight(): Promise<CommandResult> {
+  async clearPowderWeight(): Promise<CommandResult> {
     this.modern();
     return this.write('clearPowderWeight', 4, Uint8Array.of(2, 0, 0, 0, 0));
   }
-  recordPowderWeight(): Promise<CommandResult> {
+  async recordPowderWeight(): Promise<CommandResult> {
     this.modern();
     return this.write('recordPowderWeight', 4, Uint8Array.of(3));
   }
-  setPowderWeight(grams: number): Promise<CommandResult> {
+  async setPowderWeight(grams: number): Promise<CommandResult> {
     this.modern();
     if (this.unit !== 'g') {
       throw new Error('Confirm gram unit before setting powder weight');

@@ -1,10 +1,16 @@
-const { test } = require('node:test');
-const assert = require('node:assert/strict');
-const { PlxTransport, GATT, scanHappyGo } = require('../dist/ble-plx');
-const { toBase64 } = require('../dist');
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import type { BleError, BleManager, Characteristic, Device } from 'react-native-ble-plx';
+import { GATT } from '../src';
+import { toBase64 } from '../src/base64';
+import { PlxTransport, scanHappyGo } from '../src/ble-plx';
+
 function nativeFixture(withResponse = true) {
-  const calls = [];
-  let monitor, disconnected;
+  const calls: unknown[][] = [];
+  let monitor:
+    | ((error: BleError | null, characteristic: Characteristic | null) => void)
+    | undefined;
+  let disconnected: ((error: BleError | null, device: Device | null) => void) | undefined;
   const device = {
     id: 'id',
     mtu: 23,
@@ -13,34 +19,37 @@ function nativeFixture(withResponse = true) {
       { uuid: GATT.write, isWritableWithResponse: withResponse, isWritableWithoutResponse: true },
       { uuid: GATT.notify, isNotifiable: true },
     ],
-    monitorCharacteristicForService: (s, c, fn) => {
+    monitorCharacteristicForService: (s: string, c: string, fn: typeof monitor) => {
       calls.push(['monitor', s, c]);
       monitor = fn;
       return { remove: () => calls.push(['unmonitor']) };
     },
-    writeCharacteristicWithResponseForService: async (...args) => {
+    writeCharacteristicWithResponseForService: async (...args: unknown[]) => {
       calls.push(['withResponse', ...args]);
     },
-    writeCharacteristicWithoutResponseForService: async (...args) => {
+    writeCharacteristicWithoutResponseForService: async (...args: unknown[]) => {
       calls.push(['withoutResponse', ...args]);
     },
-  };
+  } as unknown as Device;
   const manager = {
     connectToDevice: async () => device,
-    onDeviceDisconnected: (_id, fn) => {
+    onDeviceDisconnected: (
+      _id: string,
+      fn: (error: BleError | null, device: Device | null) => void,
+    ) => {
       disconnected = fn;
       return { remove: () => calls.push(['removeDisconnect']) };
     },
     cancelDeviceConnection: async () => {
       calls.push(['disconnect']);
     },
-  };
+  } as unknown as BleManager;
   return {
     manager,
     device,
     calls,
-    notify: (value) => monitor(null, { value }),
-    drop: () => disconnected(null),
+    notify: (value: string) => monitor?.(null, { value } as Characteristic),
+    drop: () => disconnected?.(null, null),
   };
 }
 test('PLX adapter uses verified UUIDs, base64 and characteristic supported write mode', async () => {
@@ -107,9 +116,9 @@ test('PLX handles disconnect before subscriber registration', async () => {
 });
 test('close during native connect cancels and releases the late connection', async () => {
   const f = nativeFixture();
-  let finish;
+  let finish: (device: Device) => void = () => {};
   f.manager.connectToDevice = () =>
-    new Promise((resolve) => {
+    new Promise<Device>((resolve) => {
       finish = resolve;
     });
   const t = new PlxTransport(f.manager, 'id');
@@ -121,7 +130,7 @@ test('close during native connect cancels and releases the late connection', asy
 });
 test('removed subscription callbacks cannot affect a replacement subscription', async () => {
   const f = nativeFixture();
-  const callbacks = [];
+  const callbacks: ((error: BleError | null, characteristic: Characteristic | null) => void)[] = [];
   f.device.monitorCharacteristicForService = (_s, _c, callback) => {
     callbacks.push(callback);
     return { remove() {} };
@@ -139,10 +148,10 @@ test('removed subscription callbacks cannot affect a replacement subscription', 
     (data) => received.push([...data]),
     (e) => errors.push(e),
   );
-  callbacks[0](null, { value: 'AQ==' });
-  callbacks[0](new Error('old monitor failure'));
+  callbacks[0](null, { value: 'AQ==' } as Characteristic);
+  callbacks[0](new Error('old monitor failure') as unknown as BleError, null);
   off();
-  callbacks[1](null, { value: 'Ag==' });
+  callbacks[1](null, { value: 'Ag==' } as Characteristic);
   await t.write(Uint8Array.of(3));
   assert.deepEqual(received, [[2]]);
   assert.deepEqual(errors, []);
@@ -151,7 +160,7 @@ test('removed subscription callbacks cannot affect a replacement subscription', 
 test('monitor failure blocks writes even when it occurs during subscription setup', async () => {
   const f = nativeFixture();
   f.device.monitorCharacteristicForService = (_s, _c, callback) => {
-    callback(new Error('CCCD failed'));
+    callback(new Error('CCCD failed') as unknown as BleError, null);
     return { remove() {} };
   };
   const t = new PlxTransport(f.manager, 'id', { notificationGraceMs: 0 });
@@ -167,31 +176,35 @@ test('monitor failure blocks writes even when it occurs during subscription setu
   await t.close();
 });
 test('scan filters names, labels bootloader, cancellation suppresses later callbacks', async () => {
-  let callback,
+  let callback: ((error: BleError | null, device: Device | null) => void) | undefined,
     stops = 0;
-  const found = [],
-    errors = [];
+  const found: Parameters<Parameters<typeof scanHappyGo>[1]>[0][] = [],
+    errors: Error[] = [];
   const manager = {
-    startDeviceScan: async (_a, _b, c) => {
+    startDeviceScan: async (
+      _a: unknown,
+      _b: unknown,
+      c: (error: BleError | null, device: Device | null) => void,
+    ) => {
       callback = c;
     },
     stopDeviceScan: async () => {
       stops++;
     },
-  };
+  } as unknown as BleManager;
   const stop = scanHappyGo(
     manager,
     (x) => found.push(x),
     (e) => errors.push(e),
   );
-  callback(null, { name: 'Hi-t-12345' });
-  callback(null, { name: 'BL_PCM03' });
-  callback(null, { name: 'other' });
+  callback?.(null, { name: 'Hi-t-12345' } as unknown as Device);
+  callback?.(null, { name: 'BL_PCM03' } as unknown as Device);
+  callback?.(null, { name: 'other' } as unknown as Device);
   assert.equal(found.length, 2);
   assert.equal(found[1].hint.family, 'bootloader');
   stop();
   stop();
-  callback(null, { name: 'Hi-t-1-late' });
+  callback?.(null, { name: 'Hi-t-1-late' } as unknown as Device);
   assert.equal(stops, 1);
   assert.equal(found.length, 2);
   assert.equal(errors.length, 0);

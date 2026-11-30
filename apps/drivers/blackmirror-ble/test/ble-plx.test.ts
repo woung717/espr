@@ -1,19 +1,42 @@
-const { test } = require('node:test');
-const assert = require('node:assert/strict');
-const { PlxTransport, scanBlackMirror, identifyAdvertisement } = require('../dist/ble-plx');
-const { GATT_2025, GATT_LEGACY } = require('../dist');
-const { toBase64, fromBase64 } = require('../dist/base64');
-const turn = () => new Promise((resolve) => setImmediate(resolve));
-const deferred = () => {
-  let resolve;
-  const promise = new Promise((res) => {
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import type { BleManager, Device } from 'react-native-ble-plx';
+import type { ModelId } from '../src';
+import { GATT_2025, GATT_LEGACY } from '../src';
+import { fromBase64, toBase64 } from '../src/base64';
+import type { PlxOptions } from '../src/ble-plx';
+import { identifyAdvertisement, PlxTransport, scanBlackMirror } from '../src/ble-plx';
+
+const turn = () => new Promise<void>((resolve) => setImmediate(resolve));
+const deferred = <T>() => {
+  let resolve: (value: T) => void = () => {};
+  const promise = new Promise<T>((res) => {
     resolve = res;
   });
   return { promise, resolve };
 };
-function fake(model = 'BASIC3') {
+interface FakeState {
+  writes: { service: string; char: string; value: string; mode: string }[];
+  cancelled: string[];
+  monitors: {
+    service: string;
+    char: string;
+    callback: (...args: unknown[]) => void;
+    transaction?: string;
+    subscription?: string;
+    removed: boolean;
+  }[];
+  errors: unknown[];
+  stops: number;
+  service?: string;
+  monitorSetup?: (callback: (...args: unknown[]) => void) => void;
+  read?: [string, string];
+  disconnect?: (...args: unknown[]) => void;
+  scan?: (...args: unknown[]) => void;
+}
+function fake(model: ModelId = 'BASIC3') {
   const gatt = model === 'OLD_DOUBLE' ? GATT_LEGACY : GATT_2025;
-  const state = { writes: [], cancelled: [], monitors: [], errors: [], stops: 0 };
+  const state: FakeState = { writes: [], cancelled: [], monitors: [], errors: [], stops: 0 };
   const chars = [
     { uuid: gatt.write, isWritableWithResponse: true, isWritableWithoutResponse: true },
     {
@@ -54,33 +77,37 @@ function fake(model = 'BASIC3') {
       state.read = [service, char];
       return { value: toBase64(Uint8Array.of(65)) };
     },
-  };
+  } as unknown as Device;
   const manager = {
     async connectToDevice() {
       return device;
     },
-    onDeviceDisconnected(_id, callback) {
+    onDeviceDisconnected(_id: string, callback: (...args: unknown[]) => void) {
       state.disconnect = callback;
       return { remove() {} };
     },
-    async cancelDeviceConnection(id) {
+    async cancelDeviceConnection(id: string) {
       state.cancelled.push(id);
     },
-    async startDeviceScan(_services, _options, callback) {
+    async startDeviceScan(
+      _services: unknown,
+      _options: unknown,
+      callback: (...args: unknown[]) => void,
+    ) {
       state.scan = callback;
     },
     async stopDeviceScan() {
       state.stops++;
     },
-  };
-  const options = {
+  } as unknown as BleManager;
+  const options: PlxOptions = {
     notificationGraceMs: 0,
   };
   const transport = new PlxTransport(manager, 'scale', model, options);
   return { state, device, chars, manager, options, transport };
 }
 test('new model GATT, explicit notification and Base64 writes', async () => {
-  for (const model of ['DOT', 'BASIC3', 'ESPRO']) {
+  for (const model of ['DOT', 'BASIC3', 'ESPRO'] as const) {
     const { transport, state } = fake(model);
     await transport.open();
     const received = [];
@@ -146,7 +173,7 @@ test('CCCD grace snapshots payload and native error blocks writes', async () => 
   data[0] = 9;
   await writing;
   assert.deepEqual([...fromBase64(f.state.writes[0].value)], [1]);
-  f.state.disconnect(new Error('radio lost'));
+  f.state.disconnect?.(new Error('radio lost'));
   await assert.rejects(t.write(data), /radio lost/);
   await t.close();
 });
@@ -200,7 +227,7 @@ test('unsubscribe/resubscribe ignores old callbacks and native setup errors are 
 });
 test('close during pending connect releases the late native connection', async () => {
   const f = fake();
-  const gate = deferred();
+  const gate = deferred<Device>();
   f.manager.connectToDevice = () => gate.promise;
   const opening = f.transport.open();
   const rejected = assert.rejects(opening, /cancelled/);
@@ -213,7 +240,7 @@ test('pre-subscription disconnect and stale generation errors cannot escape chec
   const f = fake();
   await f.transport.open();
   const old = f.state.disconnect;
-  f.state.disconnect(new Error('lost before CCCD'));
+  old?.(new Error('lost before CCCD'));
   assert.throws(
     () =>
       f.transport.subscribe(
@@ -252,7 +279,7 @@ test('advertising distinguishes company ID/model code and never claims FFF0 alon
     [1, 'DOT'],
     [2, 'BASIC3'],
     [3, 'ESPRO'],
-  ]) {
+  ] as const) {
     assert.equal(
       identifyAdvertisement(toBase64(Uint8Array.of(255, 255, 1, code, 8)), ['fff0']).model,
       model,
@@ -272,7 +299,7 @@ test('scan stops explicitly, ignores callbacks after cancellation and handles er
     (error) => errors.push(error),
     100,
   );
-  f.state.scan(null, {
+  f.state.scan?.(null, {
     manufacturerData: toBase64(Uint8Array.of(255, 255, 1, 3, 1)),
     serviceUUIDs: ['fff0'],
   });
@@ -281,7 +308,7 @@ test('scan stops explicitly, ignores callbacks after cancellation and handles er
   stop();
   await turn();
   assert.equal(f.state.stops, 1);
-  f.state.scan(null, { manufacturerData: null, serviceUUIDs: ['181d'] });
+  f.state.scan?.(null, { manufacturerData: null, serviceUUIDs: ['181d'] });
   assert.equal(seen.length, 1);
   const stop2 = scanBlackMirror(
     f.manager,
@@ -289,7 +316,7 @@ test('scan stops explicitly, ignores callbacks after cancellation and handles er
     (error) => errors.push(error),
     100,
   );
-  f.state.scan(new Error('scan failed'), null);
+  f.state.scan?.(new Error('scan failed'), null);
   await turn();
   assert.equal(errors.length, 1);
   stop2();
@@ -297,8 +324,8 @@ test('scan stops explicitly, ignores callbacks after cancellation and handles er
 
 test('connection options snapshot preserves the configured write mode', async () => {
   const f = fake();
-  const options = { ...f.options };
-  const transport = new PlxTransport(f.manager, 'scale', 'BASIC3', options);
+  const options: Record<string, unknown> = { ...f.options };
+  const transport = new PlxTransport(f.manager, 'scale', 'BASIC3', options as PlxOptions);
   options.writeMode = 'invalid';
   await transport.open();
   await transport.close();

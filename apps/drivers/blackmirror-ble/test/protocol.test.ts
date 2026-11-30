@@ -1,18 +1,28 @@
-const { test } = require('node:test');
-const assert = require('node:assert/strict');
-const {
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import type { Measurement, Response } from '../src';
+import {
   crc16,
-  encodeFrame,
   decodeFrame,
-  FrameDecoder,
-  parseResponse,
-  parseLegacyMeasurement,
-  identifyManufacturer,
-  profile,
-  encodeText,
   decodeText,
-} = require('../dist');
-const { fromBase64, toBase64 } = require('../dist/base64');
+  encodeFrame,
+  encodeText,
+  FrameDecoder,
+  identifyManufacturer,
+  parseLegacyMeasurement,
+  parseResponse,
+  profile,
+} from '../src';
+import { fromBase64, toBase64 } from '../src/base64';
+import protocolVectors from './fixtures/protocol-vectors.json';
+
+function kind<K extends Response['kind']>(response: Response, expected: K) {
+  assert.equal(response.kind, expected);
+  return response as Extract<Response, { kind: K }>;
+}
+function measurement(response: Response): Measurement {
+  return kind(response, 'measurement');
+}
 
 function rx(command, payload, op = 2) {
   // Query builders intentionally reject payloads; build synthetic RX independently.
@@ -34,11 +44,10 @@ function rx(command, payload, op = 2) {
 }
 test('builder matches all APK analysis vectors and standard CRC check', () => {
   assert.equal(crc16(Buffer.from('123456789')), 0x4b37);
-  const { vectors } = require('./fixtures/protocol-vectors.json');
-  for (const v of vectors) {
+  for (const v of protocolVectors.vectors) {
     assert.equal(
       Buffer.from(
-        encodeFrame(v.op, v.command, Buffer.from(v.payload.replaceAll(' ', ''), 'hex')),
+        encodeFrame(v.op as 2 | 3, v.command, Buffer.from(v.payload.replaceAll(' ', ''), 'hex')),
       ).toString('hex'),
       v.frame.replaceAll(' ', ''),
     );
@@ -52,7 +61,7 @@ test('all 2025 advertised models, protocol versions and unknown identities', () 
     [1, 'DOT'],
     [2, 'BASIC3'],
     [3, 'ESPRO'],
-  ]) {
+  ] as const) {
     for (const broadcast of [1, 2]) {
       assert.deepEqual(identifyManufacturer(Uint8Array.of(broadcast, code, 8)), {
         model,
@@ -66,6 +75,7 @@ test('all 2025 advertised models, protocol versions and unknown identities', () 
   for (const bytes of [[], [1], [0, 1], [1, 9]]) {
     assert.equal(identifyManufacturer(Uint8Array.from(bytes)), undefined);
   }
+  // @ts-expect-error asserting the runtime guard for a prototype key
   assert.throws(() => profile('constructor'));
   assert.equal(Object.isFrozen(profile('ESPRO')), true);
 });
@@ -135,20 +145,20 @@ test('signed weights, flow, seconds, unknown units and oz conversion divisor', (
   bytes.writeUInt16BE(42, 6);
   bytes[8] = 1;
   const frame = decodeFrame(rx(1, bytes));
-  assert.equal(parseResponse(frame, null).weight, null);
-  assert.equal(parseResponse(frame, null).flowRaw, -45);
-  const g = parseResponse(frame, 'g');
+  assert.equal(measurement(parseResponse(frame, null)).weight, null);
+  assert.equal(measurement(parseResponse(frame, null)).flowRaw, -45);
+  const g = measurement(parseResponse(frame, 'g'));
   assert.equal(g.weight, -12.3);
   assert.equal(g.flow, -4.5);
   assert.equal(g.timerSeconds, 42);
   assert.equal(g.overloadRaw, 1);
-  assert.equal(parseResponse(frame, 'oz').weight, -1.23);
+  assert.equal(measurement(parseResponse(frame, 'oz')).weight, -1.23);
   for (let length = 0; length < 8; length++) {
     assert.throws(() => parseResponse(decodeFrame(rx(1, bytes.subarray(0, length))), 'g'));
   }
 });
 test('known response types and validation preserve unknown payloads', () => {
-  const cases = [
+  const cases: [number, number[], Response['kind']][] = [
     [2, [3], 'timer'],
     [3, [0, 150], 'ratio'],
     [4, [1, 0, 0, 0, 0], 'powderControl'],
@@ -176,17 +186,20 @@ test('known response types and validation preserve unknown payloads', () => {
     percent: 87,
   });
   assert.equal(
-    parseResponse(decodeFrame(rx(19, [...encodeText('TES015\0')])), null).model,
+    kind(parseResponse(decodeFrame(rx(19, [...encodeText('TES015\0')])), null), 'model').model,
     'ESPRO',
   );
-  assert.equal(parseResponse(decodeFrame(rx(6, [9])), null).unit, null);
+  assert.equal(kind(parseResponse(decodeFrame(rx(6, [9])), null), 'unit').unit, null);
   assert.equal(parseResponse(decodeFrame(rx(0x99, [1, 2])), null).kind, 'unknown');
-  assert.equal(parseResponse(decodeFrame(rx(1, [0, 0, 0, 10, 0, 1, 0, 1], 1)), 'g').weight, 1);
+  assert.equal(
+    measurement(parseResponse(decodeFrame(rx(1, [0, 0, 0, 10, 0, 1, 0, 1], 1)), 'g')).weight,
+    1,
+  );
   assert.throws(() => parseResponse(decodeFrame(rx(8, [9, 9])), null));
   assert.throws(() => parseResponse(decodeFrame(rx(9, [1, 3, 0])), null));
   assert.throws(() => parseResponse(decodeFrame(rx(37, [101])), null));
-  assert.equal(parseResponse(decodeFrame(rx(2, [1], 3)), null).accepted, true);
-  assert.equal(parseResponse(decodeFrame(rx(2, [0], 3)), null).accepted, false);
+  assert.equal(kind(parseResponse(decodeFrame(rx(2, [1], 3)), null), 'ack').accepted, true);
+  assert.equal(kind(parseResponse(decodeFrame(rx(2, [0], 3)), null), 'ack').accepted, false);
 });
 test('legacy single/dual signed LE, clamped upper sensor and short packets', () => {
   const bytes = Buffer.alloc(9);

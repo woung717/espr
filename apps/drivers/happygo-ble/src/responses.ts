@@ -1,4 +1,4 @@
-import type { Appointment } from './commands';
+import { type Appointment, type PcmMode, pcmModeFromIndex } from './commands';
 import type { Family, ModelId } from './models';
 import { identifyProject } from './models';
 import { type Message, ProtocolError } from './protocol';
@@ -11,6 +11,19 @@ export const PCM_STATES = [
   'hotWatering',
   'hotWaterComplete',
 ] as const;
+/** Running PCM state index per extraction mode; other indices are stopped or transitional. */
+export const PCM_MODE_STATES: Readonly<Record<PcmMode, number>> = Object.freeze({
+  hotExtraction: 1,
+  hotWater: 5,
+  onlyExtraction: 3,
+});
+const PCM_STOPPED_STATES = new Set([0, 2, 4, 6]);
+export function modeForStateCode(code: number | null | undefined): PcmMode | undefined {
+  return (Object.keys(PCM_MODE_STATES) as PcmMode[]).find((mode) => PCM_MODE_STATES[mode] === code);
+}
+export function isStoppedState(code: number | null | undefined): boolean {
+  return code != null && PCM_STOPPED_STATES.has(code);
+}
 export const PCM_ERRORS = [
   'normal',
   'dryBurning',
@@ -216,7 +229,7 @@ export function parseResponse(family: Family, message: Message): Response {
     return {
       kind: 'appointment',
       value: {
-        mode: data[0],
+        mode: pcmModeFromIndex(data[0]),
         hour: data[1],
         minute: data[2],
         tip: data[3] ? 'alarm' : 'silent',

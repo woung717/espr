@@ -1,58 +1,117 @@
-const { test } = require('node:test');
-const assert = require('node:assert/strict');
-const {
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import {
   BlackMirrorDriver,
-  encodeText,
-  decodeFrame,
+  type BleTransport,
   crc16,
   DeviceRejectedError,
-} = require('../dist');
-function rx(code, payload, op = 2) {
-  const data = Uint8Array.from([165, 90, op, code, 0, payload.length, ...payload, 0, 0]);
+  type DriverClock,
+  decodeFrame,
+  encodeText,
+  type ModelId,
+} from '../src';
+
+function rx(code: number, payload: Iterable<number>, op: number = 2) {
+  const values = [...payload];
+  const data = Uint8Array.from([165, 90, op, code, 0, values.length, ...values, 0, 0]);
   const crc = crc16(data.subarray(0, -2));
   data[data.length - 2] = crc >> 8;
   data[data.length - 1] = crc & 255;
   return data;
 }
-const turn = () => new Promise((resolve) => setImmediate(resolve));
+const turn = () => new Promise<void>((resolve) => setImmediate(resolve));
 const deferred = () => {
-  let resolve;
-  let reject;
-  const promise = new Promise((res, rej) => {
+  let resolve: () => void = () => {};
+  let reject: (error: unknown) => void = () => {};
+  const promise = new Promise<void>((res, rej) => {
     resolve = res;
     reject = rej;
   });
   return { promise, resolve, reject };
 };
-class Fake {
-  writes = [];
-  callbacks = [];
+class ManualClock implements DriverClock {
+  time = 0;
+  timers = new Map<ReturnType<typeof setTimeout>, { at: number; fn: () => void }>();
+  nextId = 1;
+  now = () => this.time;
+  setTimeout(handler: () => void, timeout: number) {
+    const id = this.nextId++ as unknown as ReturnType<typeof setTimeout>;
+    this.timers.set(id, { at: this.time + Math.max(0, timeout), fn: handler });
+    return id;
+  }
+  clearTimeout(handle: ReturnType<typeof setTimeout>) {
+    this.timers.delete(handle);
+  }
+  setInterval(): ReturnType<typeof setInterval> {
+    throw new Error('ManualClock intervals are not supported');
+  }
+  clearInterval(): void {}
+  sleep(timeout: number) {
+    return new Promise<void>((resolve) => {
+      this.setTimeout(resolve, timeout);
+    });
+  }
+  async advance(ms: number) {
+    const end = this.time + Math.max(0, ms);
+    for (;;) {
+      await flush();
+      let nextId: ReturnType<typeof setTimeout> | undefined;
+      let next: { at: number; fn: () => void } | undefined;
+      for (const [id, timer] of this.timers) {
+        if (timer.at <= end && (!next || timer.at < next.at)) {
+          nextId = id;
+          next = timer;
+        }
+      }
+      if (!next) {
+        break;
+      }
+      this.timers.delete(nextId);
+      this.time = next.at;
+      next.fn();
+    }
+    this.time = end;
+    await flush();
+  }
+}
+const flush = async () => {
+  for (let i = 0; i < 50; i++) {
+    await Promise.resolve();
+  }
+};
+class Fake implements BleTransport {
+  writes: Uint8Array[] = [];
+  callbacks: ((data: Uint8Array) => void)[] = [];
   openCount = 0;
   closed = 0;
   unit = 0;
+  data: (data: Uint8Array) => void = () => {};
+  error: (error: Error) => void = () => {};
+  onWrite?: (data: Uint8Array) => void | Promise<void>;
+  firmwareName?: string;
   async open() {
     this.openCount++;
   }
   async close() {
     this.closed++;
   }
-  subscribe(data, error) {
-    this.data = data;
-    this.error = error;
-    this.callbacks.push(data);
+  subscribe(onData: (data: Uint8Array) => void, onError: (error: Error) => void) {
+    this.data = onData;
+    this.error = onError;
+    this.callbacks.push(onData);
     return () => {};
   }
-  async read(_service, char) {
+  async read(_service: string, char: string) {
     return encodeText(char.includes('2a24') ? 'TES08' : 'test');
   }
-  async write(data) {
+  async write(data: Uint8Array) {
     this.writes.push(data.slice());
     if (this.onWrite) {
       return this.onWrite(data);
     }
     this.answer(data);
   }
-  answer(data) {
+  answer(data: Uint8Array) {
     if (data[0] !== 165) {
       return;
     }
@@ -75,9 +134,11 @@ class Fake {
     this.data(rx(frame.command, payload));
   }
 }
-async function ready(model = 'BASIC3', options = {}) {
+async function ready(model: ModelId = 'BASIC3', options: Record<string, unknown> = {}) {
   const transport = new Fake();
-  transport.firmwareName = { DOT: 'TES017', ESPRO: 'TES015', BASIC3: 'TES016' }[model];
+  transport.firmwareName = ({ DOT: 'TES017', ESPRO: 'TES015', BASIC3: 'TES016' } as const)[
+    model as 'DOT' | 'ESPRO' | 'BASIC3'
+  ];
   const driver = new BlackMirrorDriver(transport, model, {
     timeoutMs: 100,
     minWriteGapMs: 0,
@@ -89,7 +150,7 @@ async function ready(model = 'BASIC3', options = {}) {
   return { driver, transport };
 }
 test('initialize and common control commands for all four models', async () => {
-  for (const model of ['DOT', 'BASIC3', 'ESPRO', 'OLD_DOUBLE']) {
+  for (const model of ['DOT', 'BASIC3', 'ESPRO', 'OLD_DOUBLE'] as const) {
     const { driver, transport } = await ready(model);
     assert.equal(driver.isReady, true);
     for (const method of ['tare', 'startTimer', 'pauseTimer', 'resetTimer']) {
@@ -119,10 +180,13 @@ test('controls are gated by initialization and model identity', async () => {
   const transport = new Fake();
   const driver = new BlackMirrorDriver(transport, 'DOT', { minWriteGapMs: 0 });
   await driver.connect();
-  assert.throws(() => driver.tare(), /initialize/);
+  await assert.rejects(driver.tare(), /initialize/);
   await assert.rejects(driver.initialize(), /reports TES016/);
   assert.equal(driver.isConnected, false);
-  assert.throws(() => new BlackMirrorDriver({ model: 'ESPRO' }, 'BASIC3'), /mismatch/);
+  assert.throws(
+    () => new BlackMirrorDriver({ model: 'ESPRO' } as unknown as BleTransport, 'BASIC3'),
+    /mismatch/,
+  );
 });
 test('unknown units and malformed initialization replies cannot mark ready', async () => {
   const t = new Fake();
@@ -164,7 +228,7 @@ test('measurement units, monotonic timestamps, snapshots and model-specific sens
 test('unit transitions suppress scaled samples until readback', async () => {
   const { driver, transport } = await ready();
   const gate = deferred();
-  let unitQuery;
+  let unitQuery: Uint8Array | undefined;
   transport.onWrite = (data) => {
     const frame = decodeFrame(data);
     if (frame.op === 3) {
@@ -222,7 +286,8 @@ test('negative ACK rejects only that command and next queued command continues',
   await driver.disconnect();
 });
 test('queries are resent once after the original 1500ms response wait', async () => {
-  const { driver, transport } = await ready('BASIC3', { timeoutMs: 5000 });
+  const clock = new ManualClock();
+  const { driver, transport } = await ready('BASIC3', { timeoutMs: 5000, clock });
   let writes = 0;
   transport.onWrite = (data) => {
     writes += 1;
@@ -231,32 +296,40 @@ test('queries are resent once after the original 1500ms response wait', async ()
     }
     transport.answer(data);
   };
-  const result = await driver.getTimer();
+  const pending = driver.getTimer();
+  await clock.advance(4000);
+  const result = await pending;
   assert.equal(result.confirmation, 'protocol');
   assert.equal(transport.writes.length, 2);
   await driver.disconnect();
 });
 
 test('a late first-attempt answer resolves the resent query without a third write', async () => {
-  const { driver, transport } = await ready('BASIC3', { timeoutMs: 5000 });
+  const clock = new ManualClock();
+  const { driver, transport } = await ready('BASIC3', { timeoutMs: 5000, clock });
   let writes = 0;
   transport.onWrite = () => {
     writes += 1;
     if (writes === 1) {
       // The answer to the first attempt arrives during the retry wait window.
-      setTimeout(() => transport.data(rx(2, [3])), 1700);
+      clock.setTimeout(() => transport.data(rx(2, [3])), 1700);
     }
   };
-  const result = await driver.getTimer();
+  const pending = driver.getTimer();
+  await clock.advance(4000);
+  const result = await pending;
   assert.equal(result.confirmation, 'protocol');
   assert.equal(transport.writes.length, 2);
   await driver.disconnect();
 });
 
 test('timeout invalidates current and queued commands without mutation replay', async () => {
-  const { driver, transport } = await ready('BASIC3', { timeoutMs: 25 });
+  const clock = new ManualClock();
+  const { driver, transport } = await ready('BASIC3', { timeoutMs: 25, clock });
   transport.onWrite = () => new Promise(() => {});
-  const results = await Promise.allSettled([driver.tare(), driver.startTimer()]);
+  const pending = Promise.allSettled([driver.tare(), driver.startTimer()]);
+  await clock.advance(500);
+  const results = await pending;
   assert.deepEqual(
     results.map((r) => r.status),
     ['rejected', 'rejected'],
@@ -314,26 +387,27 @@ test('capability guards, advanced commands and input validation', async () => {
   await driver.setPowderWeight(18.25);
   await driver.setName('저울');
   await driver.setSound(false);
-  const frames = transport.writes.map(decodeFrame);
+  const frames = transport.writes.map((data) => decodeFrame(data));
   assert.deepEqual([...frames[3].payload], [1, 44, 0, 0]);
   assert.deepEqual([...frames[8].payload], [4, 0, 0, 0, 182]);
   for (const fn of [
     () => driver.setBrightness(101),
     () => driver.setModeStage(1, 1),
     () => driver.setPowderWeight(NaN),
+    // @ts-expect-error asserting the runtime guard for an unsupported precision
     () => driver.setPrecisionRaw(3),
     () => driver.setName('\0'),
   ]) {
-    assert.throws(fn);
+    await assert.rejects(fn);
   }
   await driver.disconnect();
   const dot = await ready('DOT');
-  assert.throws(() => dot.driver.setBrightness(50));
-  assert.throws(() => dot.driver.getSaturation());
-  assert.throws(() => dot.driver.setSound(true));
+  await assert.rejects(dot.driver.setBrightness(50));
+  await assert.rejects(dot.driver.getSaturation());
+  await assert.rejects(dot.driver.setSound(true));
   await dot.driver.disconnect();
   const legacy = await ready('OLD_DOUBLE');
-  assert.throws(() => legacy.driver.getUnit());
+  await assert.rejects(legacy.driver.getUnit());
   await legacy.driver.setName('한');
   assert.deepEqual([...legacy.transport.writes[0]], [11, 3, ...encodeText('한')]);
   await legacy.driver.disconnect();
@@ -425,7 +499,7 @@ test('powerOff prevents subsequent mutations and closes only after native comple
   transport.onWrite = () => gate.promise;
   const off = driver.powerOff();
   assert.equal(driver.isReady, false);
-  assert.throws(() => driver.startTimer(), /initialize/);
+  await assert.rejects(driver.startTimer(), /initialize/);
   await turn();
   assert.equal(driver.isConnected, true);
   gate.resolve();

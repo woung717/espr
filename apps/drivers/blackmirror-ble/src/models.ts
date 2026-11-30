@@ -1,6 +1,8 @@
 import type { CrcPolicy } from './protocol';
 
-export type ModelId = 'OLD_DOUBLE' | 'DOT' | 'BASIC3' | 'ESPRO';
+export const SCALE_MODEL_IDS = ['OLD_DOUBLE', 'DOT', 'BASIC3', 'ESPRO'] as const;
+export type ScaleModelId = (typeof SCALE_MODEL_IDS)[number];
+export type ModelId = ScaleModelId;
 export type WeightUnit = 'g' | 'oz';
 export interface ModelProfile {
   readonly id: ModelId;

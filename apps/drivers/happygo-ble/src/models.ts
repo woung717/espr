@@ -1,5 +1,6 @@
 export const MODEL_IDS = ['PCM03', 'PCM03S', 'PCM03SPRO', 'PCM03SMAX', 'PCM03SMAXP'] as const;
 export type ModelId = (typeof MODEL_IDS)[number];
+export type MachineModelId = ModelId;
 export type Family = 'pcm';
 export interface ModelProfile {
   readonly id: ModelId;
@@ -47,3 +48,15 @@ export function identifyProject(project: string): ModelId | undefined {
   const value = project.trim().toUpperCase();
   return MODEL_IDS.find((id) => id === value);
 }
+
+/** PCM machines expose one GATT service regardless of project number. */
+export interface GattProfile {
+  readonly service: string;
+  readonly notify: string;
+  readonly write: string;
+}
+export const GATT: GattProfile = Object.freeze({
+  service: '0000fff0-0000-1000-8000-00805f9b34fb',
+  notify: '0000fff1-0000-1000-8000-00805f9b34fb',
+  write: '0000fff2-0000-1000-8000-00805f9b34fb',
+});

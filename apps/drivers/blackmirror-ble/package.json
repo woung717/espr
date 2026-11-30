@@ -26,8 +26,8 @@
   ],
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "test": "npm run build && node --test test/*.test.cjs",
-    "check": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.examples.json",
+    "test": "tsx --test test/*.test.ts",
+    "check": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.examples.json && tsc -p tsconfig.test.json",
     "lint": "biome check . --error-on-warnings",
     "lint:fix": "biome check . --write",
     "format": "biome format . --write"
@@ -42,7 +42,9 @@
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.6",
+    "@types/node": "^22.20.7",
     "react-native-ble-plx": "3.5.1",
+    "tsx": "^4.23.15",
     "typescript": "5.9.3"
   }
 }

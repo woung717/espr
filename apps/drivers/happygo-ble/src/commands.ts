@@ -1,4 +1,3 @@
-import type { Family } from './models';
 import { byte, integer } from './protocol';
 export type TemperatureUnit = 'celsius' | 'fahrenheit';
 export type PcmMode = 'hotExtraction' | 'hotWater' | 'onlyExtraction';
@@ -13,8 +12,16 @@ export const PCM_WORK_MODES: Readonly<Record<PcmMode, number>> = Object.freeze({
   hotWater: 0,
   onlyExtraction: 2,
 });
+export const PCM_MODE_ORDER = ['hotExtraction', 'hotWater', 'onlyExtraction'] as const;
+/** Validate a wire appointment index and name it; JS callers may still pass the index. */
+export function pcmModeFromIndex(index: number): PcmMode {
+  return PCM_MODE_ORDER[integer(index, 0, PCM_MODE_ORDER.length - 1, 'appointment mode')];
+}
+function appointmentMode(mode: PcmMode | number): PcmMode {
+  return typeof mode === 'number' ? pcmModeFromIndex(mode) : mode;
+}
 export interface Appointment {
-  mode: number;
+  mode: PcmMode;
   hour: number;
   minute: number;
   tip: 'silent' | 'alarm';
@@ -42,15 +49,15 @@ function command(name: string, code: number, values: number[] = [], responseCode
 export const commands = {
   deviceInfo: () => command('deviceInfo', 0x08),
   deviceState: () => command('deviceState', 0x00),
-  appointment: (_family: Family) => command('appointment', 0x24),
-  todayCups: (_family: Family) => command('todayCups', 0x19),
+  appointment: () => command('appointment', 0x24),
+  todayCups: () => command('todayCups', 0x19),
   history: (clear = false) => command(clear ? 'clearHistory' : 'history', 0x06, [clear ? 1 : 0]),
   temperatureSettings: () => command('temperatureSettings', 0x15),
   workParameters: () => command('workParameters', 0x17),
   reset: () => command('reset', 0x20),
-  temperature: (_family: Family, wireValue: number) =>
+  temperature: (wireValue: number) =>
     command('setTemperature', 0x16, [byte(wireValue, 'temperature wire value')]),
-  work: (_family: Family, enabled: boolean, mode?: PcmMode) => {
+  work: (enabled: boolean, mode: PcmMode) => {
     if (typeof enabled !== 'boolean') {
       throw new TypeError('enabled must be boolean');
     }
@@ -59,8 +66,11 @@ export const commands = {
     }
     return command('setWork', 0x02, [PCM_WORK_MODES[mode], enabled ? 1 : 0]);
   },
-  setAppointment: (_family: Family, value: Appointment) => {
-    integer(value.mode, 0, 2, 'appointment mode');
+  setAppointment: (value: Appointment) => {
+    const mode = appointmentMode(value.mode as PcmMode | number);
+    if (!Object.prototype.hasOwnProperty.call(PCM_MODES, mode)) {
+      throw new TypeError('Invalid appointment mode');
+    }
     integer(value.hour, 0, 23, 'hour');
     integer(value.minute, 0, 59, 'minute');
     byte(value.beepIndex, 'beepIndex');
@@ -71,7 +81,7 @@ export const commands = {
       throw new TypeError('enabled must be boolean');
     }
     return command('setAppointment', 0x23, [
-      value.mode,
+      PCM_MODES[mode],
       value.hour,
       value.minute,
       value.tip === 'alarm' ? 1 : 0,
@@ -113,6 +123,34 @@ export const commands = {
     ]);
   },
 };
+
+/** Decode the Fahrenheit wire value into the unit shown by the app. */
+export function temperatureFromWire(wire: number, unit: TemperatureUnit): number {
+  if (!Number.isFinite(wire)) {
+    throw new RangeError('Temperature wire value must be finite');
+  }
+  if (unit === 'fahrenheit') {
+    return wire;
+  }
+  if (unit !== 'celsius') {
+    throw new TypeError('Invalid temperature unit');
+  }
+  return Math.round((wire - 32) / 1.8);
+}
+/** Convert a Celsius reading to the unit shown by the app; Fahrenheit keeps one decimal. */
+export function temperatureDisplay(celsius: number, unit: TemperatureUnit): number {
+  if (!Number.isFinite(celsius)) {
+    throw new RangeError('Temperature must be finite');
+  }
+  if (unit === 'fahrenheit') {
+    return Number((celsius * 1.8 + 32).toFixed(1));
+  }
+  if (unit !== 'celsius') {
+    throw new TypeError('Invalid temperature unit');
+  }
+  return celsius;
+}
+
 /** Temperature setters use whole Fahrenheit on the wire; PCM status reports Celsius. */
 export function temperatureToWire(value: number, unit: TemperatureUnit): number {
   if (!Number.isFinite(value)) {
@@ -140,8 +178,8 @@ export function temperatureRange(
     throw new TypeError('Invalid temperature unit');
   }
   return {
-    min: Math.round((minWire - 32) / 1.8),
-    max: Math.round((maxWire - 32) / 1.8),
+    min: temperatureFromWire(minWire, 'celsius'),
+    max: temperatureFromWire(maxWire, 'celsius'),
   };
 }
 
@@ -154,6 +192,6 @@ export function temperatureMatchesWire(
   const expected = temperatureToWire(requested, unit);
   return (
     actualWire === expected ||
-    (unit === 'celsius' && Math.round((actualWire - 32) / 1.8) === requested)
+    (unit === 'celsius' && temperatureFromWire(actualWire, 'celsius') === requested)
   );
 }

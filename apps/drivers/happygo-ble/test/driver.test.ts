@@ -1,19 +1,79 @@
-const { test } = require('node:test');
-const assert = require('node:assert/strict');
-const {
-  HappyGoDriver,
-  encodeFrame,
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import {
+  type BleTransport,
   CommandTimeoutError,
   DisconnectedError,
+  type DriverClock,
+  encodeFrame,
+  type Fragment,
+  HappyGoDriver,
+  systemClock,
   temperatureRange,
-} = require('../dist');
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-class FakeTransport {
+} from '../src';
+
+class ManualClock implements DriverClock {
+  time = 0;
+  timers = new Map<ReturnType<typeof setTimeout>, { at: number; fn: () => void }>();
+  nextId = 1;
+  now = () => this.time;
+  setTimeout(handler: () => void, timeout: number) {
+    const id = this.nextId++ as unknown as ReturnType<typeof setTimeout>;
+    this.timers.set(id, { at: this.time + Math.max(0, timeout), fn: handler });
+    return id;
+  }
+  clearTimeout(handle: ReturnType<typeof setTimeout>) {
+    this.timers.delete(handle);
+  }
+  setInterval(): ReturnType<typeof setInterval> {
+    throw new Error('ManualClock intervals are not supported');
+  }
+  clearInterval(): void {}
+  sleep(timeout: number) {
+    return new Promise<void>((resolve) => {
+      this.setTimeout(resolve, timeout);
+    });
+  }
+  async advance(ms: number) {
+    const end = this.time + Math.max(0, ms);
+    for (;;) {
+      await flush();
+      let nextId: ReturnType<typeof setTimeout> | undefined;
+      let next: { at: number; fn: () => void } | undefined;
+      for (const [id, timer] of this.timers) {
+        if (timer.at <= end && (!next || timer.at < next.at)) {
+          nextId = id;
+          next = timer;
+        }
+      }
+      if (!next) {
+        break;
+      }
+      this.timers.delete(nextId);
+      this.time = next.at;
+      next.fn();
+    }
+    this.time = end;
+    await flush();
+  }
+}
+const flush = async () => {
+  for (let i = 0; i < 50; i++) {
+    await Promise.resolve();
+  }
+};
+class FakeTransport implements BleTransport {
   openCount = 0;
   closeCount = 0;
-  writes = [];
+  writes: { data: Uint8Array; time: number }[] = [];
   openState = false;
-  constructor(handle = () => {}) {
+  handle: (data: Uint8Array, transport: FakeTransport) => void | Promise<void>;
+  data?: (data: Uint8Array) => void;
+  error?: (error: Error) => void;
+  clock: DriverClock = systemClock;
+  constructor(
+    handle: (data: Uint8Array, transport: FakeTransport) => void | Promise<void> = () => {},
+  ) {
     this.handle = handle;
   }
   async open() {
@@ -24,26 +84,26 @@ class FakeTransport {
     this.closeCount++;
     this.openState = false;
   }
-  subscribe(data, error) {
-    this.data = data;
-    this.error = error;
+  subscribe(onData: (data: Uint8Array) => void, onError: (error: Error) => void) {
+    this.data = onData;
+    this.error = onError;
     return () => {
       this.data = undefined;
       this.error = undefined;
     };
   }
-  async write(data) {
+  async write(data: Uint8Array) {
     if (!this.openState) {
       throw new Error('closed');
     }
-    this.writes.push({ data, time: Date.now() });
+    this.writes.push({ data, time: this.clock.now() });
     await this.handle(data, this);
   }
-  rx(c, p = [], f = 0) {
+  rx(c: number, p: number[] = [], f: Fragment = 0) {
     this.data?.(encodeFrame(c, p, 0x7e, f));
   }
 }
-function automatic(data, t) {
+function automatic(data: Uint8Array, t: FakeTransport) {
   const c = data[4];
   if (c === 8) {
     t.rx(c, [0, 1, 65, 1, 66, 0]);
@@ -67,11 +127,11 @@ test('disconnect from TX event prevents sending the cancelled command', async ()
   const t = new FakeTransport();
   // A native/custom transport may still accept a write until asynchronous close completes.
   t.write = async (data) => {
-    t.writes.push(data);
+    t.writes.push({ data, time: t.clock.now() });
   };
   const d = new HappyGoDriver(t, 'PCM03');
   await d.connect();
-  let closing;
+  let closing: Promise<void> = Promise.resolve();
   d.onEvent((event) => {
     if (event.type === 'tx') {
       closing = d.disconnect();
@@ -82,29 +142,35 @@ test('disconnect from TX event prevents sending the cancelled command', async ()
   assert.equal(t.writes.length, 0);
 });
 test('every model general controls, matching responses, explicit destructive commands', async () => {
-  for (const id of ['PCM03', 'PCM03S', 'PCM03SPRO', 'PCM03SMAX']) {
+  for (const id of ['PCM03', 'PCM03S', 'PCM03SPRO', 'PCM03SMAX'] as const) {
+    const clock = new ManualClock();
     const t = new FakeTransport(automatic),
-      d = new HappyGoDriver(t, id);
+      d = new HappyGoDriver(t, id, { clock });
+    t.clock = clock;
     await d.connect();
-    await d.getDeviceInfo();
-    await d.getAppointment();
-    await d.getTodayCups();
-    await d.getHistory();
-    await d.syncTime(new Date('2026-11-09T00:00Z'), 'utc');
-    await d.setAppointment({
-      mode: 0,
-      hour: 9,
-      minute: 30,
-      tip: 'silent',
-      beepIndex: 0,
-      enabled: false,
-    });
-    await d.setTemperature(60);
-    await d.setWork(true, 'hotExtraction');
-    await d.getDeviceState();
-    await d.setWorkParameters({ pressure: 1, soaking: 2, standstill: 3, extraction: 60 });
-    await d.clearHistory();
-    await d.resetSettings();
+    const run = (async () => {
+      await d.getDeviceInfo();
+      await d.getAppointment();
+      await d.getTodayCups();
+      await d.getHistory();
+      await d.syncTime(new Date('2026-11-09T00:00Z'), 'utc');
+      await d.setAppointment({
+        mode: 'hotExtraction',
+        hour: 9,
+        minute: 30,
+        tip: 'silent',
+        beepIndex: 0,
+        enabled: false,
+      });
+      await d.setTemperature(60);
+      await d.setWork(true, 'hotExtraction');
+      await d.getDeviceState();
+      await d.setWorkParameters({ pressure: 1, soaking: 2, standstill: 3, extraction: 60 });
+      await d.clearHistory();
+      await d.resetSettings();
+    })();
+    await clock.advance(20000);
+    await run;
     assert.ok(t.writes.every((w) => w.data[0] === 0x7f && w.data[4] !== 0xa0));
     const temperature = t.writes.find((w) => w.data[4] === 0x16);
     assert.equal(temperature.data[5], 140);
@@ -113,38 +179,40 @@ test('every model general controls, matching responses, explicit destructive com
 });
 
 test('queue serializes full responses and enforces minimum send interval', async () => {
+  const clock = new ManualClock();
   let count = 0;
   const t = new FakeTransport((data, t) => {
     count++;
-    setTimeout(() => automatic(data, t), 5);
+    clock.setTimeout(() => automatic(data, t), 5);
   });
-  const d = new HappyGoDriver(t, 'PCM03');
+  t.clock = clock;
+  const d = new HappyGoDriver(t, 'PCM03', { clock });
   await d.connect();
-  const first = d.getTodayCups(),
-    second = d.getAppointment(),
-    third = d.getHistory();
-  await Promise.all([first, second, third]);
+  const all = Promise.all([d.getTodayCups(), d.getAppointment(), d.getHistory()]);
+  await clock.advance(1000);
+  await all;
   assert.equal(count, 3);
-  assert.ok(t.writes[1].time - t.writes[0].time >= 19);
-  assert.ok(t.writes[2].time - t.writes[1].time >= 19);
+  assert.ok(t.writes[1].time - t.writes[0].time >= 170);
+  assert.ok(t.writes[2].time - t.writes[1].time >= 170);
   await d.disconnect();
 });
 
 test('native write completion and application response are both required', async () => {
-  let release;
+  let release: () => void = () => {};
   const t = new FakeTransport((data, t) => {
     automatic(data, t);
     return new Promise((resolve) => {
       release = resolve;
     });
   });
-  const d = new HappyGoDriver(t, 'PCM03');
+  const clock = new ManualClock();
+  const d = new HappyGoDriver(t, 'PCM03', { clock });
   await d.connect();
   let done = false;
   const result = d.getTodayCups().then(() => {
     done = true;
   });
-  await sleep(10);
+  await clock.advance(10);
   assert.equal(done, false);
   release();
   await result;
@@ -152,36 +220,46 @@ test('native write completion and application response are both required', async
 });
 
 test('query response arriving during the resend delay still completes', async () => {
+  const clock = new ManualClock();
   const t = new FakeTransport((data, t) => {
-    setTimeout(() => t.rx(data[4], [100, 200, 140]), 30);
+    clock.setTimeout(() => t.rx(data[4], [100, 200, 140]), 30);
   });
+  t.clock = clock;
   const d = new HappyGoDriver(t, 'PCM03', {
+    clock,
     queryAttempts: 2,
     queryTimeoutMs: 20,
     retryDelayMs: 100,
   });
   await d.connect();
-  const result = await d.getTemperatureSettings();
+  const pending = d.getTemperatureSettings();
+  await clock.advance(50);
+  const result = await pending;
   assert.equal(result.response.kind, 'temperatureSettings');
   assert.equal(t.writes.length, 1);
   await d.disconnect();
 });
 
 test('query resend recovers a dropped response', async () => {
+  const clock = new ManualClock();
   let count = 0;
   const t = new FakeTransport((data, t) => {
     count++;
     if (count === 2) {
-      setTimeout(() => t.rx(data[4], [100, 200, 140]), 5);
+      clock.setTimeout(() => t.rx(data[4], [100, 200, 140]), 5);
     }
   });
+  t.clock = clock;
   const d = new HappyGoDriver(t, 'PCM03', {
+    clock,
     queryAttempts: 2,
     queryTimeoutMs: 20,
     retryDelayMs: 5,
   });
   await d.connect();
-  const result = await d.getTemperatureSettings();
+  const pending = d.getTemperatureSettings();
+  await clock.advance(200);
+  const result = await pending;
   assert.equal(result.response.kind, 'temperatureSettings');
   assert.equal(t.writes.length, 2);
   assert.ok(t.writes[1].time - t.writes[0].time >= 170);
@@ -201,10 +279,14 @@ test('mutating commands are not resent', async () => {
 });
 
 test('stop command retries twice at 180ms when the receipt is missing', async () => {
+  const clock = new ManualClock();
   const t = new FakeTransport();
-  const d = new HappyGoDriver(t, 'PCM03', { timeoutMs: 1000 });
+  t.clock = clock;
+  const d = new HappyGoDriver(t, 'PCM03', { clock, timeoutMs: 1000 });
   await d.connect();
-  await assert.rejects(d.setWork(false, 'hotExtraction'), CommandTimeoutError);
+  const pending = d.setWork(false, 'hotExtraction');
+  await clock.advance(1000);
+  await assert.rejects(pending, CommandTimeoutError);
   assert.equal(t.writes.length, 3);
   assert.ok(t.writes[1].time - t.writes[0].time >= 160);
   assert.ok(t.writes[2].time - t.writes[1].time >= 160);
@@ -212,6 +294,7 @@ test('stop command retries twice at 180ms when the receipt is missing', async ()
 });
 
 test('stop command accepts a receipt from a retry', async () => {
+  const clock = new ManualClock();
   let writes = 0;
   const t = new FakeTransport((data, t) => {
     writes++;
@@ -219,9 +302,12 @@ test('stop command accepts a receipt from a retry', async () => {
       t.rx(data[4], [1]);
     }
   });
-  const d = new HappyGoDriver(t, 'PCM03', { timeoutMs: 1000 });
+  t.clock = clock;
+  const d = new HappyGoDriver(t, 'PCM03', { clock, timeoutMs: 1000 });
   await d.connect();
-  const result = await d.setWork(false, 'hotExtraction');
+  const pending = d.setWork(false, 'hotExtraction');
+  await clock.advance(1000);
+  const result = await pending;
   assert.equal(result.command, 'setWork');
   assert.equal(t.writes.length, 2);
   await d.disconnect();
@@ -232,27 +318,31 @@ test('unrelated notifications do not complete a command, fragments complete only
     t.rx(0, [0, 50, 0, 60, 0, 0]);
     t.rx(8, [0, 1, 65], 1);
   });
-  const d = new HappyGoDriver(t, 'PCM03');
+  const clock = new ManualClock();
+  const d = new HappyGoDriver(t, 'PCM03', { clock });
   await d.connect();
   let done = false;
   const p = d.getDeviceInfo().then((r) => {
     done = true;
     return r;
   });
-  await sleep(10);
+  await clock.advance(10);
   assert.equal(done, false);
   assert.equal(d.status.batteryValue, 50);
   t.rx(8, [1, 66, 0], 3);
   const r = await p;
-  assert.equal(r.response.hardwareVersion, 'A');
+  assert.equal(r.response.kind, 'deviceInfo');
+  assert.equal(r.response.kind === 'deviceInfo' ? r.response.hardwareVersion : '', 'A');
   await d.disconnect();
 });
 
 test('timeout invalidates queued work, no automatic replay, reconnect waits native close', async () => {
+  const clock = new ManualClock();
   const t = new FakeTransport();
+  t.clock = clock;
   let closed = false;
   t.close = async () => {
-    await sleep(20);
+    await clock.sleep(20);
     closed = true;
     t.openState = false;
   };
@@ -263,17 +353,24 @@ test('timeout invalidates queued work, no automatic replay, reconnect waits nati
     }
     await originalOpen();
   };
-  const d = new HappyGoDriver(t, 'PCM03', { timeoutMs: 30 });
+  const d = new HappyGoDriver(t, 'PCM03', { clock, timeoutMs: 30 });
   await d.connect();
-  const results = await Promise.allSettled([d.setWork(true, 'hotWater'), d.getTodayCups()]);
-  assert.ok(results[0].reason instanceof CommandTimeoutError);
-  assert.ok(results[1].reason instanceof DisconnectedError);
+  const pending = Promise.allSettled([d.setWork(true, 'hotWater'), d.getTodayCups()]);
+  await clock.advance(500);
+  const results = await pending;
+  const [timeout, disconnected] = results;
+  assert.equal(timeout.status, 'rejected');
+  assert.equal(disconnected.status, 'rejected');
+  assert.ok(timeout.status === 'rejected' && timeout.reason instanceof CommandTimeoutError);
+  assert.ok(disconnected.status === 'rejected' && disconnected.reason instanceof DisconnectedError);
   assert.equal(t.writes.length, 1);
   assert.equal(d.isConnected, false);
   await d.connect();
   t.handle = automatic;
   await d.getTodayCups();
-  await d.disconnect();
+  const closing = d.disconnect();
+  await clock.advance(1000);
+  await closing;
 });
 
 test('disconnect rejects active/queued commands and clears fragments/status', async () => {
@@ -281,7 +378,7 @@ test('disconnect rejects active/queued commands and clears fragments/status', as
   const d = new HappyGoDriver(t, 'PCM03');
   await d.connect();
   const both = Promise.allSettled([d.getDeviceInfo(), d.getHistory()]);
-  await sleep(5);
+  await flush();
   t.rx(8, [0, 1], 1);
   await d.disconnect();
   assert.ok((await both).every((x) => x.status === 'rejected'));
@@ -293,8 +390,9 @@ test('disconnect rejects active/queued commands and clears fragments/status', as
 });
 
 test('malformed matching response reports protocol error, valid response still completes', async () => {
+  const clock = new ManualClock();
   const t = new FakeTransport((_data, t) => t.rx(0, [1]));
-  const d = new HappyGoDriver(t, 'PCM03');
+  const d = new HappyGoDriver(t, 'PCM03', { clock });
   const errors = [];
   d.onEvent((e) => {
     if (e.type === 'error') {
@@ -303,7 +401,7 @@ test('malformed matching response reports protocol error, valid response still c
   });
   await d.connect();
   const p = d.getDeviceState();
-  await sleep(5);
+  await clock.advance(5);
   assert.equal(errors.length, 1);
   t.rx(0, [0, 50, 0, 60, 0, 0]);
   await p;
@@ -317,7 +415,8 @@ test('write failure rejects pending and queue without unhandled rejections', asy
   const d = new HappyGoDriver(t, 'PCM03');
   await d.connect();
   const r = await Promise.allSettled([d.getTodayCups(), d.getHistory()]);
-  assert.match(r[0].reason.message, /native write failed/);
+  assert.equal(r[0].status, 'rejected');
+  assert.match(r[0].status === 'rejected' ? String(r[0].reason) : '', /native write failed/);
   assert.equal(r[1].status, 'rejected');
   assert.equal(d.isConnected, false);
 });
@@ -375,9 +474,11 @@ test('timeout also covers native write hanging after an immediate device respons
 });
 
 test('native close is reserved before reconnect requested by connection event', async () => {
+  const clock = new ManualClock();
   const t = new FakeTransport();
+  t.clock = clock;
   let closeFinished = false,
-    reconnect;
+    reconnect: Promise<void> = Promise.resolve();
   const originalOpen = t.open.bind(t);
   t.open = async () => {
     if (t.openCount) {
@@ -386,11 +487,11 @@ test('native close is reserved before reconnect requested by connection event', 
     await originalOpen();
   };
   t.close = async () => {
-    await sleep(10);
+    await clock.sleep(10);
     closeFinished = true;
     t.openState = false;
   };
-  const d = new HappyGoDriver(t, 'PCM03', { timeoutMs: 25 });
+  const d = new HappyGoDriver(t, 'PCM03', { clock, timeoutMs: 25 });
   await d.connect();
   let once = true;
   d.onEvent((e) => {
@@ -399,17 +500,21 @@ test('native close is reserved before reconnect requested by connection event', 
       reconnect = d.connect();
     }
   });
-  await assert.rejects(d.getTodayCups(), CommandTimeoutError);
+  const pending = assert.rejects(d.getTodayCups(), CommandTimeoutError);
+  await clock.advance(100);
+  await pending;
   await reconnect;
   assert.equal(d.isConnected, true);
-  await d.disconnect();
+  const closing = d.disconnect();
+  await clock.advance(1000);
+  await closing;
 });
 
 test('consumer disconnect during frame event prevents stale status update', async () => {
   const t = new FakeTransport(),
     d = new HappyGoDriver(t, 'PCM03');
   await d.connect();
-  let closing;
+  let closing: Promise<void> = Promise.resolve();
   d.onEvent((e) => {
     if (e.type === 'frame') {
       closing = d.disconnect();
@@ -473,17 +578,18 @@ test('Celsius bounds round like the original app and allow a 96 C maximum', asyn
 });
 
 test('temperature changes pace writes and readbacks for firmware that drops fast commands', async () => {
+  const clock = new ManualClock();
   let lastWrite = -Infinity;
   let target = 140;
   const t = new FakeTransport(async (data, peer) => {
-    const now = Date.now();
+    const now = clock.now();
     const gap = now - lastWrite;
     lastWrite = now;
     // Reproduce the physical trace: a fast next command loses its response.
     if (gap < 170) {
       return;
     }
-    await sleep(60);
+    await clock.sleep(60);
     if (data[4] === 0x16) {
       target = data[5];
       peer.rx(0x16, [target]);
@@ -491,15 +597,23 @@ test('temperature changes pace writes and readbacks for firmware that drops fast
       peer.rx(0x15, [100, 204, target]);
     }
   });
-  const d = new HappyGoDriver(t, 'PCM03SMAXP', { timeoutMs: 100 });
+  t.clock = clock;
+  const d = new HappyGoDriver(t, 'PCM03SMAXP', { clock, timeoutMs: 100 });
   try {
     await d.connect();
-    await d.getTemperatureSettings();
-    for (const temperature of [70, 71, 72]) {
-      await d.setTemperature(temperature);
-      const result = await d.getTemperatureSettings();
-      assert.equal(result.response.presetWire, Math.round(temperature * 1.8 + 32));
-    }
+    const run = (async () => {
+      await d.getTemperatureSettings();
+      for (const temperature of [70, 71, 72]) {
+        await d.setTemperature(temperature);
+        const result = await d.getTemperatureSettings();
+        assert.equal(
+          result.response.kind === 'temperatureSettings' ? result.response.presetWire : -1,
+          Math.round(temperature * 1.8 + 32),
+        );
+      }
+    })();
+    await clock.advance(10000);
+    await run;
     assert.equal(t.writes.filter((w) => w.data[4] === 0x16).length, 3);
     assert.equal(d.isConnected, true);
   } finally {
@@ -572,28 +686,37 @@ test('a lost temperature receipt and dead readback still invalidate the link', a
 });
 
 test('command cooldown starts after a matched response rather than only the prior send', async () => {
+  const clock = new ManualClock();
   let readyAt = -Infinity;
   let target = 140;
   const t = new FakeTransport(async (data, peer) => {
-    if (Date.now() < readyAt) {
+    if (clock.now() < readyAt) {
       return;
     }
-    await sleep(100);
+    await clock.sleep(100);
     if (data[4] === 0x16) {
       target = data[5];
       peer.rx(0x16, [target]);
     } else if (data[4] === 0x15) {
       peer.rx(0x15, [100, 204, target]);
     }
-    readyAt = Date.now() + 120;
+    readyAt = clock.now() + 120;
   });
-  const d = new HappyGoDriver(t, 'PCM03SMAXP', { timeoutMs: 150 });
+  t.clock = clock;
+  const d = new HappyGoDriver(t, 'PCM03SMAXP', { clock, timeoutMs: 150 });
   try {
     await d.connect();
-    await d.getTemperatureSettings();
-    await d.setTemperature(70);
-    const result = await d.getTemperatureSettings();
-    assert.equal(result.response.presetWire, 158);
+    const run = (async () => {
+      await d.getTemperatureSettings();
+      await d.setTemperature(70);
+      return d.getTemperatureSettings();
+    })();
+    await clock.advance(10000);
+    const result = await run;
+    assert.equal(
+      result.response.kind === 'temperatureSettings' ? result.response.presetWire : -1,
+      158,
+    );
     assert.equal(d.isConnected, true);
   } finally {
     await d.disconnect();
@@ -609,12 +732,12 @@ test('identity milestone precedes remaining reads and follows model verification
     }
   });
   const d = new HappyGoDriver(t, 'PCM03', { minWriteGapMs: 20 });
-  let release;
-  const gate = new Promise((resolve) => {
+  let release: () => void = () => {};
+  const gate = new Promise<void>((resolve) => {
     release = resolve;
   });
-  let identified;
-  const reached = new Promise((resolve) => {
+  let identified: () => void = () => {};
+  const reached = new Promise<void>((resolve) => {
     identified = resolve;
   });
   await d.connect();

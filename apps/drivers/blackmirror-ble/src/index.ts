@@ -1,3 +1,4 @@
+export { type DriverClock, systemClock } from './clock';
 export * from './driver';
 export * from './models';
 export * from './protocol';
