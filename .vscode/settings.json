@@ -1,0 +1,9 @@
+{
+  // The repo root has no ESLint config/tsconfig, so the ESLint extension must
+  // infer the working directory from each package's own eslint config.
+  // Without this, `import/no-unresolved` cannot resolve the `@/*` TS paths.
+  "eslint.workingDirectories": [{ "mode": "auto" }],
+  // Use the same TypeScript version as CI instead of VS Code's bundled one.
+  "js/ts.tsdk.path": "apps/mobile/node_modules/typescript/lib",
+  "js/ts.tsdk.promptToUseWorkspaceVersion": true
+}
