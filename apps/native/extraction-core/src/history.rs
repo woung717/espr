@@ -43,12 +43,13 @@ fn native_records(directory: &Path) -> Result<Vec<Value>, String> {
         if path.extension().is_none_or(|v| v != "json") {
             continue;
         }
-        let bytes = fs::read(path).map_err(|_| "storageFailed")?;
-        if let Ok(record) = serde_json::from_slice::<Value>(&bytes)
-            && record["summary"]["id"].is_string()
-        {
-            records.push(record);
+        let bytes = fs::read(&path).map_err(|_| "storageFailed")?;
+        let record: Value =
+            serde_json::from_slice(&bytes).map_err(|_| "storageFailed")?;
+        if !record["summary"]["id"].is_string() {
+            return Err("storageFailed".into());
         }
+        records.push(record);
     }
     records.sort_by(|a, b| {
         (

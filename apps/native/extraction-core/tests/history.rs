@@ -641,3 +641,24 @@ fn failure_opt_in_preserves_measurement_and_stop_eligibility_checks() {
         "invalidSetting"
     );
 }
+
+#[test]
+fn unreadable_record_surfaces_storage_failure_without_replacing_the_catalog() {
+    let store = Store::new();
+    store.write("good.json", &shot("good", "pair", "2026-01-01", 17.0));
+    let built = store.request("historyRetrain", json!({"records":[]}));
+    assert_eq!(built["trainedShots"], 1);
+    let catalog = store.0.join("models/state.json");
+    let before = fs::read_to_string(&catalog).unwrap();
+    fs::write(store.0.join("broken.json"), "{not-json").unwrap();
+
+    assert_eq!(
+        store.request("historyList", json!({}))["error"],
+        "storageFailed"
+    );
+    assert_eq!(
+        store.request("historyRetrain", json!({"records":[]}))["error"],
+        "storageFailed"
+    );
+    assert_eq!(fs::read_to_string(catalog).unwrap(), before);
+}
