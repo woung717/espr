@@ -1,4 +1,4 @@
-import { createSyntheticExtraction, DEV_DEFAULT_PROFILE } from "./devSimulation"
+import { createSyntheticExtraction } from "./devSimulation"
 import { exampleExtraction } from "./exampleExtraction"
 import type { ExtractionConfig, ExtractionRecord } from "./types"
 
@@ -43,12 +43,7 @@ function seeded(seed: number) {
 function synthetic(seed: number, records: ExtractionRecord[] = history) {
   return createSyntheticExtraction({
     config,
-    profile: DEV_DEFAULT_PROFILE,
     machineContext,
-    machineId: config.machineId,
-    machineModel: config.machineModel,
-    scaleId: config.scaleId,
-    scaleModel: config.scaleModel,
     model,
     modelKey: "dev",
     history: records,

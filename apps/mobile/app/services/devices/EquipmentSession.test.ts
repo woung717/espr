@@ -1,4 +1,3 @@
-import { crc16 } from "@espr/blackmirror-ble"
 import { encodeFrame } from "@espr/happygo-ble"
 
 import {
@@ -6,173 +5,13 @@ import {
   type EquipmentSessionOptions,
   type SavedDevice,
 } from "./EquipmentSession"
-import type {
-  BleEvent,
-  NativeBle,
-  GattProfile,
-  LinkOptions,
-} from "../../../modules/device-session/NativeBle"
+import { NativePeer } from "../../../test/nativePeer"
 import { exampleExtraction } from "../extraction/exampleExtraction"
 import { ExtractionStorage } from "../extraction/ExtractionStorage"
 
 // Real driver pacing makes multi-device integration scenarios exceed Jest's 5 s default.
 jest.setTimeout(15000)
 
-class NativePeer implements NativeBle {
-  listeners = new Set<(event: BleEvent) => void>()
-  links = new Map<string, string>()
-  profiles: Array<{
-    id: string
-    requiresBond: boolean
-    gatt: GattProfile
-    options: LinkOptions
-  }> = []
-  written: number[][] = []
-  pairingProbes: number[][] = []
-  bondGate?: Promise<void>
-  reportTareZero = false
-  failBond = false
-  wrongModel = false
-  unit = 0
-  appointment = [0, 8, 30, 0, 0, 1]
-  requiresClock = false
-  clockSynced = false
-  machineState = 0
-  machineBattery = 50
-  machineChargeFlags = 0
-  scaleBattery = 90
-  ignoreWork = false
-  dropWorkReceipt = false
-  workParameters = [1, 2, 0, 10, 3, 0, 10]
-  target = 140
-  temperatureMin = 100
-  temperatureMax = 200
-  reportedMachine = "PCM03SMAX"
-  reportedScale = "TES016"
-  emit(event: BleEvent) {
-    for (const listener of this.listeners) listener(event)
-  }
-  addListener(_event: "onEvent", listener: (event: BleEvent) => void) {
-    this.listeners.add(listener)
-    return {
-      remove: () => {
-        this.listeners.delete(listener)
-      },
-    }
-  }
-  async getState(): ReturnType<NativeBle["getState"]> {
-    return { scanning: false, bluetoothState: "poweredOn" as const }
-  }
-  async scan() {}
-  async stopScan() {}
-  async open(
-    id: string,
-    requiresBond: boolean,
-    token: string,
-    pairingProbe: number[],
-    gatt: GattProfile,
-    options: LinkOptions,
-  ) {
-    this.profiles.push({ id, requiresBond, gatt, options })
-    this.links.set(id, token)
-    if (requiresBond) {
-      this.pairingProbes.push(pairingProbe)
-      this.emit({ type: "phase", id, token, phase: "pairing" })
-      if (this.failBond) throw Object.assign(new Error("pairingFailed"), { code: "pairingFailed" })
-      await this.bondGate
-    }
-  }
-  async read(
-    _id: string,
-    _token: string,
-    _service: string,
-    _characteristic: string,
-  ): Promise<number[]> {
-    return []
-  }
-  async close(id: string, token: string) {
-    if (this.links.get(id) === token) this.links.delete(id)
-  }
-  data(id: string, bytes: number[]) {
-    this.emit({ type: "data", id, token: this.links.get(id)!, bytes })
-  }
-  report(id: string, code: number, payload: number[]) {
-    const data = [165, 90, 2, code, 0, payload.length, ...payload]
-    const crc = crc16(Uint8Array.from(data))
-    this.data(id, [...data, crc >> 8, crc & 255])
-  }
-  ack(id: string, code: number) {
-    const data = [165, 90, 3, code, 0, 1, 1]
-    const crc = crc16(Uint8Array.from(data))
-    this.data(id, [...data, crc >> 8, crc & 255])
-  }
-  async write(id: string, _token: string, bytes: number[]) {
-    this.written.push(bytes)
-    if (bytes[0] === 127) {
-      const code = bytes[4]
-      if (code === 4) this.clockSynced = true
-      if (code === 0 && this.requiresClock && !this.clockSynced) return
-      if (code === 0x23) this.appointment = bytes.slice(5)
-      if (code === 0x18) {
-        this.workParameters[0] = bytes[5]
-        this.workParameters[1] = bytes[6]
-        this.workParameters[4] = bytes[7]
-        if (bytes.length > 8) this.workParameters[7] = bytes[8]
-      }
-      if (code === 2 && !this.ignoreWork) {
-        this.machineState = bytes[6] ? [5, 1, 3][bytes[5]] : 0
-        if (this.dropWorkReceipt) return
-      }
-      if (code === 0x16) this.target = bytes[5]
-      const project = this.wrongModel ? "unknown" : this.reportedMachine
-      const payload =
-        code === 8
-          ? [0, 1, 65, 1, 66, project.length, ...Array.from(project, (c) => c.charCodeAt(0))]
-          : code === 0
-            ? [0, this.machineBattery, this.machineChargeFlags, 60, this.machineState, 0]
-            : code === 0x15
-              ? [this.temperatureMin, this.temperatureMax, this.target]
-              : code === 0x17
-                ? this.workParameters
-                : code === 0x24
-                  ? this.appointment
-                  : code === 0x16
-                    ? [bytes[5]]
-                    : [1]
-      this.data(id, [...encodeFrame(code, payload, 126)])
-    } else {
-      const code = bytes[3]
-      if (bytes[2] === 3) {
-        this.ack(id, code)
-        if (code === 0xd && this.reportTareZero) this.report(id, 1, [0, 0, 0, 0, 0, 0, 0, 0, 0])
-        return
-      }
-      const payload =
-        code === 19
-          ? Array.from(this.wrongModel ? "TES017" : this.reportedScale, (c) => c.charCodeAt(0))
-          : code === 6
-            ? [this.unit]
-            : code === 5
-              ? [3, this.scaleBattery]
-              : code === 8
-                ? [1, 0]
-                : code === 0x18
-                  ? [10]
-                  : [1]
-      this.report(id, code, payload)
-    }
-  }
-  discover(id: string, kind: "machine" | "scale") {
-    this.emit({
-      type: "discovery",
-      id,
-      name: kind === "machine" ? "Hi-t-1" : "Scale",
-      rssi: -40,
-      services: ["fff0"],
-      manufacturer: kind === "scale" ? [1, 2] : undefined,
-    })
-  }
-}
 function setup(options: EquipmentSessionOptions = {}) {
   const native = new NativePeer()
   let saved: SavedDevice[] = []
@@ -192,7 +31,10 @@ function setup(options: EquipmentSessionOptions = {}) {
       values.set(key, value)
     },
   })
-  const session = new EquipmentSession(native, store, extractionStore, options)
+  const session = new EquipmentSession(native, store, extractionStore, {
+    driverOptions: { minWriteGapMs: 20, initializePauseMs: 0 },
+    ...options,
+  })
   return { native, store, session, extractionStore, values }
 }
 
@@ -276,10 +118,15 @@ test("native pairing refusal never saves a registration or sends protocol comman
   const { native, store, session } = setup()
   native.failBond = true
   native.discover("scale", "scale")
-  await session.register("scale", "BASIC3")
+  await expect(session.register("scale", "BASIC3")).rejects.toMatchObject({
+    code: "pairingFailed",
+  })
   expect(store.save).not.toHaveBeenCalled()
   expect(native.written).toEqual([])
-  expect((await session.getState()).error).toBe("pairingFailed")
+  expect((await session.getState()).devices[0]).toMatchObject({
+    state: "failed",
+    error: "pairingFailed",
+  })
   await session.dispose()
 })
 
@@ -287,9 +134,14 @@ test("unconfirmed machine identity cannot be persisted", async () => {
   const { native, store, session } = setup()
   native.wrongModel = true
   native.discover("machine", "machine")
-  await session.register("machine", "PCM03SMAX")
+  await expect(session.register("machine", "PCM03SMAX")).rejects.toMatchObject({
+    code: "modelMismatch",
+  })
   expect(store.save).not.toHaveBeenCalled()
-  expect((await session.getState()).error).toBe("modelMismatch")
+  expect((await session.getState()).devices[0]).toMatchObject({
+    state: "failed",
+    error: "modelMismatch",
+  })
   await session.dispose()
 })
 
@@ -318,12 +170,14 @@ test("failed persistence does not mark a new device registered", async () => {
     throw new Error("disk full")
   })
   native.discover("machine", "machine")
-  await session.register("machine", "PCM03SMAX")
+  await expect(session.register("machine", "PCM03SMAX")).rejects.toMatchObject({
+    code: "storageFailed",
+  })
   expect((await session.getState()).devices[0]).toMatchObject({
     registered: false,
     state: "failed",
+    error: "storageFailed",
   })
-  expect((await session.getState()).error).toBe("storageFailed")
   await session.dispose()
 })
 
@@ -364,7 +218,14 @@ test("concurrent requests cannot open two machines", async () => {
   const { native, session } = setup()
   native.discover("one", "machine")
   native.discover("two", "machine")
-  await Promise.all([session.register("one", "PCM03SMAX"), session.register("two", "PCM03SMAX")])
+  const results = await Promise.allSettled([
+    session.register("one", "PCM03SMAX"),
+    session.register("two", "PCM03SMAX"),
+  ])
+  expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1)
+  expect(results.find((result) => result.status === "rejected")).toMatchObject({
+    reason: { code: "categoryBusy" },
+  })
   expect(native.links.size).toBe(1)
   expect(
     (await session.getState()).devices.filter((device) => device.state === "ready"),
@@ -877,7 +738,7 @@ test("appointment writes synchronize local device time and require matching read
   native.discover("machine", "machine")
   await session.register("machine", "PCM03SMAX")
   const appointment = {
-    mode: 2,
+    mode: "onlyExtraction" as const,
     hour: 7,
     minute: 15,
     tip: "alarm" as const,
@@ -1027,9 +888,12 @@ test("automatic scale detection never saves an unrecognized model response", asy
   const { native, store, session } = setup()
   native.reportedScale = "TES999"
   native.discover("scale", "scale")
-  await session.selectDevice("scale")
+  await expect(session.selectDevice("scale")).rejects.toMatchObject({ code: "modelMismatch" })
   expect(store.save).not.toHaveBeenCalled()
-  expect((await session.getState()).error).toBe("modelMismatch")
+  expect((await session.getState()).devices[0]).toMatchObject({
+    state: "failed",
+    error: "modelMismatch",
+  })
   await session.dispose()
 })
 
@@ -1076,7 +940,7 @@ test("a selected running machine reconnects after link loss without replaying st
       subscription.remove()
       reject(new Error("Reconnect did not complete"))
     }, 5000)
-    subscription = session.addListener("onState", (state) => {
+    subscription = session.addListener((state) => {
       if (state.devices[0]?.state === "ready" && state.devices[0]?.operation === "running") {
         clearTimeout(deadline)
         subscription.remove()
@@ -1556,6 +1420,7 @@ test("a pending scale connection does not block commands to the ready machine", 
   const { native, session } = setup()
   native.discover("machine", "machine")
   native.discover("scale", "scale")
+  native.reportedScale = "TES017"
   await session.selectDevice("machine", "PCM03SMAX")
   let release!: () => void
   native.bondGate = new Promise<void>((resolve) => {
@@ -1726,7 +1591,9 @@ test.each(["machine", "scale"] as const)(
       return write(id, token, bytes)
     }
     try {
-      await session.selectDevice(category, category === "machine" ? "PCM03SMAX" : "DOT")
+      await expect(
+        session.selectDevice(category, category === "machine" ? "PCM03SMAX" : "DOT"),
+      ).rejects.toMatchObject({ code: "gattUnavailable" })
       expect((await session.getState()).devices[0]).toMatchObject({
         registered: true,
         state: "disconnected",
@@ -1777,8 +1644,6 @@ test.each(["idle", "running", "background"])(
         .startAutomaticExtraction({
           machineId: "machine",
           scaleId: "scale",
-          machineModel: "ignored",
-          scaleModel: "ignored",
           doseGrams: 18,
           targetGrams: 36,
           mode: "onlyExtraction",
@@ -1792,8 +1657,6 @@ test.each(["idle", "running", "background"])(
         session.startAutomaticExtraction({
           machineId: "machine",
           scaleId: "scale",
-          machineModel: "ignored",
-          scaleModel: "ignored",
           doseGrams: 18,
           targetGrams: 36,
           mode: "onlyExtraction",
@@ -1841,16 +1704,12 @@ test("automatic extraction binds identities, applies the current profile, and ex
     await session.startAutomaticExtraction({
       machineId: "machine",
       scaleId: "scale",
-      machineModel: "ignored",
-      scaleModel: "ignored",
       doseGrams: 18,
       targetGrams: 36,
       mode: "onlyExtraction",
     })
     const config = JSON.parse(startExtraction.mock.calls[0][0])
     expect(config).toMatchObject({
-      machineModel: "PCM03SMAX",
-      scaleModel: "BASIC3",
       machineToken: native.links.get("machine"),
       scaleToken: native.links.get("scale"),
       unit: "g",
@@ -1961,8 +1820,6 @@ test.each(["target", "manual"] as const)(
       await session.startAutomaticExtraction({
         machineId: "machine",
         scaleId: "scale",
-        machineModel: "ignored",
-        scaleModel: "ignored",
         doseGrams: 18,
         targetGrams: 36,
         mode: "hotExtraction",
@@ -2101,14 +1958,27 @@ test("automatic extraction validates a preset profile before changing any machin
       session.startAutomaticExtraction({
         machineId: "machine",
         scaleId: "scale",
-        machineModel: "ignored",
-        scaleModel: "ignored",
         doseGrams: 18,
         targetGrams: 36,
         mode: "hotExtraction",
         profile: {
           name: "Invalid profile",
           wire: 199,
+          unit: "celsius",
+          parameters: { pressure: 8, soaking: 0, standstill: 0, extraction: 200 },
+        },
+      }),
+    ).rejects.toMatchObject({ code: "invalidSetting" })
+    await expect(
+      session.startAutomaticExtraction({
+        machineId: "machine",
+        scaleId: "scale",
+        doseGrams: 18,
+        targetGrams: 36,
+        mode: "hotExtraction",
+        profile: {
+          name: "Non-finite profile",
+          wire: Number.NaN,
           unit: "celsius",
           parameters: { pressure: 8, soaking: 0, standstill: 0, extraction: 200 },
         },
@@ -2131,8 +2001,6 @@ test("dev mode simulates automatic extraction without a scale and saves the comp
     await session.startAutomaticExtraction({
       machineId: "machine",
       scaleId: "",
-      machineModel: "ignored",
-      scaleModel: "BASIC3",
       doseGrams: 18,
       targetGrams: 36,
       mode: "hotExtraction",
@@ -2180,8 +2048,6 @@ test("dev mode manual stop saves the simulated record", async () => {
     await session.startAutomaticExtraction({
       machineId: "machine",
       scaleId: "",
-      machineModel: "ignored",
-      scaleModel: "BASIC3",
       doseGrams: 18,
       targetGrams: 36,
       mode: "onlyExtraction",
@@ -2216,8 +2082,6 @@ test("dev mode simulates automatic extraction without any connected device", asy
     await session.startAutomaticExtraction({
       machineId: "dev-machine",
       scaleId: "dev-simulation",
-      machineModel: "PCM03SMAX",
-      scaleModel: "BASIC3",
       doseGrams: 18,
       targetGrams: 36,
       mode: "hotExtraction",
@@ -2267,8 +2131,6 @@ test("automatic extraction requires the rebuilt native module with no JS fallbac
       session.startAutomaticExtraction({
         machineId: "machine",
         scaleId: "scale",
-        machineModel: "PCM03SMAX",
-        scaleModel: "BASIC3",
         doseGrams: 18,
         targetGrams: 36,
         mode: "onlyExtraction",

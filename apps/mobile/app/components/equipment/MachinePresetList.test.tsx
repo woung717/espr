@@ -1,9 +1,11 @@
 import { act, fireEvent, render } from "@testing-library/react-native"
 
+import { translationsFor } from "@/i18n"
 import { ThemeProvider } from "@/theme/context"
 
-import { en } from "./controls"
 import { MachinePresetList } from "./MachinePresetList"
+
+const en = translationsFor("en").equipment
 
 test("duplicate names render newest first and target their hidden IDs independently", async () => {
   const onApply = jest.fn()

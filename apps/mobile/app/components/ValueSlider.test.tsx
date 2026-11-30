@@ -2,9 +2,8 @@ import { fireEvent, render } from "@testing-library/react-native"
 import { State } from "react-native-gesture-handler"
 import { fireGestureHandler, getByGestureTestId } from "react-native-gesture-handler/jest-utils"
 
+import { ValueSlider } from "@/components/ValueSlider"
 import { ThemeProvider } from "@/theme/context"
-
-import { ValueSlider } from "./ValueSlider"
 
 function renderSlider(onChange = jest.fn(), onCommit = jest.fn()) {
   const view = render(

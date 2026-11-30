@@ -1,10 +1,12 @@
 import { Modal } from "react-native"
 import { fireEvent, render } from "@testing-library/react-native"
 
+import { translationsFor } from "@/i18n"
 import { ThemeProvider } from "@/theme/context"
 
-import { en } from "./controls"
 import { PresetNameDialog } from "./PresetNameDialog"
+
+const en = translationsFor("en").equipment
 
 test("preset naming renders inside its existing sheet and submits a non-empty name once", () => {
   const save = jest.fn()

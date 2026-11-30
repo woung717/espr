@@ -10,6 +10,8 @@ import { MaterialCommunityIcons } from "@expo/vector-icons"
 import { act, fireEvent, render, waitFor } from "@testing-library/react-native"
 import { SafeAreaInsetsContext } from "react-native-safe-area-context"
 
+import { EquipmentSession, type SavedDevice } from "@/services/devices/EquipmentSession"
+import type { DeviceSession, SessionSnapshot } from "@/services/devices/types"
 import { doseStorageKey } from "@/services/extraction/dose"
 import { exampleExtraction } from "@/services/extraction/exampleExtraction"
 import type { ExtractionSummary } from "@/services/extraction/types"
@@ -17,15 +19,15 @@ import { colors } from "@/theme/colors"
 import { ThemeProvider } from "@/theme/context"
 import { storage } from "@/utils/storage"
 
-import { DevicesScreen } from "./DevicesScreen"
-import { shouldRefreshMachine } from "./equipment/controls"
-import type { DeviceSession, SessionSnapshot } from "../../../modules/device-session"
+import { NativePeer } from "../../../test/nativePeer"
+import { AppShell } from "../AppShell"
+import { shouldRefreshMachine } from "./equipment/ControlParts"
 
-jest.mock("../../../modules/device-session", () => ({
-  deviceSession: null,
+jest.mock("@/services/devices/types", () => ({
   MACHINE_MODELS: ["PCM03", "PCM03S", "PCM03SPRO", "PCM03SMAX"],
   SCALE_MODELS: ["DOT", "BASIC3", "ESPRO"],
 }))
+jest.mock("../../services/devices/deviceSession", () => ({ deviceSession: null }))
 
 jest.mock("@expo/vector-icons", () => ({
   Feather: () => null,
@@ -216,7 +218,7 @@ function nativeSession(initial?: Partial<SessionSnapshot>) {
     setScaleTimerMode: jest.fn(async () => {}),
     scaleAction: jest.fn(async () => {}),
     register: jest.fn(async () => {}),
-    addListener: jest.fn((_event, callback) => {
+    addListener: jest.fn((callback) => {
       listener = callback
       return { remove: jest.fn() }
     }),
@@ -235,7 +237,7 @@ function show(session: DeviceSession | null) {
   return render(
     <SafeAreaInsetsContext.Provider value={{ top: 44, bottom: 34, left: 0, right: 0 }}>
       <ThemeProvider>
-        <DevicesScreen session={session} />
+        <AppShell session={session} />
       </ThemeProvider>
     </SafeAreaInsetsContext.Provider>,
   )
@@ -244,6 +246,27 @@ async function loaded(bridge: ReturnType<typeof nativeSession>) {
   await waitFor(() => expect(bridge.session.getState).toHaveBeenCalled())
   await act(async () => {})
 }
+
+test("the equipment screen renders a device registered by a real session", async () => {
+  const native = new NativePeer()
+  let saved: SavedDevice[] = []
+  const session = new EquipmentSession(native, {
+    load: () => saved,
+    save: (records) => {
+      saved = records
+    },
+  })
+  try {
+    native.discover("machine", "machine")
+    await session.register("machine", "PCM03SMAX")
+    const view = show(session)
+    await waitFor(() => expect(view.getByText("Espresso machine · PCM03SMAX")).toBeTruthy())
+    expect(view.getByText("Connected")).toBeTruthy()
+    view.unmount()
+  } finally {
+    await session.dispose()
+  }
+})
 
 test("an empty registration screen searches through the native session", async () => {
   const bridge = nativeSession()
@@ -298,7 +321,7 @@ test("registration asks the session to detect the model instead of presenting a 
   expect(view.getByText("60 °C")).toBeTruthy()
 })
 
-test("a mismatched model stays on registration without a global error card", async () => {
+test("a mismatched model stays on registration and reports the session error", async () => {
   const bridge = nativeSession()
   const view = show(bridge.session)
   await waitFor(() => expect(bridge.session.getState).toHaveBeenCalled())
@@ -316,7 +339,7 @@ test("a mismatched model stays on registration without a global error card", asy
     ],
   })
   expect(view.getByTestId("page-title").props.children).toBe("Equipment")
-  expect(view.queryByText(/model could not be verified/)).toBeNull()
+  expect(view.getByText(/model could not be verified/)).toBeTruthy()
 })
 
 test("machine and scale readings remain visible together and disconnection clears live measurements", async () => {
@@ -562,7 +585,7 @@ test("machine polling only runs when pushed status is stale and the machine is i
 
 test("extraction settings use sliders and extraction schedules live in a separate sheet", async () => {
   const appointment = {
-    mode: 0,
+    mode: "hotExtraction" as const,
     hour: 7,
     minute: 30,
     tip: "alarm" as const,
@@ -2097,7 +2120,6 @@ test("a dev app starts automatic extraction without a scale", async () => {
       expect.objectContaining({
         machineId: "machine",
         scaleId: "dev-simulation",
-        scaleModel: "BASIC3",
       }),
     ),
   )
@@ -2126,8 +2148,6 @@ test("a dev app starts automatic extraction without any connected device", async
       expect.objectContaining({
         machineId: "dev-machine",
         scaleId: "dev-simulation",
-        machineModel: "PCM03SMAX",
-        scaleModel: "BASIC3",
         profile: expect.objectContaining({
           wire: 199,
           unit: "celsius",

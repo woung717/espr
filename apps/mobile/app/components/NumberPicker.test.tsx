@@ -1,9 +1,8 @@
 import { ScrollView } from "react-native"
 import { fireEvent, render } from "@testing-library/react-native"
 
+import { NumberPicker } from "@/components/NumberPicker"
 import { ThemeProvider } from "@/theme/context"
-
-import { NumberPicker } from "./NumberPicker"
 
 const mockScrollTo = jest.fn()
 jest.mock("react-native", () => {

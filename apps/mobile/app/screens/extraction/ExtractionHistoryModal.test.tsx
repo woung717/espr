@@ -9,7 +9,6 @@ import { storage } from "@/utils/storage"
 
 import { ExtractionHistoryModal } from "./ExtractionHistoryModal"
 import blackmirrorRecord from "../../../assets/extraction/blackmirror-284832.json"
-import type { DeviceSession } from "../../../modules/device-session/types"
 
 jest.mock("@expo/vector-icons", () => ({ Feather: () => null }))
 beforeEach(() => {
@@ -41,7 +40,7 @@ function setup(active = false, imported?: ExtractionRecord) {
     <SafeAreaInsetsContext.Provider value={{ top: 0, bottom: 0, left: 0, right: 0 }}>
       <ThemeProvider>
         <ExtractionHistoryModal
-          session={session as unknown as DeviceSession}
+          session={session}
           korean={false}
           onClose={close}
           extractionActive={active}
