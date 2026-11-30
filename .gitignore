@@ -33,3 +33,10 @@ analysis/**/firmware/
 
 # Rust outputs are rebuilt for each native platform.
 **/target/
+
+# desloppify local state
+.desloppify/
+
+# Local agent workspace and generated scorecard
+.opencode/
+scorecard.png

@@ -40,6 +40,27 @@ module.exports = {
       to: {},
     },
     {
+      name: "modules-own-no-app-code",
+      severity: "error",
+      comment:
+        "Native modules are the bridge boundary. Keep domain types and composition in app/ so " +
+        "module code never depends on application layers.",
+      from: { path: "^modules/" },
+      to: { path: "^app/" },
+    },
+    {
+      name: "app-imports-only-native-bridge",
+      severity: "error",
+      comment:
+        "Application code may only import the native bridge implementation from modules/; domain " +
+        "types live in app/services/devices and are composed by the app.",
+      from: { path: "^app/" },
+      to: {
+        path: "^modules/",
+        pathNot: "^modules/device-session/NativeBle\.ts$",
+      },
+    },
+    {
       name: "no-deprecated-core",
       comment:
         "A module depends on a node core module that has been deprecated. Find an alternative - these are " +

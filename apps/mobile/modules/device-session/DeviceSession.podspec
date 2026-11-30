@@ -16,7 +16,7 @@ Pod::Spec.new do |s|
     'LIBRARY_SEARCH_PATHS' => '$(inherited) "$(PODS_CONFIGURATION_BUILD_DIR)/espr-rust"'
   }
   s.dependency 'ExpoModulesCore'
-  s.source_files = 'ios/**/*.{h,m,mm,swift}'
+  s.source_files = 'ios/**/*.{h,m,mm,swift}', 'Core/Sources/DeviceSessionCore/*.swift'
   s.preserve_paths = 'ios/ffi/module.modulemap'
   s.pod_target_xcconfig = {
     'SWIFT_INCLUDE_PATHS' => '$(inherited) "$(PODS_TARGET_SRCROOT)/ios/ffi"',

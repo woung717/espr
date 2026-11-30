@@ -6,7 +6,7 @@
     "typecheck": "npm --prefix apps/drivers/happygo-ble run check && npm --prefix apps/drivers/blackmirror-ble run check && npm --prefix apps/mobile run compile",
     "test:reference": "npm --prefix apps/drivers/happygo-ble test && npm --prefix apps/drivers/blackmirror-ble test",
     "test": "npm run test:reference && npm --prefix apps/mobile test -- --runInBand && npm --prefix apps/mobile run test:rust",
-    "lint": "npm --prefix apps/mobile run lint",
+    "lint": "npm --prefix apps/mobile run lint && npm --prefix apps/mobile run deps:check",
     "format": "npm --prefix apps/mobile run format",
     "test:rust": "npm --prefix apps/mobile run test:rust"
   },

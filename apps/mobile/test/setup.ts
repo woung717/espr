@@ -27,38 +27,10 @@ jest.doMock("react-native", () => {
   )
 })
 
-jest.mock("i18next", () => ({
-  currentLocale: "en",
-  t: (key: string, params: Record<string, string>) => {
-    return `${key} ${JSON.stringify(params)}`
-  },
-  translate: (key: string, params: Record<string, string>) => {
-    return `${key} ${JSON.stringify(params)}`
-  },
-}))
-
 jest.mock("expo-localization", () => ({
   ...jest.requireActual("expo-localization"),
   getLocales: () => [{ languageTag: "en-US", textDirection: "ltr" }],
 }))
-
-jest.mock("../app/i18n/index.ts", () => {
-  const en = jest.requireActual("../app/i18n/en").default
-  const ko = jest.requireActual("../app/i18n/ko").default
-  return {
-    i18n: {
-      isInitialized: true,
-      language: "en",
-      t: (key: string, params: Record<string, string>) => {
-        return `${key} ${JSON.stringify(params)}`
-      },
-      numberToCurrency: jest.fn(),
-    },
-    isRTL: false,
-    translationsFor: (language: string | null | undefined) =>
-      language?.split("-")[0] === "ko" ? ko : en,
-  }
-})
 
 declare const tron // eslint-disable-line @typescript-eslint/no-unused-vars
 
