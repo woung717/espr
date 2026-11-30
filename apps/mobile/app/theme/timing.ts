@@ -1,6 +1,4 @@
 export const timing = {
-  /**
-   * The duration (ms) for quick animations.
-   */
+  /** Duration in milliseconds for quick animations. */
   quick: 300,
 }

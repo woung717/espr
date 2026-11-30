@@ -2,6 +2,11 @@ import "@expo/metro-runtime" // this is for fast refresh on web w/o expo-router
 import { registerRootComponent } from "expo"
 
 import { App } from "@/app"
+import { initializeI18n } from "@/i18n"
+import { initializeDeviceSession } from "@/services/devices/deviceSession"
+
+initializeI18n()
+initializeDeviceSession()
 
 // registerRootComponent calls AppRegistry.registerComponent('main', () => App);
 // It also ensures that whether you load the app in Expo Go or in a native build,

@@ -1,7 +1,6 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { memo, useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import {
   Alert,
-  AppState,
   Linking,
   Pressable,
   RefreshControl,
@@ -9,33 +8,22 @@ import {
   StyleSheet,
   View,
 } from "react-native"
-import { getLocales } from "expo-localization"
+import { temperatureDisplay, temperatureFromWire } from "@espr/happygo-ble"
 import { Feather, MaterialCommunityIcons } from "@expo/vector-icons"
-import { useMMKVString } from "react-native-mmkv"
-import { SafeAreaView } from "react-native-safe-area-context"
 
-import { AppSheet } from "@/components/AppSheet"
 import { Button } from "@/components/Button"
 import { DeviceImage } from "@/components/DeviceImage"
 import { TemperatureGauge } from "@/components/TemperatureGauge"
 import { Text } from "@/components/Text"
 import type { Translations } from "@/i18n"
-import { translationsFor } from "@/i18n"
-import { sessionErrorCode } from "@/services/devices/SessionFailure"
+import type { DeviceRecord, DevicesScreenSession, SessionSnapshot } from "@/services/devices/types"
+import { sessionErrorCode, type SessionErrorCode } from "@/services/SessionFailure"
 import { useAppTheme } from "@/theme/context"
 import { requestPermissions } from "@/utils/requestBluetoothPermissions"
-import { storage } from "@/utils/storage"
 
 import { DeviceCardMenu } from "./DeviceCardMenu"
 import { EquipmentControls } from "./EquipmentControls"
 import { RegistrationModal } from "./RegistrationModal"
-import {
-  deviceSession,
-  type DeviceRecord,
-  type DeviceSession,
-  type SessionSnapshot,
-} from "../../../modules/device-session"
-import { AutomaticExtractionPanel } from "../extraction/AutomaticExtractionPanel"
 
 const batteryIcons = [
   "battery-outline",
@@ -70,14 +58,6 @@ function batteryIcon(percent: number | null | undefined, charging: boolean) {
   return (charging ? chargingBatteryIcons : batteryIcons)[level]
 }
 
-const empty: SessionSnapshot = {
-  devMode: false,
-  scanning: false,
-  bluetoothState: "unknown",
-  candidates: [],
-  devices: [],
-}
-
 /** Live readings card. Only this subtree re-renders when telemetry samples arrive. */
 const RegisteredCard = memo(function RegisteredCard({
   device,
@@ -92,7 +72,7 @@ const RegisteredCard = memo(function RegisteredCard({
   onToast,
 }: {
   device: DeviceRecord
-  session: DeviceSession | null
+  session: DevicesScreenSession | null
   busy: boolean
   t: Translations["devices"]
   korean: boolean
@@ -115,13 +95,13 @@ const RegisteredCard = memo(function RegisteredCard({
       ? null
       : device.temperatureUnit === "fahrenheit"
         ? targetWire
-        : Math.round((targetWire - 32) / 1.8)
+        : temperatureFromWire(targetWire, "celsius")
   const temperatureUnit = device.temperatureUnit === "fahrenheit" ? "F" : "C"
   const currentTemperature =
     device.temperature == null
       ? "—"
       : device.temperatureUnit === "fahrenheit"
-        ? Number((device.temperature * 1.8 + 32).toFixed(1))
+        ? temperatureDisplay(device.temperature, "fahrenheit")
         : device.temperature
   const displayedTarget = device.category === "machine" ? targetTemperature : null
   const connecting = ["connecting", "pairing", "verifying"].includes(device.state)
@@ -368,30 +348,27 @@ const RegisteredCard = memo(function RegisteredCard({
   )
 })
 
-export function DevicesScreen({ session = deviceSession }: { session?: DeviceSession | null }) {
-  const { theme, themeContext, setThemeContextOverride } = useAppTheme()
-  const [language, setLanguage] = useMMKVString("espr.language", storage)
-  const [themePreference] = useMMKVString("ignite.themeScheme", storage)
-  // Resolved once per language change: getLocales() is a synchronous native call
-  // and this screen re-renders at the scale's measurement rate.
-  const { t, korean } = useMemo(() => {
-    const resolvedLanguage = language ?? getLocales()[0]?.languageCode
-    return {
-      t: translationsFor(resolvedLanguage).devices,
-      korean: resolvedLanguage?.split("-")[0] === "ko",
-    }
-  }, [language])
-  const [state, setState] = useState(empty)
-  const [tab, setTab] = useState<"equipment" | "automatic">("equipment")
+export function DevicesScreen({
+  session,
+  state,
+  t,
+  korean,
+  onToast,
+  header,
+}: {
+  session: DevicesScreenSession | null
+  state: SessionSnapshot
+  t: Translations["devices"]
+  korean: boolean
+  onToast: (message: string) => void
+  header?: ReactNode
+}) {
+  const { colors } = useAppTheme().theme
   const [adding, setAdding] = useState<"machine" | "scale" | null>(null)
-  const [actionError, setActionError] = useState<string>()
-  const [toast, setToast] = useState<string>()
-  const toastTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const [actionError, setActionError] = useState<SessionErrorCode>()
   const searchGeneration = useRef(0)
   const [refreshing, setRefreshing] = useState(false)
-  const [languageOpen, setLanguageOpen] = useState(false)
   const saved = state.devices.filter((device) => device.registered)
-  const hasConnectedDevice = saved.some((device) => device.state === "ready")
   const categoryBusy = (category: "machine" | "scale") =>
     state.devices.some(
       (device) =>
@@ -400,65 +377,12 @@ export function DevicesScreen({ session = deviceSession }: { session?: DeviceSes
     )
   const registerPage = saved.length === 0
   const error = actionError ?? state.error
-  const { colors } = theme
+  const errorText = error ? t.errors[error] : undefined
 
   useEffect(() => {
     if (adding && state.devices.some((device) => device.registered && device.category === adding))
       setAdding(null)
   }, [adding, state.devices])
-
-  useEffect(() => {
-    if (!session) return
-    let active = true
-    let received = false
-    const subscription = session.addListener("onState", (next) => {
-      received = true
-      if (active) setState(next)
-    })
-    session
-      .getState()
-      .then((next) => {
-        if (active && !received) setState(next)
-      })
-      .catch(() => {
-        if (active) setActionError("unexpected")
-      })
-    void session.resume().catch(() => {
-      if (active) setActionError("connectionFailed")
-    })
-    const appState = AppState.addEventListener("change", (next) => {
-      if (next !== "active") void session.suspendAutomaticExtraction().catch(() => {})
-      if (next === "active")
-        void session.resume().catch(() => {
-          if (active) setActionError("connectionFailed")
-        })
-    })
-    return () => {
-      active = false
-      appState.remove()
-      subscription.remove()
-    }
-  }, [session])
-
-  useEffect(() => {
-    if (!session || !hasConnectedDevice) return
-    const timer = setInterval(() => {
-      if (AppState.currentState === "active") void session.refreshBatteries().catch(() => {})
-    }, 10000)
-    return () => clearInterval(timer)
-  }, [session, hasConnectedDevice])
-
-  useEffect(
-    () => () => {
-      if (toastTimer.current) clearTimeout(toastTimer.current)
-    },
-    [],
-  )
-  const notifyToast = useCallback((message: string) => {
-    setToast(message)
-    if (toastTimer.current) clearTimeout(toastTimer.current)
-    toastTimer.current = setTimeout(() => setToast(undefined), 2200)
-  }, [])
 
   const act = useCallback(async (operation: () => Promise<void>) => {
     setActionError(undefined)
@@ -513,7 +437,7 @@ export function DevicesScreen({ session = deviceSession }: { session?: DeviceSes
   const textStyle = { color: colors.text }
 
   return (
-    <SafeAreaView style={[styles.fill, { backgroundColor: colors.background }]}>
+    <>
       <ScrollView
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={styles.content}
@@ -521,7 +445,7 @@ export function DevicesScreen({ session = deviceSession }: { session?: DeviceSes
         importantForAccessibility={adding ? "no-hide-descendants" : "auto"}
         alwaysBounceVertical
         refreshControl={
-          tab === "equipment" && !registerPage && session ? (
+          !registerPage && session ? (
             <RefreshControl
               refreshing={refreshing}
               enabled
@@ -532,93 +456,20 @@ export function DevicesScreen({ session = deviceSession }: { session?: DeviceSes
           ) : undefined
         }
       >
-        <View style={styles.headerRow}>
-          <View style={styles.header}>
-            <View style={[styles.brandMark, { backgroundColor: colors.machineSurface }]}>
-              <Feather name="coffee" size={18} color={colors.machineText} />
-            </View>
-            <Text text="ESPR" weight="bold" style={[styles.brandText, textStyle]} />
-            {state.devMode && (
-              <View
-                testID="dev-badge"
-                style={[styles.devBadge, { backgroundColor: colors.tintInactive }]}
-              >
-                <Text text="Dev" size="xxs" weight="semiBold" style={{ color: colors.tint }} />
-              </View>
-            )}
-          </View>
-          <View style={styles.headerActions}>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={t.language}
-              hitSlop={8}
-              onPress={() => setLanguageOpen(true)}
-              style={[
-                styles.iconButton,
-                { backgroundColor: colors.surface, borderColor: colors.border },
-              ]}
-            >
-              <Feather name="globe" size={20} color={colors.text} />
-            </Pressable>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={`${t.theme}: ${
-                themePreference === undefined
-                  ? t.system
-                  : themeContext === "dark"
-                    ? t.dark
-                    : t.light
-              }`}
-              hitSlop={8}
-              onPress={() => {
-                const next =
-                  themePreference === undefined
-                    ? "light"
-                    : themePreference === "light"
-                      ? "dark"
-                      : undefined
-                setThemeContextOverride(next)
-              }}
-              style={[
-                styles.iconButton,
-                { backgroundColor: colors.surface, borderColor: colors.border },
-              ]}
-            >
-              <Feather
-                name={
-                  themePreference === undefined
-                    ? "smartphone"
-                    : themeContext === "dark"
-                      ? "moon"
-                      : "sun"
-                }
-                size={20}
-                color={colors.text}
-              />
-            </Pressable>
-          </View>
-        </View>
-        {tab === "automatic" ? (
-          <AutomaticExtractionPanel
-            session={session}
-            state={state}
-            korean={korean}
-            onConnect={() => setTab("equipment")}
-            title={t.automaticTab}
-            titleStyle={styles.screenTitle}
-          />
-        ) : (
+        {header}
+        <Text
+          testID="page-title"
+          text={t.equipmentTab}
+          style={[styles.screenTitle, textStyle]}
+          weight="semiBold"
+        />
+        {registerPage && <Text text={t.intro} style={{ color: colors.textDim }} />}
+        {!session && (
+          <Text text={t.native} accessibilityRole="alert" style={{ color: colors.error }} />
+        )}
+        {error && (
           <>
-            <Text
-              testID="page-title"
-              text={t.equipmentTab}
-              style={[styles.screenTitle, textStyle]}
-              weight="semiBold"
-            />
-            {registerPage && <Text text={t.intro} style={{ color: colors.textDim }} />}
-            {!session && (
-              <Text text={t.native} accessibilityRole="alert" style={{ color: colors.error }} />
-            )}
+            <Text text={errorText} accessibilityRole="alert" style={{ color: colors.error }} />
             {error === "unauthorized" && (
               <Button
                 text={t.settings}
@@ -627,121 +478,70 @@ export function DevicesScreen({ session = deviceSession }: { session?: DeviceSes
                 }}
               />
             )}
-            {(["machine", "scale"] as const).flatMap((category) => {
-              const devices = state.devices.filter(
-                (device) =>
-                  device.category === category &&
-                  (device.registered ||
-                    ["connecting", "pairing", "verifying"].includes(device.state)),
-              )
-              if (!devices.length)
-                return [
-                  <View
-                    key={category}
-                    style={[
-                      styles.section,
-                      { borderColor: colors.border, backgroundColor: colors.surface },
-                    ]}
-                  >
-                    <View
-                      style={[
-                        styles.categoryIcon,
-                        {
-                          backgroundColor:
-                            category === "machine" ? colors.tintInactive : colors.successBackground,
-                        },
-                      ]}
-                    >
-                      <MaterialCommunityIcons
-                        name={category === "machine" ? "coffee-maker-outline" : "scale"}
-                        size={26}
-                        color={category === "machine" ? colors.tint : colors.success}
-                      />
-                    </View>
-                    <Text
-                      text={`${t[category]} · ${t.missing}`}
-                      style={{ color: colors.textDim }}
-                    />
-                    <Button
-                      text={category === "machine" ? t.addMachine : t.addScale}
-                      disabled={!session || categoryBusy(category)}
-                      onPress={() => setAdding(category)}
-                    />
-                  </View>,
-                ]
-              return devices.map((device) => (
-                <RegisteredCard
-                  key={device.id}
-                  device={device}
-                  session={session}
-                  busy={["connecting", "pairing", "verifying"].includes(device.state)}
-                  t={t}
-                  korean={korean}
-                  onConnect={connect}
-                  onUnregister={unregister}
-                  onDisconnect={disconnect}
-                  onToast={notifyToast}
-                  locked={
-                    (!!state.automaticExtraction &&
-                      !["completed", "fault"].includes(state.automaticExtraction.phase)) ||
-                    saved.some(
-                      (item) =>
-                        item.category === "machine" &&
-                        !!item.operation &&
-                        item.operation !== "idle",
-                    )
-                  }
-                />
-              ))
-            })}
           </>
         )}
+        {(["machine", "scale"] as const).flatMap((category) => {
+          const devices = state.devices.filter(
+            (device) =>
+              device.category === category &&
+              (device.registered || ["connecting", "pairing", "verifying"].includes(device.state)),
+          )
+          if (!devices.length)
+            return [
+              <View
+                key={category}
+                style={[
+                  styles.section,
+                  { borderColor: colors.border, backgroundColor: colors.surface },
+                ]}
+              >
+                <View
+                  style={[
+                    styles.categoryIcon,
+                    {
+                      backgroundColor:
+                        category === "machine" ? colors.tintInactive : colors.successBackground,
+                    },
+                  ]}
+                >
+                  <MaterialCommunityIcons
+                    name={category === "machine" ? "coffee-maker-outline" : "scale"}
+                    size={26}
+                    color={category === "machine" ? colors.tint : colors.success}
+                  />
+                </View>
+                <Text text={`${t[category]} · ${t.missing}`} style={{ color: colors.textDim }} />
+                <Button
+                  text={category === "machine" ? t.addMachine : t.addScale}
+                  disabled={!session || categoryBusy(category)}
+                  onPress={() => setAdding(category)}
+                />
+              </View>,
+            ]
+          return devices.map((device) => (
+            <RegisteredCard
+              key={device.id}
+              device={device}
+              session={session}
+              busy={["connecting", "pairing", "verifying"].includes(device.state)}
+              t={t}
+              korean={korean}
+              onConnect={connect}
+              onUnregister={unregister}
+              onDisconnect={disconnect}
+              onToast={onToast}
+              locked={
+                (!!state.automaticExtraction &&
+                  !["completed", "fault"].includes(state.automaticExtraction.phase)) ||
+                saved.some(
+                  (item) =>
+                    item.category === "machine" && !!item.operation && item.operation !== "idle",
+                )
+              }
+            />
+          ))
+        })}
       </ScrollView>
-      <View>
-        <View
-          accessibilityElementsHidden={adding != null}
-          importantForAccessibility={adding ? "no-hide-descendants" : "auto"}
-          accessibilityRole="tablist"
-          style={[styles.tabs, { backgroundColor: colors.surface, borderTopColor: colors.border }]}
-        >
-          {(["equipment", "automatic"] as const).map((value) => (
-            <Pressable
-              key={value}
-              accessibilityRole="tab"
-              accessibilityState={{ selected: tab === value }}
-              onPress={() => setTab(value)}
-              style={[
-                styles.tab,
-                { borderTopColor: tab === value ? colors.tint : colors.transparent },
-              ]}
-            >
-              <Feather
-                name={value === "equipment" ? "coffee" : "activity"}
-                size={18}
-                color={tab === value ? colors.tint : colors.textDim}
-              />
-              <Text
-                size="xxs"
-                style={{ color: tab === value ? colors.tint : colors.textDim }}
-                text={value === "equipment" ? t.equipmentTab : t.automaticTab}
-                preset={tab === value ? "bold" : "default"}
-              />
-            </Pressable>
-          ))}
-        </View>
-        {toast && (
-          <View
-            pointerEvents="none"
-            style={[
-              styles.toast,
-              { backgroundColor: colors.tintInactive, borderColor: `${colors.tint}66` },
-            ]}
-          >
-            <Text text={toast} accessibilityRole="alert" style={{ color: colors.tint }} />
-          </View>
-        )}
-      </View>
-
       {adding && session && (
         <RegistrationModal
           category={adding}
@@ -757,43 +557,11 @@ export function DevicesScreen({ session = deviceSession }: { session?: DeviceSes
           onRegister={(id) => void act(() => session.selectDevice(id))}
         />
       )}
-      <AppSheet visible={languageOpen} title={t.language} onClose={() => setLanguageOpen(false)}>
-        {[
-          { value: undefined, label: t.system },
-          { value: "ko", label: "한국어" },
-          { value: "en", label: "English" },
-        ].map((option) => {
-          const selected = language === option.value
-          return (
-            <Pressable
-              key={option.label}
-              accessibilityRole="radio"
-              accessibilityState={{ checked: selected }}
-              onPress={() => {
-                setLanguage(option.value)
-                setLanguageOpen(false)
-              }}
-              style={[styles.modalOption, { borderColor: selected ? colors.tint : colors.border }]}
-            >
-              <Text text={option.label} preset="bold" />
-              {selected && <Feather name="check" size={18} color={colors.tint} />}
-            </Pressable>
-          )
-        })}
-      </AppSheet>
-    </SafeAreaView>
+    </>
   )
 }
 const styles = StyleSheet.create({
   battery: { alignItems: "center", flexDirection: "row", flexShrink: 0, gap: 4 },
-  brandMark: {
-    alignItems: "center",
-    borderRadius: 10,
-    height: 32,
-    justifyContent: "center",
-    width: 32,
-  },
-  brandText: { fontSize: 15, letterSpacing: 3 },
   card: { borderRadius: 24, borderWidth: 1, gap: 16, padding: 18 },
   cardBody: { gap: 16 },
   cardHeader: {
@@ -831,46 +599,11 @@ const styles = StyleSheet.create({
     width: "100%",
   },
   currentTemperature: { alignItems: "center", flex: 1, flexDirection: "row", gap: 10, minWidth: 0 },
-  devBadge: {
-    alignItems: "center",
-    borderRadius: 6,
-    justifyContent: "center",
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-  },
-  fill: { flex: 1 },
-  header: { alignItems: "center", flexDirection: "row", flexShrink: 1, gap: 9 },
-  headerActions: { alignItems: "center", flexDirection: "row", gap: 8 },
-  headerRow: {
-    alignItems: "center",
-    flexDirection: "row",
-    gap: 12,
-    justifyContent: "space-between",
-  },
-  iconButton: {
-    alignItems: "center",
-    borderRadius: 20,
-    borderWidth: 1,
-    height: 40,
-    justifyContent: "center",
-    width: 40,
-  },
-  modalOption: {
-    alignItems: "center",
-    borderRadius: 12,
-    borderWidth: 1,
-    flexDirection: "row",
-    gap: 12,
-    justifyContent: "space-between",
-    padding: 16,
-  },
   reading: { alignItems: "center", flexDirection: "row", gap: 8 },
   screenTitle: { fontSize: 22, letterSpacing: -0.6, lineHeight: 30 },
   section: { borderRadius: 20, borderStyle: "dashed", borderWidth: 1, gap: 14, padding: 18 },
   statusRow: { alignItems: "center", flexDirection: "row", flexWrap: "nowrap", gap: 6 },
   statusText: { flexShrink: 1 },
-  tab: { alignItems: "center", borderTopWidth: 2, flex: 1, gap: 1, paddingVertical: 4 },
-  tabs: { borderTopWidth: 1, flexDirection: "row", paddingHorizontal: 20 },
   targetTemperature: { alignItems: "flex-end", gap: 2 },
   targetTemperatureButton: {
     alignItems: "center",
@@ -889,17 +622,4 @@ const styles = StyleSheet.create({
     padding: 16,
   },
   temperatureValue: { fontSize: 30, letterSpacing: -1, lineHeight: 38 },
-  toast: {
-    alignItems: "center",
-    borderRadius: 12,
-    borderWidth: 1,
-    bottom: "100%",
-    left: 24,
-    marginBottom: 12,
-    opacity: 0.94,
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    position: "absolute",
-    right: 24,
-  },
 })

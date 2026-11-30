@@ -2,24 +2,9 @@ import { Pressable, StyleSheet, View } from "react-native"
 
 import { Text } from "@/components/Text"
 import { TextField } from "@/components/TextField"
-import enTranslations from "@/i18n/en"
-import koTranslations from "@/i18n/ko"
 import { useAppTheme } from "@/theme/context"
 
-import type { DeviceRecord, DeviceSession } from "../../../../modules/device-session/types"
-
-export const en = enTranslations.equipment
-export const ko = koTranslations.equipment
-
-export function numeric(value: string) {
-  if (!value.trim() || !Number.isFinite(Number(value))) throw new RangeError("Invalid number")
-  return Number(value)
-}
-export function temperature(wire: number, fahrenheit: boolean) {
-  return fahrenheit ? wire : (wire - 32) / 1.8
-}
-
-export function Field({
+export function ControlField({
   label,
   value,
   onChange,
@@ -36,7 +21,7 @@ export function Field({
 }) {
   return (
     <TextField
-      containerStyle={styles.field}
+      containerStyle={controlStyles.field}
       label={label}
       accessibilityLabel={label}
       autoFocus={autoFocus}
@@ -44,7 +29,7 @@ export function Field({
       onChangeText={onChange}
       editable={!disabled}
       keyboardType={numericInput ? "decimal-pad" : "default"}
-      style={numericInput ? styles.numericInput : undefined}
+      style={numericInput ? controlStyles.numericInput : undefined}
       LabelTextProps={{ preset: "bold" }}
     />
   )
@@ -55,7 +40,7 @@ export interface ChoiceTone {
   background: string
 }
 
-export function Choices({
+export function ControlChoices({
   label,
   values,
   selected,
@@ -78,9 +63,9 @@ export function Choices({
 }) {
   const { colors } = useAppTheme().theme
   return (
-    <View style={styles.column}>
+    <View style={controlStyles.column}>
       <Text text={label} preset="bold" />
-      <View style={[styles.row, fill && styles.fillRow]}>
+      <View style={[controlStyles.row, fill && controlStyles.fillRow]}>
         {values.map((value, index) => {
           const tone = tones?.[index]
           return (
@@ -92,8 +77,8 @@ export function Choices({
               disabled={disabled}
               onPress={() => onSelect(index)}
               style={[
-                styles.choice,
-                fill && styles.fillChoice,
+                controlStyles.choice,
+                fill && controlStyles.fillChoice,
                 {
                   borderColor: tone
                     ? selected === index
@@ -114,7 +99,7 @@ export function Choices({
                 text={value}
                 preset={emphasizeSelectedText && selected === index ? "bold" : "default"}
                 style={[
-                  fill && styles.fillChoiceText,
+                  fill && controlStyles.fillChoiceText,
                   tone && { color: tone.color },
                   emphasizeSelectedText && selected === index && !tone && { color: colors.tint },
                 ]}
@@ -127,7 +112,7 @@ export function Choices({
   )
 }
 
-export const styles = StyleSheet.create({
+export const controlStyles = StyleSheet.create({
   choice: { borderRadius: 12, borderWidth: 1, padding: 12 },
   column: { gap: 12 },
   field: { minWidth: 100, width: "100%" },
@@ -137,24 +122,3 @@ export const styles = StyleSheet.create({
   numericInput: { fontSize: 20, textAlign: "center" },
   row: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
 })
-
-export interface ControlProps {
-  device: DeviceRecord
-  session: DeviceSession
-  t: typeof en
-  error?: string
-  pending: boolean
-  unavailable: boolean | undefined
-  locked: boolean
-  act: (action: () => Promise<void>) => Promise<boolean>
-  autoSaving: boolean
-  autoSave: (action: () => Promise<void>, detail: string) => void
-  save: (action: () => Promise<void>, detail?: string) => Promise<boolean>
-}
-
-/** Skip polling while a command or operation owns the machine, and while pushed status is fresh. */
-export function shouldRefreshMachine(device: DeviceRecord, now: number) {
-  if (device.state !== "ready" || device.commandPending) return false
-  if (device.operation != null && device.operation !== "idle") return false
-  return device.receivedAtMs == null || now - device.receivedAtMs >= 5000
-}

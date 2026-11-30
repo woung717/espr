@@ -12,7 +12,6 @@ import {
 } from "react-native"
 
 import { isRTL } from "@/i18n"
-import { translate } from "@/i18n/translate"
 import { useAppTheme } from "@/theme/context"
 import { $styles } from "@/theme/styles"
 import type { ThemedStyle, ThemedStyleArray } from "@/theme/types"
@@ -27,100 +26,34 @@ export interface TextFieldAccessoryProps {
 }
 
 export interface TextFieldProps extends Omit<TextInputProps, "ref"> {
-  /**
-   * A style modifier for different input states.
-   */
+  /** A style modifier for different input states. */
   status?: "error" | "disabled"
-  /**
-   * The label text to display if not using `labelTx`.
-   */
-  label?: TextProps["text"]
-  /**
-   * Label text which is looked up via i18n.
-   */
-  labelTx?: TextProps["tx"]
-  /**
-   * Optional label options to pass to i18n. Useful for interpolation
-   * as well as explicitly setting locale or translation fallbacks.
-   */
-  labelTxOptions?: TextProps["txOptions"]
-  /**
-   * Pass any additional props directly to the label Text component.
-   */
+  /** The label text to display above the input. */
+  label?: string
+  /** Additional props passed to the label Text. */
   LabelTextProps?: TextProps
-  /**
-   * The helper text to display if not using `helperTx`.
-   */
-  helper?: TextProps["text"]
-  /**
-   * Helper text which is looked up via i18n.
-   */
-  helperTx?: TextProps["tx"]
-  /**
-   * Optional helper options to pass to i18n. Useful for interpolation
-   * as well as explicitly setting locale or translation fallbacks.
-   */
-  helperTxOptions?: TextProps["txOptions"]
-  /**
-   * Pass any additional props directly to the helper Text component.
-   */
+  /** The helper text to display below the input. */
+  helper?: string
+  /** Additional props passed to the helper Text. */
   HelperTextProps?: TextProps
-  /**
-   * The placeholder text to display if not using `placeholderTx`.
-   */
-  placeholder?: TextProps["text"]
-  /**
-   * Placeholder text which is looked up via i18n.
-   */
-  placeholderTx?: TextProps["tx"]
-  /**
-   * Optional placeholder options to pass to i18n. Useful for interpolation
-   * as well as explicitly setting locale or translation fallbacks.
-   */
-  placeholderTxOptions?: TextProps["txOptions"]
-  /**
-   * Optional input style override.
-   */
+  /** Optional input style override. */
   style?: StyleProp<TextStyle>
-  /**
-   * Style overrides for the container
-   */
+  /** Style overrides for the container. */
   containerStyle?: StyleProp<ViewStyle>
-  /**
-   * Style overrides for the input wrapper
-   */
+  /** Style overrides for the input wrapper. */
   inputWrapperStyle?: StyleProp<ViewStyle>
-  /**
-   * An optional component to render on the right side of the input.
-   * Example: `RightAccessory={(props) => <Icon icon="ladybug" containerStyle={props.style} color={props.editable ? colors.textDim : colors.text} />}`
-   * Note: It is a good idea to memoize this.
-   */
+  /** Optional component rendered on the right side of the input. */
   RightAccessory?: ComponentType<TextFieldAccessoryProps>
-  /**
-   * An optional component to render on the left side of the input.
-   * Example: `LeftAccessory={(props) => <Icon icon="ladybug" containerStyle={props.style} color={props.editable ? colors.textDim : colors.text} />}`
-   * Note: It is a good idea to memoize this.
-   */
+  /** Optional component rendered on the left side of the input. */
   LeftAccessory?: ComponentType<TextFieldAccessoryProps>
 }
 
-/**
- * A component that allows for the entering and editing of text.
- * @see [Documentation and Examples]{@link https://docs.infinite.red/ignite-cli/boilerplate/app/components/TextField/}
- * @param {TextFieldProps} props - The props for the `TextField` component.
- * @returns {JSX.Element} The rendered `TextField` component.
- */
+/** Text input with optional label, helper and accessory slots. */
 export const TextField = forwardRef(function TextField(props: TextFieldProps, ref: Ref<TextInput>) {
   const {
-    labelTx,
     label,
-    labelTxOptions,
-    placeholderTx,
     placeholder,
-    placeholderTxOptions,
     helper,
-    helperTx,
-    helperTxOptions,
     status,
     RightAccessory,
     LeftAccessory,
@@ -140,10 +73,6 @@ export const TextField = forwardRef(function TextField(props: TextFieldProps, re
 
   const disabled = TextInputProps.editable === false || status === "disabled"
 
-  const placeholderContent = placeholderTx
-    ? translate(placeholderTx, placeholderTxOptions)
-    : placeholder
-
   const $containerStyles = [$containerStyleOverride]
 
   const $labelStyles = [$labelStyle, LabelTextProps?.style]
@@ -161,7 +90,7 @@ export const TextField = forwardRef(function TextField(props: TextFieldProps, re
   const $inputStyles: ThemedStyleArray<TextStyle> = [
     $inputStyle,
     disabled && { color: colors.textDim },
-    isRTL && { textAlign: "right" as TextStyle["textAlign"] },
+    isRTL() && { textAlign: "right" as TextStyle["textAlign"] },
     TextInputProps.multiline && { height: "auto", minHeight: 110, textAlignVertical: "top" },
     $inputStyleOverride,
   ]
@@ -172,9 +101,6 @@ export const TextField = forwardRef(function TextField(props: TextFieldProps, re
     HelperTextProps?.style,
   ]
 
-  /**
-   *
-   */
   function focusInput() {
     if (disabled) return
 
@@ -190,15 +116,8 @@ export const TextField = forwardRef(function TextField(props: TextFieldProps, re
       onPress={focusInput}
       accessibilityState={{ disabled }}
     >
-      {!!(label || labelTx) && (
-        <Text
-          preset="formLabel"
-          text={label}
-          tx={labelTx}
-          txOptions={labelTxOptions}
-          {...LabelTextProps}
-          style={themed($labelStyles)}
-        />
+      {!!label && (
+        <Text preset="formLabel" text={label} {...LabelTextProps} style={themed($labelStyles)} />
       )}
 
       <View style={themed($inputWrapperStyles)}>
@@ -215,7 +134,7 @@ export const TextField = forwardRef(function TextField(props: TextFieldProps, re
           ref={input}
           underlineColorAndroid={colors.transparent}
           textAlignVertical={TextInputProps.multiline ? "top" : "center"}
-          placeholder={placeholderContent}
+          placeholder={placeholder}
           placeholderTextColor={colors.textDim}
           {...TextInputProps}
           editable={!disabled}
@@ -232,12 +151,10 @@ export const TextField = forwardRef(function TextField(props: TextFieldProps, re
         )}
       </View>
 
-      {!!(helper || helperTx) && (
+      {!!helper && (
         <Text
           preset="formHelper"
           text={helper}
-          tx={helperTx}
-          txOptions={helperTxOptions}
           {...HelperTextProps}
           style={themed($helperStyles)}
         />

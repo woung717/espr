@@ -1,12 +1,5 @@
 const en = {
   common: { ok: "OK", cancel: "Cancel", back: "Back" },
-  emptyStateComponent: {
-    generic: {
-      heading: "Nothing here yet",
-      content: "New items will appear here.",
-      button: "Try again",
-    },
-  },
   devices: {
     equipmentTab: "Equipment",
     automaticTab: "Automatic extraction",

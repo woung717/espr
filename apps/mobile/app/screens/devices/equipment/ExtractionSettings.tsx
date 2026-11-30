@@ -2,8 +2,10 @@ import { useEffect, useRef, useState } from "react"
 import { View } from "react-native"
 import type { RangeValue } from "@espr/happygo-ble"
 
-import { styles, type ControlProps } from "./controls"
-import { ValueSlider } from "./ValueSlider"
+import { controlStyles } from "@/components/FormControls"
+import { ValueSlider } from "@/components/ValueSlider"
+
+import type { ControlProps } from "./ControlParts"
 
 interface WorkState {
   pressure: number
@@ -79,7 +81,7 @@ export function ExtractionSettings({
     autoSave(() => session.setWorkParameters(device.id, snapshot), `${labels[key]}: ${displayed}`)
   }
   return (
-    <View style={styles.column}>
+    <View style={controlStyles.column}>
       {work && (
         <>
           <ValueSlider

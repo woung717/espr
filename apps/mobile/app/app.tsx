@@ -6,7 +6,7 @@ import { initialWindowMetrics, SafeAreaProvider } from "react-native-safe-area-c
 
 import { GestureRoot } from "./components/GestureRoot"
 import { ModalBackdropProvider } from "./components/ModalBackdrop"
-import { DevicesScreen } from "./screens/devices/DevicesScreen"
+import { AppShell } from "./screens/AppShell"
 import { ThemeProvider } from "./theme/context"
 import { customFontsToLoad } from "./theme/typography"
 
@@ -21,7 +21,7 @@ export function App() {
       <SafeAreaProvider initialMetrics={initialWindowMetrics}>
         <ThemeProvider>
           <ModalBackdropProvider>
-            <DevicesScreen />
+            <AppShell />
           </ModalBackdropProvider>
         </ThemeProvider>
       </SafeAreaProvider>

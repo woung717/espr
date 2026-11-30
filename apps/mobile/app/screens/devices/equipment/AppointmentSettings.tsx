@@ -1,13 +1,15 @@
 import { useEffect, useState } from "react"
 import { StyleSheet, Switch, View } from "react-native"
-import type { Appointment } from "@espr/happygo-ble"
+import { PCM_MODES, pcmModeFromIndex, type Appointment } from "@espr/happygo-ble"
 
 import { Button } from "@/components/Button"
+import { ControlChoices, controlStyles } from "@/components/FormControls"
 import { Text } from "@/components/Text"
+import { TIME_WHEEL_HEIGHT } from "@/components/WheelPicker"
 import { useAppTheme } from "@/theme/context"
 
-import { Choices, styles, type ControlProps } from "./controls"
-import { TIME_WHEEL_HEIGHT, TimeWheel } from "./TimeWheel"
+import type { ControlProps } from "./ControlParts"
+import { TimeWheel } from "./TimeWheel"
 
 const HOUR_MAX = 23
 const MINUTE_MAX = 59
@@ -48,7 +50,7 @@ export function AppointmentSettings({
     { color: colors.success, background: colors.successBackground },
   ]
   return (
-    <View style={styles.column}>
+    <View style={controlStyles.column}>
       {!appointment && <Text text={t.appointmentUnavailable} />}
       {appointment && (
         <>
@@ -69,17 +71,17 @@ export function AppointmentSettings({
               ios_backgroundColor={colors.border}
             />
           </View>
-          <View style={[styles.column, fieldsDisabled && timeStyles.inactive]}>
-            <Choices
+          <View style={[controlStyles.column, fieldsDisabled && timeStyles.inactive]}>
+            <ControlChoices
               fill
               label={t.extractionMode}
               values={t.modes}
-              selected={appointment.mode}
+              selected={PCM_MODES[appointment.mode]}
               disabled={fieldsDisabled}
               tones={modeTones}
-              onSelect={(mode) => setAppointment({ ...appointment, mode })}
+              onSelect={(mode) => setAppointment({ ...appointment, mode: pcmModeFromIndex(mode) })}
             />
-            <View style={styles.column}>
+            <View style={controlStyles.column}>
               <Text text={t.scheduledTime} preset="bold" />
               <View style={timeStyles.timeRow}>
                 <View style={timeStyles.timeColumn}>
@@ -122,7 +124,7 @@ export function AppointmentSettings({
             {appointment.enabled &&
               hour === new Date().getHours() &&
               minute === new Date().getMinutes() && <Text text={t.sameTime} />}
-            <Choices
+            <ControlChoices
               fill
               label={t.notificationMode}
               values={[t.silent, t.alarm]}
@@ -133,7 +135,7 @@ export function AppointmentSettings({
               }
             />
             {appointment.tip === "alarm" && (
-              <Choices
+              <ControlChoices
                 fill
                 label={t.alarmSound}
                 values={t.sounds}
@@ -155,7 +157,7 @@ export function AppointmentSettings({
                     hour,
                     minute,
                   }),
-                `${t.appointment}: ${padded(hour)}:${padded(minute)} · ${t.modes[appointment.mode]} · ${appointment.enabled ? t.enabled : t.disabled} · ${appointment.tip === "silent" ? t.silent : `${t.alarm} (${t.sounds[appointment.beepIndex]})`}`,
+                `${t.appointment}: ${padded(hour)}:${padded(minute)} · ${t.modes[PCM_MODES[appointment.mode]]} · ${appointment.enabled ? t.enabled : t.disabled} · ${appointment.tip === "silent" ? t.silent : `${t.alarm} (${t.sounds[appointment.beepIndex]})`}`,
               )
             }}
           />

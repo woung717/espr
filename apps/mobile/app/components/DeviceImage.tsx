@@ -1,8 +1,7 @@
 import { Image, type ImageSourcePropType, StyleSheet, View } from "react-native"
 
+import type { DeviceModel } from "@/services/devices/types"
 import { useAppTheme } from "@/theme/context"
-
-import type { DeviceModel } from "../../modules/device-session/types"
 
 const artwork: Record<DeviceModel, ImageSourcePropType> = {
   PCM03: require("../../assets/devices/happygo-pcm03.png"),

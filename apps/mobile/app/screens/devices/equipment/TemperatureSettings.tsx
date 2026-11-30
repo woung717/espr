@@ -1,17 +1,18 @@
 import { useEffect, useState, type ReactNode } from "react"
 import { View } from "react-native"
-import { temperatureRange } from "@espr/happygo-ble"
+import { temperatureFromWire, temperatureRange, type TemperatureUnit } from "@espr/happygo-ble"
 
 import { Button } from "@/components/Button"
+import { ControlChoices, controlStyles } from "@/components/FormControls"
+import { NumberPicker } from "@/components/NumberPicker"
 
-import { Choices, styles, temperature, type ControlProps } from "./controls"
-import { NumberPicker } from "./NumberPicker"
+import type { ControlProps } from "./ControlParts"
 
-function pickerRange(minWire: number, maxWire: number, presetWire: number, fahrenheit: boolean) {
-  const bounds = temperatureRange(minWire, maxWire, fahrenheit ? "fahrenheit" : "celsius")
+function pickerRange(minWire: number, maxWire: number, presetWire: number, unit: TemperatureUnit) {
+  const bounds = temperatureRange(minWire, maxWire, unit)
   const low = Math.min(bounds.min, bounds.max)
   const high = Math.max(bounds.min, bounds.max)
-  const preset = Math.round(temperature(presetWire, fahrenheit))
+  const preset = temperatureFromWire(presetWire, unit)
   return { min: low, max: high, value: Math.min(high, Math.max(low, preset)) }
 }
 
@@ -40,14 +41,12 @@ export function TemperatureSettings({
   const minWire = bounds?.minWire
   const maxWire = bounds?.maxWire
   const presetWire = bounds?.presetWire
-  const range = bounds
-    ? pickerRange(bounds.minWire, bounds.maxWire, bounds.presetWire, fahrenheit)
-    : null
+  const range = bounds ? pickerRange(bounds.minWire, bounds.maxWire, bounds.presetWire, unit) : null
   useEffect(() => {
     if (autoSaving) return
     if (minWire == null || maxWire == null || presetWire == null) return
-    setTarget(pickerRange(minWire, maxWire, presetWire, fahrenheit).value)
-  }, [minWire, maxWire, presetWire, fahrenheit, autoSaving])
+    setTarget(pickerRange(minWire, maxWire, presetWire, unit).value)
+  }, [minWire, maxWire, presetWire, unit, autoSaving])
   function changeTarget(next: number) {
     if (next === (target ?? range?.value)) return
     setTarget(next)
@@ -58,7 +57,7 @@ export function TemperatureSettings({
   }
   const value = target ?? range?.value
   return (
-    <View style={styles.column}>
+    <View style={controlStyles.column}>
       {range && value != null && (
         <>
           <NumberPicker
@@ -74,7 +73,7 @@ export function TemperatureSettings({
           />
         </>
       )}
-      <Choices
+      <ControlChoices
         fill
         label={t.unit}
         values={["°C", "°F"]}

@@ -54,9 +54,5 @@ export type ThemedStyleArray<T> = (
   ThemedStyle<T> | StyleProp<T> | (StyleProp<T> | ThemedStyle<T>)[]
 )[]
 
-/**
- */
 export type AllowedStylesT<T> = ThemedStyle<T> | StyleProp<T> | ThemedStyleArray<T>
-/**
- */
 export type ThemedFnT = <T>(styleOrStyleFn: AllowedStylesT<T>) => T

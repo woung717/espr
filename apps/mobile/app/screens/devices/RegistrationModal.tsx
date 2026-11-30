@@ -5,9 +5,8 @@ import { Feather } from "@expo/vector-icons"
 import { AppSheet } from "@/components/AppSheet"
 import { Button } from "@/components/Button"
 import { Text } from "@/components/Text"
+import { MACHINE_MODELS, SCALE_MODELS, type SessionSnapshot } from "@/services/devices/types"
 import { useAppTheme } from "@/theme/context"
-
-import { MACHINE_MODELS, SCALE_MODELS, type SessionSnapshot } from "../../../modules/device-session"
 
 type Labels = Record<
   | "addMachine"

@@ -8,11 +8,6 @@ import {
   useMemo,
 } from "react"
 import { StyleProp, useColorScheme } from "react-native"
-import {
-  DarkTheme as NavDarkTheme,
-  DefaultTheme as NavDefaultTheme,
-  Theme as NavTheme,
-} from "@react-navigation/native"
 import { useMMKVString } from "react-native-mmkv"
 
 import { storage } from "@/utils/storage"
@@ -29,7 +24,6 @@ import type {
 } from "./types"
 
 export type ThemeContextType = {
-  navigationTheme: NavTheme
   setThemeContextOverride: (newTheme: ThemeContextModeT) => void
   theme: Theme
   themeContext: ImmutableThemeContextModeT
@@ -49,7 +43,7 @@ export interface ThemeProviderProps {
  * To get started, you want to wrap your entire app's JSX hierarchy in `ThemeProvider`
  * and then use the `useAppTheme()` hook to access the theme context.
  *
- * Documentation: https://docs.infinite.red/ignite-cli/boilerplate/app/theme/Theming/
+ * Wraps the app in the theme context and exposes the current design tokens.
  */
 export const ThemeProvider: FC<PropsWithChildren<ThemeProviderProps>> = ({
   children,
@@ -83,15 +77,6 @@ export const ThemeProvider: FC<PropsWithChildren<ThemeProviderProps>> = ({
     return t === "dark" ? "dark" : "light"
   }, [initialContext, themeScheme, systemColorScheme])
 
-  const navigationTheme: NavTheme = useMemo(() => {
-    switch (themeContext) {
-      case "dark":
-        return NavDarkTheme
-      default:
-        return NavDefaultTheme
-    }
-  }, [themeContext])
-
   const theme: Theme = useMemo(() => {
     switch (themeContext) {
       case "dark":
@@ -115,14 +100,12 @@ export const ThemeProvider: FC<PropsWithChildren<ThemeProviderProps>> = ({
           return f
         }
       })
-      // Flatten the array of styles into a single object
       return Object.assign({}, ...stylesArray) as T
     },
     [theme],
   )
 
   const value = {
-    navigationTheme,
     theme,
     themeContext,
     setThemeContextOverride,
@@ -133,8 +116,7 @@ export const ThemeProvider: FC<PropsWithChildren<ThemeProviderProps>> = ({
 }
 
 /**
- * This is the primary hook that you will use to access the theme context in your components.
- * Documentation: https://docs.infinite.red/ignite-cli/boilerplate/app/theme/useAppTheme.tsx/
+ * Primary hook for reading design tokens and theme state.
  */
 export const useAppTheme = () => {
   const context = useContext(ThemeContext)

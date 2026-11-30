@@ -1,10 +1,11 @@
 import { KeyboardAvoidingView, Platform, Pressable, StyleSheet, View } from "react-native"
 
 import { Button } from "@/components/Button"
+import { ControlField, controlStyles } from "@/components/FormControls"
 import { Text } from "@/components/Text"
 import { useAppTheme } from "@/theme/context"
 
-import { Field, styles, type ControlProps } from "./controls"
+import type { ControlProps } from "./ControlParts"
 
 export function PresetNameDialog({
   t,
@@ -44,7 +45,7 @@ export function PresetNameDialog({
       >
         <Text text={t.savePreset} preset="bold" size="lg" />
         {error && <Text text={error} accessibilityRole="alert" style={{ color: colors.error }} />}
-        <Field
+        <ControlField
           label={t.presetName}
           value={name}
           onChange={onChange}
@@ -52,7 +53,7 @@ export function PresetNameDialog({
           disabled={pending}
           autoFocus
         />
-        <View style={styles.row}>
+        <View style={controlStyles.row}>
           <Button text={t.cancel} disabled={pending} onPress={onCancel} />
           <Button text={t.confirmSave} disabled={pending || !name.trim()} onPress={onSave} />
         </View>

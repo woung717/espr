@@ -1,15 +1,13 @@
 import { useEffect, useRef, useState, type RefObject } from "react"
 import { StyleSheet, View, type LayoutChangeEvent, type ScrollView } from "react-native"
-import { temperatureRange, temperatureToWire } from "@espr/happygo-ble"
+import { temperatureFromWire, temperatureRange, temperatureToWire } from "@espr/happygo-ble"
 
 import { Button } from "@/components/Button"
+import { NumberPicker } from "@/components/NumberPicker"
+import { ValueSlider } from "@/components/ValueSlider"
 import { translationsFor } from "@/i18n"
+import type { DeviceRecord } from "@/services/devices/types"
 import type { ExtractionProfile } from "@/services/extraction/types"
-
-import type { DeviceRecord } from "../../../modules/device-session/types"
-import { temperature as displayTemperature } from "../devices/equipment/controls"
-import { NumberPicker } from "../devices/equipment/NumberPicker"
-import { ValueSlider } from "../devices/equipment/ValueSlider"
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value))
 const integer = (value: number, min: number, max: number) =>
@@ -56,7 +54,7 @@ export function AutomaticExtractionSettings({
   const temperatureMin = Math.min(range.min, range.max)
   const temperatureMax = Math.max(range.min, range.max)
   const [temperature, setTemperature] = useState(() =>
-    integer(displayTemperature(profile.wire, fahrenheit), temperatureMin, temperatureMax),
+    integer(temperatureFromWire(profile.wire, unit), temperatureMin, temperatureMax),
   )
   const work = machine?.workParameters
   const pressureMin = work?.pressure.min ?? 1
@@ -102,7 +100,7 @@ export function AutomaticExtractionSettings({
     if (section === initialSection) scrollToSection()
   }
   return (
-    <View style={styles.form}>
+    <View style={settingsStyles.form}>
       <View onLayout={remember("temperature")}>
         <NumberPicker
           label={equipmentT.temperature}
@@ -180,6 +178,6 @@ export function AutomaticExtractionSettings({
   )
 }
 
-const styles = StyleSheet.create({
+const settingsStyles = StyleSheet.create({
   form: { gap: 14 },
 })

@@ -16,6 +16,7 @@ import { AppSheet } from "@/components/AppSheet"
 import { Button } from "@/components/Button"
 import { Text } from "@/components/Text"
 import { translationsFor } from "@/i18n"
+import type { ExtractionHistorySession } from "@/services/devices/types"
 import { exampleExtraction } from "@/services/extraction/exampleExtraction"
 import { extractionTimeline } from "@/services/extraction/extractionTimeline"
 import type { ExtractionRecord, ExtractionSummary } from "@/services/extraction/types"
@@ -24,7 +25,6 @@ import { storage } from "@/utils/storage"
 
 import { BrewingCurve } from "./BrewingCurve"
 import { chartTime } from "./chartGeometry"
-import type { DeviceSession } from "../../../modules/device-session/types"
 
 const example = exampleExtraction()
 const normalCompleted = (shot: ExtractionSummary) =>
@@ -51,7 +51,7 @@ export function ExtractionHistoryModal({
   onClose,
   extractionActive = false,
 }: {
-  session: DeviceSession | null
+  session: ExtractionHistorySession | null
   revision?: string
   korean: boolean
   extractionActive?: boolean

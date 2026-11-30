@@ -1,18 +1,24 @@
 import { useState } from "react"
 import { View } from "react-native"
-import { temperatureRange, type TemperatureUnit } from "@espr/happygo-ble"
+import {
+  temperatureFromWire,
+  temperatureRange,
+  temperatureToWire,
+  type TemperatureUnit,
+} from "@espr/happygo-ble"
 
 import { Button } from "@/components/Button"
+import { controlStyles } from "@/components/FormControls"
+import { NumberPicker } from "@/components/NumberPicker"
 import { Text } from "@/components/Text"
+import type { DeviceRecord } from "@/services/devices/types"
 import { useAppTheme } from "@/theme/context"
 
-import { styles, temperature, type ControlProps } from "./controls"
-import { NumberPicker } from "./NumberPicker"
-import type { DeviceRecord } from "../../../../modules/device-session/types"
+import type { ControlProps } from "./ControlParts"
 
 function displayPreheat(preheat: { value: number; unit: TemperatureUnit }, fahrenheit: boolean) {
-  const wire = preheat.unit === "fahrenheit" ? preheat.value : Math.round(preheat.value * 1.8 + 32)
-  return fahrenheit ? wire : Math.round((wire - 32) / 1.8)
+  const wire = temperatureToWire(preheat.value, preheat.unit)
+  return temperatureFromWire(wire, fahrenheit ? "fahrenheit" : "celsius")
 }
 
 export function PreheatSettings({
@@ -35,7 +41,7 @@ export function PreheatSettings({
   const fahrenheit = device.temperatureUnit === "fahrenheit"
   const unit: TemperatureUnit = fahrenheit ? "fahrenheit" : "celsius"
   const range = bounds ? temperatureRange(bounds.minWire, bounds.maxWire, unit) : null
-  const current = bounds ? Math.round(temperature(bounds.presetWire, fahrenheit)) : 0
+  const current = bounds ? temperatureFromWire(bounds.presetWire, unit) : 0
   const initial = range
     ? device.preheatTemperature
       ? displayPreheat(device.preheatTemperature, fahrenheit)
@@ -47,7 +53,7 @@ export function PreheatSettings({
   if (!range) return null
   const value = Math.min(range.max, Math.max(range.min, target))
   return (
-    <View style={styles.column}>
+    <View style={controlStyles.column}>
       <Text text={t.preheatHint} style={{ color: colors.textDim }} />
       <Text
         text={`${t.temperature}: ${current} °${fahrenheit ? "F" : "C"}`}

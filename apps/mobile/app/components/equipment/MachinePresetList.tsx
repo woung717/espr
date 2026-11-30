@@ -1,11 +1,11 @@
 import { Pressable, StyleSheet, View } from "react-native"
+import { temperatureFromWire } from "@espr/happygo-ble"
 import { Feather } from "@expo/vector-icons"
 
 import { Text } from "@/components/Text"
+import type { translationsFor } from "@/i18n"
+import type { MachinePreset } from "@/services/devices/types"
 import { useAppTheme } from "@/theme/context"
-
-import { temperature, type ControlProps } from "./controls"
-import type { MachinePreset } from "../../../../modules/device-session/types"
 
 export function MachinePresetList({
   presets,
@@ -16,7 +16,7 @@ export function MachinePresetList({
   onRemove,
 }: {
   presets: MachinePreset[]
-  t: ControlProps["t"]
+  t: ReturnType<typeof translationsFor>["equipment"]
   disabled: boolean
   hint?: string
   onApply: (presetId: string) => void
@@ -24,7 +24,7 @@ export function MachinePresetList({
 }) {
   const { colors } = useAppTheme().theme
   return (
-    <View style={styles.list}>
+    <View style={presetStyles.list}>
       <Text text={hint ?? t.presetHint} size="xs" style={{ color: colors.textDim }} />
       {!presets.length && <Text text={t.noPresets} />}
       {[...presets]
@@ -35,7 +35,10 @@ export function MachinePresetList({
           return (
             <View
               key={preset.id}
-              style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}
+              style={[
+                presetStyles.card,
+                { backgroundColor: colors.surface, borderColor: colors.border },
+              ]}
             >
               <Pressable
                 accessibilityRole="button"
@@ -43,14 +46,14 @@ export function MachinePresetList({
                 accessibilityState={{ disabled }}
                 disabled={disabled}
                 onPress={() => onApply(preset.id)}
-                style={[styles.item, disabled && styles.disabled]}
+                style={[presetStyles.item, disabled && presetStyles.disabled]}
               >
-                <View style={styles.header}>
-                  <Text text={preset.name} preset="bold" style={styles.name} />
+                <View style={presetStyles.header}>
+                  <Text text={preset.name} preset="bold" style={presetStyles.name} />
                   <Feather name="chevron-right" size={18} color={colors.tint} />
                 </View>
                 <Text
-                  text={`${Math.round(temperature(preset.wire, fahrenheit))} °${fahrenheit ? "F" : "C"} · ${t.pressure} ${work.pressure}`}
+                  text={`${temperatureFromWire(preset.wire, preset.unit)} °${fahrenheit ? "F" : "C"} · ${t.pressure} ${work.pressure}`}
                   size="xs"
                   style={{ color: colors.textDim }}
                 />
@@ -66,7 +69,7 @@ export function MachinePresetList({
                 accessibilityState={{ disabled }}
                 disabled={disabled}
                 onPress={() => onRemove(preset.id)}
-                style={[styles.remove, disabled && styles.disabled]}
+                style={[presetStyles.remove, disabled && presetStyles.disabled]}
               >
                 <Feather name="trash-2" size={18} color={colors.error} />
               </Pressable>
@@ -77,7 +80,7 @@ export function MachinePresetList({
   )
 }
 
-const styles = StyleSheet.create({
+const presetStyles = StyleSheet.create({
   card: { alignItems: "center", borderRadius: 18, borderWidth: 1, flexDirection: "row" },
   disabled: { opacity: 0.45 },
   header: { alignItems: "center", flexDirection: "row", gap: 8 },
