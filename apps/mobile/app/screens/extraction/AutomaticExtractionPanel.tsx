@@ -30,7 +30,6 @@ import { chartTime } from "./chartGeometry"
 import { ExtractionHistoryModal } from "./ExtractionHistoryModal"
 import { extractionLabels as labels } from "./extractionLabels"
 import type { DeviceSession, SessionSnapshot } from "../../../modules/device-session/types"
-import { DeviceCardMenu } from "../devices/DeviceCardMenu"
 import {
   en as equipmentEn,
   ko as equipmentKo,
@@ -371,21 +370,25 @@ export function AutomaticExtractionPanel({
               accessibilityLabel={t.history}
               hitSlop={8}
               onPress={() => setHistoryOpen(true)}
-              style={styles.historyButton}
+              style={styles.headerButton}
             >
               <Feather name="list" size={21} color={colors.text} />
             </Pressable>
-            <DeviceCardMenu
-              label={t.menu}
-              items={[
-                {
-                  label: t.loadPreset,
-                  icon: "folder",
-                  disabled: !presetAvailable,
-                  onPress: () => setPresetsOpen(true),
-                },
-              ]}
-            />
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={t.loadPreset}
+              accessibilityState={{ disabled: !presetAvailable }}
+              disabled={!presetAvailable}
+              hitSlop={8}
+              onPress={() => setPresetsOpen(true)}
+              style={styles.headerButton}
+            >
+              <Feather
+                name="folder"
+                size={21}
+                color={presetAvailable ? colors.text : colors.textDim}
+              />
+            </Pressable>
           </View>
         </View>
 
@@ -985,7 +988,7 @@ const styles = StyleSheet.create({
   details: { borderTopWidth: StyleSheet.hairlineWidth, gap: 6, paddingTop: 12 },
   field: { flex: 1, gap: 6, minWidth: 0 },
   headerActions: { alignItems: "center", flexDirection: "row", gap: 2 },
-  historyButton: { alignItems: "center", height: 40, justifyContent: "center", width: 40 },
+  headerButton: { alignItems: "center", height: 40, justifyContent: "center", width: 40 },
   liveDivider: { alignSelf: "stretch", width: StyleSheet.hairlineWidth },
   liveMetric: { alignItems: "center", flex: 1, gap: 2, minWidth: 0 },
   liveMetrics: {

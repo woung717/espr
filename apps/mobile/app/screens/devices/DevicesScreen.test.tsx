@@ -1969,9 +1969,8 @@ test("automatic extraction loads the last preset profile and shows live progress
   expect(view.getByTestId("automatic-recipe-temperature").props.children).toBe("93°C")
   expect(view.getByTestId("automatic-recipe-pressure").props.children).toBe("8")
   expect(view.getByTestId("automatic-recipe-time").props.children).toBe("200 s")
-  fireEvent.press(view.getByLabelText("Automatic extraction menu"))
-  expect(view.queryByRole("button", { name: "Extraction settings" })).toBeNull()
-  fireEvent.press(view.getByRole("button", { name: "Load preset" }))
+  expect(view.queryByLabelText("Automatic extraction menu")).toBeNull()
+  fireEvent.press(view.getByLabelText("Load preset"))
   fireEvent.press(await view.findByRole("button", { name: "Load preset: Morning" }))
   await waitFor(() =>
     expect(bridge.session.selectAutomaticExtractionPreset).toHaveBeenCalledWith(
