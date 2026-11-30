@@ -33,7 +33,8 @@ final class DeviceCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
         for role in ["machine", "scale"] {
             guard let id = value[role + "Id"] as? String,
                   let token = value[role + "Token"] as? String, let link = links[id],
-                  link.token == token, link.opening == nil, link.closing == nil,
+                  LinkTokenCheck.isCurrent(link.token, requestedToken: token), link.opening == nil,
+                  link.closing == nil,
                   link.writing == nil,
                   link.reading == nil else { completion("deviceUnavailable"); return }
         }
@@ -112,7 +113,7 @@ final class DeviceCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
         var opening: Completion?
         var writing: Completion?
         var closing: Completion?
-        var deadline = ProcessInfo.processInfo.systemUptime + 10
+        var deadline = LinkDeadline(now: ProcessInfo.processInfo.systemUptime, timeout: 10)
         init(
             token: String,
             requiresBond: Bool,
@@ -141,9 +142,7 @@ final class DeviceCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
                 where link.opening != nil || link.writing != nil || link.reading != nil || link
                 .closing != nil
             {
-                if ProcessInfo.processInfo.systemUptime >= link
-                    .deadline
-                {
+                if link.deadline.expired(at: ProcessInfo.processInfo.systemUptime) {
                     if let completion = link.closing {
                         link.closing = nil
                         completion("timeout")
@@ -237,13 +236,17 @@ final class DeviceCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
         bytes: [UInt8],
         completion: @escaping Completion
     ) {
-        guard let link = links[id], link.token == token, link.opening == nil, link.closing == nil,
+        guard let link = links[id], LinkTokenCheck.isCurrent(link.token, requestedToken: token),
+              link.opening == nil, link.closing == nil,
               let peripheral = peripherals[id], let tx = link.tx,
               peripheral.state == .connected else { completion("disconnected"); return }
         guard link.writing == nil, link.reading == nil else { completion("writeBusy"); return }
         guard bytes.count <= peripheral.maximumWriteValueLength(for: .withResponse)
         else { completion("frameTooLarge"); return }
-        link.writing = completion; link.deadline = ProcessInfo.processInfo.systemUptime + 5
+        link.writing = completion; link.deadline = LinkDeadline(
+            now: ProcessInfo.processInfo.systemUptime,
+            timeout: 5
+        )
         if tx.properties.contains(.write) {
             peripheral.writeValue(
                 Data(bytes),
@@ -268,7 +271,8 @@ final class DeviceCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
         completion: @escaping (String?, [UInt8]?) -> Void
     ) {
         guard !extraction.owns(id, token) else { completion("operationActive", nil); return }
-        guard let link = links[id], link.token == token, link.opening == nil, link.closing == nil,
+        guard let link = links[id], LinkTokenCheck.isCurrent(link.token, requestedToken: token),
+              link.opening == nil, link.closing == nil,
               let peripheral = peripherals[id]
         else { completion(
             "disconnected",
@@ -281,21 +285,21 @@ final class DeviceCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
             "gattUnavailable",
             nil
         ); return }
-        link.readID = found.uuid; link.reading = completion; link.deadline = ProcessInfo.processInfo
-            .systemUptime + 5
+        link.readID = found.uuid; link.reading = completion
+        link.deadline = LinkDeadline(now: ProcessInfo.processInfo.systemUptime, timeout: 5)
         peripheral.readValue(for: found)
     }
 
     func close(id: String, token: String, completion: @escaping Completion) {
         guard !extraction.owns(id, token) else { completion("operationActive"); return }
-        guard let link = links[id], link.token == token,
+        guard let link = links[id], LinkTokenCheck.isCurrent(link.token, requestedToken: token),
               let peripheral = peripherals[id] else { completion(nil); return }
         guard link.closing == nil else { completion("connectionBusy"); return }
         let opening = link.opening; link.opening = nil; opening?("disconnected")
         let writing = link.writing; link.writing = nil; writing?("disconnected")
         let reading = link.reading; link.reading = nil; reading?("disconnected", nil)
         link.closing = completion
-        link.deadline = ProcessInfo.processInfo.systemUptime + 5
+        link.deadline = LinkDeadline(now: ProcessInfo.processInfo.systemUptime, timeout: 5)
         if peripheral.state == .disconnected {
             links.removeValue(forKey: id); completion(nil)
         } else {
@@ -417,7 +421,7 @@ final class DeviceCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
         ); return }
         link.tx = tx
         if link.requiresBond {
-            link.deadline = ProcessInfo.processInfo.systemUptime + 60
+            link.deadline = LinkDeadline(now: ProcessInfo.processInfo.systemUptime, timeout: 60)
             emit(["type": "phase", "id": id, "token": link.token, "phase": "pairing"])
         }
         // Protected CCCD/GATT access is paired by CoreBluetooth; there is no public createBond API.
@@ -433,9 +437,14 @@ final class DeviceCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
         guard let link = links[id], characteristic.uuid == link.notify,
               link.opening != nil else { return }
         guard error == nil, characteristic.isNotifying else { fail(id, "pairingFailed"); return }
-        if link.requiresBond, !link.probe.isEmpty, let tx = link.tx {
+        let action = LinkOpeningPolicy.actionAfterNotifications(
+            requiresBond: link.requiresBond,
+            probe: link.probe,
+            hasWriteCharacteristic: link.tx != nil
+        )
+        if action == .writeProbe, let tx = link.tx {
             link.probing = true
-            link.deadline = ProcessInfo.processInfo.systemUptime + 60
+            link.deadline = LinkDeadline(now: ProcessInfo.processInfo.systemUptime, timeout: 60)
             // The existing driver encodes this read-only probe. Protected writes may trigger
             // pairing.
             let mode: CBCharacteristicWriteType = tx.properties

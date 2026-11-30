@@ -1,8 +1,8 @@
 import { encodeFrame as scaleQuery } from "@espr/blackmirror-ble"
 import type { BleTransport } from "@espr/happygo-ble"
 
-import { SessionFailure, nativeErrorCode } from "./SessionFailure"
 import type { NativeBle, GattProfile, LinkOptions } from "../../../modules/device-session/NativeBle"
+import { SessionFailure, nativeErrorCode } from "../SessionFailure"
 
 /** One native GATT owner per device. Protocol queues and decoding stay in the driver packages. */
 export class NativeTransport implements BleTransport {
@@ -49,7 +49,9 @@ export class NativeTransport implements BleTransport {
         this.options,
       )
     } catch (error) {
-      await this.close()
+      await this.close().catch(() => {
+        /* Keep the original open failure; cleanup is best-effort. */
+      })
       throw error
     }
     if (this.failure) throw this.failure
@@ -77,6 +79,11 @@ export class NativeTransport implements BleTransport {
     this.data = undefined
     this.error = undefined
     this.closing ??= this.native.close(this.id, this.token)
-    await this.closing
+    try {
+      await this.closing
+    } catch (error) {
+      this.closing = undefined
+      throw error
+    }
   }
 }

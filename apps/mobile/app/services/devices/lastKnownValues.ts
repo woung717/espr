@@ -1,4 +1,4 @@
-import type { DeviceRecord, LastKnownValues } from "../../../modules/device-session/types"
+import type { DeviceRecord, LastKnownValues } from "@/services/devices/types"
 
 const keys = [
   "temperature",

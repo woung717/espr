@@ -1,4 +1,4 @@
-import { requireOptionalNativeModule, type NativeModule } from "expo-modules-core"
+import { requireOptionalNativeModule, type NativeModule } from "expo"
 
 export interface AdapterSnapshot {
   scanning: boolean
@@ -31,13 +31,15 @@ export interface LinkOptions {
   /** Settle delay after MTU and CCCD complete before open resolves. */
   settleMs: number
 }
+/** Reasons the app may stop a native extraction; completion reasons come from Rust. */
+export type NativeExtractionStopReason = "manual" | "background" | "connectionLost"
 export interface NativeBle {
   setExtractionLearningInclusion?(id: string, included: boolean): Promise<string>
   saveFailedExtractionRecord?(id: string): Promise<void>
   deleteExtractionRecord?(id: string, legacyModels: string): Promise<void>
   retrainExtractionModels?(records: string): Promise<string>
   startExtraction?(config: string): Promise<void>
-  stopExtraction?(reason: string): Promise<void>
+  stopExtraction?(reason: NativeExtractionStopReason): Promise<void>
   getExtractionSnapshot?(): Promise<string>
   getExtractionHistory?(): Promise<string>
   getExtractionRecord?(id: string): Promise<string | null>

@@ -1,25 +1,33 @@
+import {
+  SCALE_MODEL_IDS,
+  type LegacySensor,
+  type ScaleModelId,
+  type WeightUnit,
+} from "@espr/blackmirror-ble"
 import type {
   Appointment,
+  MachineModelId,
   WorkParameters,
   WorkParameterSettings,
   TemperatureSettings,
   TemperatureUnit,
   PcmMode,
 } from "@espr/happygo-ble"
+import { MODEL_IDS } from "@espr/happygo-ble"
 
-import type { SessionErrorCode } from "../../app/services/devices/SessionFailure"
 import type {
-  ExtractionConfig,
   ExtractionProfile,
   ExtractionRecord,
   ExtractionSummary,
   ExtractionSample,
   ModelRebuildResult,
-} from "../../app/services/extraction/types"
+  StartExtractionRequest,
+} from "../extraction/types"
+import type { SessionErrorCode } from "../SessionFailure"
 
-export const MACHINE_MODELS = ["PCM03", "PCM03S", "PCM03SPRO", "PCM03SMAX", "PCM03SMAXP"] as const
-export const SCALE_MODELS = ["OLD_DOUBLE", "DOT", "BASIC3", "ESPRO"] as const
-export type DeviceModel = (typeof MACHINE_MODELS)[number] | (typeof SCALE_MODELS)[number]
+export const MACHINE_MODELS = MODEL_IDS
+export const SCALE_MODELS = SCALE_MODEL_IDS
+export type DeviceModel = MachineModelId | ScaleModelId
 export interface MachinePreset {
   id: string
   createdAt: string
@@ -57,7 +65,7 @@ export interface DeviceRecord {
   lastKnown?: LastKnownValues
   commandPending?: boolean
   selected?: boolean
-  sensor?: "total" | "down" | "up"
+  sensor?: LegacySensor
   temperature?: number | null
   battery?: number | null
   batteryCheckedAtMs?: number | null
@@ -73,7 +81,7 @@ export interface DeviceRecord {
   timerRunning?: boolean | null
   timerPaused?: boolean | null
   overloadRaw?: number | null
-  unit?: "g" | "oz" | null
+  unit?: WeightUnit | null
   firmware?: string | null
   hardware?: string | null
   receivedAtMs?: number | null
@@ -119,7 +127,7 @@ export interface DeviceSession {
   saveFailedExtractionRecord(id: string): Promise<void>
   deleteExtractionRecord(id: string): Promise<void>
   retrainExtractionModels(): Promise<ModelRebuildResult>
-  startAutomaticExtraction(config: ExtractionConfig): Promise<void>
+  startAutomaticExtraction(config: StartExtractionRequest): Promise<void>
   selectAutomaticExtractionPreset(id: string, presetId: string): Promise<void>
   setAutomaticExtractionProfile(id: string, profile: ExtractionProfile): Promise<void>
   ensureAutomaticExtractionProfile(id: string): Promise<void>
@@ -152,11 +160,100 @@ export interface DeviceSession {
   selectDevice(id: string, model?: DeviceModel): Promise<void>
   disconnectDevice(id: string): Promise<void>
   unregister(id: string): Promise<void>
-  selectSensor(id: string, sensor: "total" | "down" | "up"): Promise<void>
+  selectSensor(id: string, sensor: LegacySensor): Promise<void>
   setScaleTimerMode(id: string, enabled: boolean): Promise<void>
   scaleAction(
     id: string,
     action: "tare" | "startTimer" | "pauseTimer" | "resetTimer",
   ): Promise<void>
-  addListener(event: "onState", listener: (state: SessionSnapshot) => void): { remove(): void }
+  addListener(listener: (state: SessionSnapshot) => void): { remove(): void }
 }
+
+/** The extraction-history modal only reads, retrains and edits inclusion. */
+export type ExtractionHistorySession = Pick<
+  DeviceSession,
+  | "getExtractionHistory"
+  | "getExtractionRecord"
+  | "deleteExtractionRecord"
+  | "retrainExtractionModels"
+  | "setExtractionLearningInclusion"
+>
+
+/** The automatic-extraction panel owns profile selection plus its history modal. */
+export type AutomaticExtractionSession = Pick<
+  DeviceSession,
+  | "ensureAutomaticExtractionProfile"
+  | "getExtractionHistory"
+  | "getExtractionRecord"
+  | "deleteExtractionRecord"
+  | "retrainExtractionModels"
+  | "setExtractionLearningInclusion"
+  | "removePreset"
+  | "selectAutomaticExtractionPreset"
+  | "setAutomaticExtractionProfile"
+  | "startAutomaticExtraction"
+  | "stopAutomaticExtraction"
+  | "saveFailedExtractionRecord"
+>
+
+/** Device controls plus the methods their settings sheets use. */
+export type EquipmentControlsSession = Pick<
+  DeviceSession,
+  | "applyPreset"
+  | "refreshMachine"
+  | "removePreset"
+  | "savePreset"
+  | "scaleAction"
+  | "selectSensor"
+  | "setAppointment"
+  | "setScaleTimerMode"
+  | "setTemperature"
+  | "setTemperatureUnit"
+  | "setWorkParameters"
+  | "startOperation"
+  | "startPreheat"
+  | "stopOperation"
+  | "syncClock"
+>
+
+/** Root screen composition: session lifecycle, device controls and the extraction panel. */
+export type DevicesScreenSession = Pick<
+  DeviceSession,
+  | "addListener"
+  | "getState"
+  | "reconnectSaved"
+  | "refreshBatteries"
+  | "resume"
+  | "scan"
+  | "selectDevice"
+  | "stopScan"
+  | "disconnectDevice"
+  | "unregister"
+  | "suspendAutomaticExtraction"
+  | "applyPreset"
+  | "refreshMachine"
+  | "removePreset"
+  | "savePreset"
+  | "scaleAction"
+  | "selectSensor"
+  | "setAppointment"
+  | "setScaleTimerMode"
+  | "setTemperature"
+  | "setTemperatureUnit"
+  | "setWorkParameters"
+  | "startOperation"
+  | "startPreheat"
+  | "stopOperation"
+  | "syncClock"
+  | "ensureAutomaticExtractionProfile"
+  | "getExtractionHistory"
+  | "getExtractionRecord"
+  | "deleteExtractionRecord"
+  | "retrainExtractionModels"
+  | "setExtractionLearningInclusion"
+  | "selectAutomaticExtractionPreset"
+  | "setAutomaticExtractionProfile"
+  | "startAutomaticExtraction"
+  | "stopAutomaticExtraction"
+  | "saveFailedExtractionRecord"
+>

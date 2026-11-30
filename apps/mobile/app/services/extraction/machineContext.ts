@@ -1,5 +1,8 @@
+import { temperatureFromWire } from "@espr/happygo-ble"
+
+import type { DeviceRecord } from "@/services/devices/types"
+
 import type { MachineExtractionContext } from "./types"
-import type { DeviceRecord } from "../../../modules/device-session/types"
 
 /** Preserve measured temperature, target readback and pressure code as distinct observations. */
 export function machineExtractionContext(
@@ -12,7 +15,7 @@ export function machineExtractionContext(
     value != null && Number.isFinite(value) ? value : undefined
   const wire = finite(device?.temperatureSettings?.presetWire)
   return {
-    targetTemperatureC: wire == null ? undefined : Math.round((wire - 32) / 1.8),
+    targetTemperatureC: wire == null ? undefined : temperatureFromWire(wire, "celsius"),
     temperatureC: finite(device?.temperature),
     pressureSetting: finite(device?.workParameters?.pressure.value),
     temperatureAgeMs:

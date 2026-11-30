@@ -95,6 +95,21 @@ export interface ExtractionConfig {
   doseGrams: number
   targetGrams: number
 }
+/** Payload accepted from a screen; live device identity is filled by the session. */
+export type StartExtractionRequest = Pick<
+  ExtractionConfig,
+  "machineId" | "scaleId" | "mode" | "doseGrams" | "targetGrams" | "profile"
+>
+/** Payload handed to the native extraction host after device identities are bound. */
+export interface NativeExtractionStart extends Omit<ExtractionConfig, "profile"> {
+  id: string
+  startedAt: string
+  machineToken: string
+  scaleToken: string
+  unit: "g" | "oz"
+  modelKey: string
+  model?: PredictionModel
+}
 export interface ExtractionSummary extends Omit<
   ExtractionConfig,
   "doseGrams" | "targetGrams" | "mode"

@@ -85,10 +85,8 @@ class DeviceCentral(private val context: Context, private val changed: (Map<Stri
         var writing: ((String?) -> Unit)? = null
         var waitingBond = false
         var tx: BluetoothGattCharacteristic? = null
-        var deadline = SystemClock.elapsedRealtime() + 10000
-        var mtuDone = false
-        var mtuRequested = false
-        var subscribed = false
+        var deadline = LinkDeadline(now = SystemClock.elapsedRealtime(), timeout = 10000)
+        val openingPlan = LinkOpeningSequence()
         var mtuFallback: Runnable? = null
     }
     private fun uuid(short: String) = UUID.fromString("0000$short-0000-1000-8000-00805f9b34fb")
@@ -246,7 +244,7 @@ class DeviceCentral(private val context: Context, private val changed: (Map<Stri
             return
         }
         link.writing = completion
-        link.deadline = SystemClock.elapsedRealtime() + 5000
+        link.deadline = LinkDeadline(now = SystemClock.elapsedRealtime(), timeout = 5000)
         val writeType = if (tx.properties and BluetoothGattCharacteristic.PROPERTY_WRITE !=
             0
         ) {
@@ -301,7 +299,7 @@ class DeviceCentral(private val context: Context, private val changed: (Map<Stri
         }
         link.reading = completion
         link.readID = characteristic.uuid
-        link.deadline = SystemClock.elapsedRealtime() + 5000
+        link.deadline = LinkDeadline(now = SystemClock.elapsedRealtime(), timeout = 5000)
         try {
             if (!gatt.readCharacteristic(characteristic)) fail(id, "gattUnavailable")
         } catch (
@@ -344,13 +342,12 @@ class DeviceCentral(private val context: Context, private val changed: (Map<Stri
      *  The PCM requests its original 210 and settles 300ms; scales request 247. The 2s MTU
      *  callback fallback is retained. */
     private fun negotiateMtu(gatt: BluetoothGatt, link: Link) {
-        if (link.mtuDone || link.mtuRequested) return
-        link.mtuRequested = true
+        if (!link.openingPlan.beginMtu()) return
         val id = gatt.device.address
 
         val fallback = Runnable {
-            if (!link.mtuDone && links[id]?.token == link.token) {
-                link.mtuDone = true
+            if (links[id]?.token == link.token) {
+                link.openingPlan.settleMtu()
                 afterMtu(gatt, link)
             }
         }
@@ -358,18 +355,22 @@ class DeviceCentral(private val context: Context, private val changed: (Map<Stri
         handler.postDelayed(fallback, 2000)
         try {
             if (!gatt.requestMtu(link.mtu)) {
-                link.mtuDone = true
+                link.openingPlan.settleMtu()
                 link.mtuFallback?.let { handler.removeCallbacks(it) }
                 afterMtu(gatt, link)
             }
         } catch (_: Exception) {
-            link.mtuDone = true
+            link.openingPlan.settleMtu()
             link.mtuFallback?.let { handler.removeCallbacks(it) }
             afterMtu(gatt, link)
         }
     }
     private fun afterMtu(gatt: BluetoothGatt, link: Link) {
-        if (link.subscribed) completeOpening(gatt, link) else subscribe(gatt, link)
+        if (link.openingPlan.afterMtu() == OpeningStep.Complete) {
+            completeOpening(gatt, link)
+        } else {
+            subscribe(gatt, link)
+        }
     }
     private fun completeOpening(gatt: BluetoothGatt, link: Link) {
         val id = gatt.device.address
@@ -383,7 +384,7 @@ class DeviceCentral(private val context: Context, private val changed: (Map<Stri
         if (link.settleMs > 0) handler.postDelayed(completion, link.settleMs) else completion.run()
     }
     private fun subscribe(gatt: BluetoothGatt, link: Link) {
-        if (link.subscribed) {
+        if (link.openingPlan.subscribed) {
             completeOpening(gatt, link)
             return
         }
@@ -490,7 +491,7 @@ class DeviceCentral(private val context: Context, private val changed: (Map<Stri
             }
             link.tx = tx
             if (link.requiresBond && gatt.device.bondState != BluetoothDevice.BOND_BONDED) {
-                link.deadline = SystemClock.elapsedRealtime() + 60000
+                link.deadline = LinkDeadline(now = SystemClock.elapsedRealtime(), timeout = 60000)
                 link.waitingBond = true
                 emit(mapOf("type" to "phase", "id" to id, "token" to link.token, "phase" to "pairing"))
                 if (gatt.device.bondState != BluetoothDevice.BOND_BONDING &&
@@ -505,8 +506,7 @@ class DeviceCentral(private val context: Context, private val changed: (Map<Stri
         override fun onMtuChanged(gatt: BluetoothGatt, mtu: Int, status: Int) = withGatt(gatt) {
             val id = gatt.device.address
             val link = links[id] ?: return@withGatt
-            if (link.mtuDone) return@withGatt
-            link.mtuDone = true
+            if (!link.openingPlan.settleMtu()) return@withGatt
             link.mtuFallback?.let { handler.removeCallbacks(it) }
             afterMtu(gatt, link)
         }
@@ -518,8 +518,11 @@ class DeviceCentral(private val context: Context, private val changed: (Map<Stri
                     fail(id, "pairingFailed")
                 } else {
                     val link = links[id] ?: return@withGatt
-                    link.subscribed = true
-                    if (link.mtuDone) completeOpening(gatt, link) else negotiateMtu(gatt, link)
+                    if (link.openingPlan.settleSubscription() == OpeningStep.Complete) {
+                        completeOpening(gatt, link)
+                    } else {
+                        negotiateMtu(gatt, link)
+                    }
                 }
             }
         override fun onCharacteristicRead(
@@ -601,7 +604,7 @@ class DeviceCentral(private val context: Context, private val changed: (Map<Stri
             if (stopped) return
             links.toMap().forEach { (id, link) ->
                 if ((link.opening != null || link.writing != null || link.reading != null) &&
-                    SystemClock.elapsedRealtime() >= link.deadline
+                    link.deadline.expired(SystemClock.elapsedRealtime())
                 ) {
                     fail(id, "timeout")
                 }

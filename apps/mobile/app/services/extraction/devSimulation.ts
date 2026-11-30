@@ -28,15 +28,8 @@ export const DEV_DEFAULT_PROFILE: ExtractionProfile = {
 
 export interface SyntheticExtractionInput {
   config: ExtractionConfig
-  profile: ExtractionProfile
   machineContext: MachineExtractionContext
   preinfusion?: PreinfusionSettings
-  machineId: string
-  machineModel: string
-  scaleId: string
-  scaleModel: string
-  machineFirmware?: string | null
-  scaleFirmware?: string | null
   model: PredictionModel
   modelKey: string
   history: ExtractionRecord[]
@@ -49,7 +42,8 @@ function finite(value: number | null | undefined): number | undefined {
   return value != null && Number.isFinite(value) ? value : undefined
 }
 
-function weightAt(samples: ExtractionSample[], elapsedMs: number) {
+/** Interpolate a weight from a recorded curve; the endpoint is always representable. */
+function weightAt(samples: ExtractionSample[], elapsedMs: number): number {
   if (!samples.length) return 0
   if (elapsedMs <= samples[0].elapsedMs) return samples[0].weightGrams
   for (let index = 1; index < samples.length; index += 1) {
@@ -89,7 +83,7 @@ export function createSyntheticExtraction(input: SyntheticExtractionInput): Extr
     )
       return false
     const final = finite(record.summary.finalGrams) ?? weightAt(record.samples, Infinity)
-    return final != null && final > 0
+    return final > 0
   })
   const base = usable.length ? usable[Math.floor(random() * usable.length)] : fallback
   const baseSamples = base.samples.length ? base.samples : fallback.samples
@@ -242,12 +236,6 @@ export function createSyntheticExtraction(input: SyntheticExtractionInput): Extr
     flowStartedAtMs: 0,
     machineContext: input.machineContext,
     preinfusion: input.preinfusion,
-    machineId: input.machineId,
-    machineModel: input.machineModel,
-    machineFirmware: input.machineFirmware,
-    scaleId: input.scaleId,
-    scaleModel: input.scaleModel,
-    scaleFirmware: input.scaleFirmware,
     model: input.model,
     modelKey: input.modelKey,
     learningApplied: false,
