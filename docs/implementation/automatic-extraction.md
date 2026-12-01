@@ -153,9 +153,12 @@ readback path, and then starts the native session. Completion and manual stop re
 backup with the same idle/command readiness rules and three-attempt bound used by preheat. A
 nearly full-screen sheet opens when the shot starts and holds the whole extraction view:
 phase, elapsed time, current yield, target yield, flow, target progress, the details, the
-brewing curve and, on failure, the save action. The sheet cannot be dismissed while the shot
-is running; the stop action is the only way out. When the shot completes the same sheet
-switches to the result and stays until Back to setup is pressed. The setup settings, dose and
+brewing curve and, on failure, the save action. Until extraction starts, the top metric row
+shows the latest sampled machine temperature and the configured target temperature instead
+of the zero yield/time/flow readings. Once extraction starts, yield/time/flow replace that
+row and the same temperature pair remains visible above it at a smaller size. The sheet
+cannot be dismissed while the shot is running; the stop action is the only way out. When the
+shot completes the same sheet switches to the result and stays until Back to setup is pressed. The setup settings, dose and
 target steppers, mode choice and start control stay disabled while a shot is active. The menu
 still does not expose the full machine settings sheet.
 
@@ -169,9 +172,12 @@ writes and never starts or stops a machine; a connected machine only supplies la
 context. It resamples up to twelve recent non-example, non-simulated records, trims any
 idle lead-in before measurable outflow and any long settled plateau after the recorded
 stop, applies one shot-level time warp with a low-frequency wobble, and replays the
-resulting monotonic weight curve at an accelerated rate. Every simulated shot starts with
-a two-second idle lead-in; the replayed pour then eases in over roughly a second, so the
-flow climbs from zero instead of jumping to its working rate. The simulated stop follows
+resulting monotonic weight curve at an accelerated rate. Combined hot extraction first plays
+a ten-second simulated heating phase: the reported machine temperature rises from the current
+reading (or 25 °C below target when no reading exists) to the recipe target, and the live sheet
+shows both temperatures. Brew-only simulation skips that phase. Every simulated shot then
+starts with a two-second idle lead-in; the replayed pour eases in over roughly a second, so
+the flow climbs from zero instead of jumping to its working rate. The simulated stop follows
 the source curve's stop position with a small random offset. Reported and control flow
 come from a moving average of that curve with a bounded per-sample slope, so the synthetic
 signal does not jitter like noise.

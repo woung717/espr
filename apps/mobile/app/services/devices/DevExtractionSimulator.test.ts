@@ -129,6 +129,38 @@ describe("DevExtractionSimulator", () => {
     expect(saved[0].samples.length).toBeGreaterThan(0)
   })
 
+  test("combined hot extraction simulates heating before replaying the curve", async () => {
+    const target = Math.round((DEV_DEFAULT_PROFILE.wire - 32) / 1.8)
+    const { simulator, snapshots } = harness()
+    await simulator.start(config, baseConfig)
+    expect(snapshots[0].state.phase).toBe("starting")
+    await jest.advanceTimersByTimeAsync(20)
+    const firstHeating = snapshots.at(-1)!
+    expect(firstHeating.state.phase).toBe("heating")
+    expect(firstHeating.samples).toEqual([])
+    expect(firstHeating.state.machineContext?.targetTemperatureC).toBe(target)
+    expect(firstHeating.state.machineContext?.temperatureC).toBeLessThan(target)
+    await jest.advanceTimersByTimeAsync(220)
+    const heatingTemperatures = snapshots
+      .filter((snapshot) => snapshot.state.phase === "heating")
+      .map((snapshot) => snapshot.state.machineContext?.temperatureC)
+    expect(heatingTemperatures.at(-1)).toBe(target)
+    const extracting = snapshots.at(-1)!
+    expect(extracting.state.phase).toBe("extracting")
+    expect(extracting.state.machineContext?.temperatureC).toBe(target)
+    expect(extracting.samples.length).toBeGreaterThan(0)
+  })
+
+  test("brew-only simulation skips the heating phase", async () => {
+    const brewOnly = { ...config, mode: "onlyExtraction" as const }
+    const { simulator, snapshots } = harness()
+    await simulator.start(brewOnly, { ...baseConfig, mode: "onlyExtraction" })
+    await jest.advanceTimersByTimeAsync(20)
+    expect(snapshots.some((snapshot) => snapshot.state.phase === "heating")).toBe(false)
+    expect(snapshots.at(-1)?.state.phase).toBe("extracting")
+    simulator.stop("manual")
+  })
+
   test("uses a ready machine as context and persists the default recipe once", async () => {
     const current = machine()
     const saveAutomaticProfile = jest.fn()

@@ -57,6 +57,23 @@ export function ExtractionResultSheet({
       ? Math.min(1, Math.max(0, resultYield / shot.targetGrams))
       : 0
   const resultActionDisabled = requesting || shot.phase === "stopping" || shot.phase === "settling"
+  const latestSampleContext = samples[samples.length - 1]?.machineContext
+  const measuredTemperatureC =
+    latestSampleContext?.temperatureC ??
+    shot.machineContext?.temperatureC ??
+    shot.decisionMachineContext?.temperatureC
+  const targetTemperatureC =
+    shot.machineContext?.targetTemperatureC ?? latestSampleContext?.targetTemperatureC
+  const temperatureText = (value?: number) => (value == null ? "—" : `${value} °C`)
+  const heatedExtraction = shot.mode === "hotExtraction"
+  const preExtraction =
+    heatedExtraction &&
+    (shot.phase === "measuring" ||
+      shot.phase === "preparing" ||
+      shot.phase === "starting" ||
+      shot.phase === "heating")
+  const showTemperature =
+    heatedExtraction && (measuredTemperatureC != null || targetTemperatureC != null)
   return (
     <AppSheet
       title={active ? t.progress : t.result}
@@ -128,48 +145,114 @@ export function ExtractionResultSheet({
             />
           </Pressable>
         </View>
-        <View
-          style={[
-            styles.liveMetrics,
-            { borderTopColor: colors.border, borderBottomColor: colors.border },
-          ]}
-        >
-          <View style={styles.liveMetric}>
-            <Text text={t.current} size="xxs" style={{ color: colors.textDim }} />
-            <Text
-              testID="automatic-yield"
-              text={`${resultYield.toFixed(1)} g`}
-              weight="semiBold"
-              numberOfLines={1}
-              adjustsFontSizeToFit
-              minimumFontScale={0.7}
-              style={styles.liveValue}
-            />
+        {preExtraction ? (
+          <View
+            style={[
+              styles.liveMetrics,
+              { borderTopColor: colors.border, borderBottomColor: colors.border },
+            ]}
+          >
+            <View style={styles.liveMetric}>
+              <Text text={t.temperature} size="xxs" style={{ color: colors.textDim }} />
+              <Text
+                testID="automatic-temperature"
+                text={temperatureText(measuredTemperatureC)}
+                weight="semiBold"
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.7}
+                style={styles.liveValue}
+              />
+            </View>
+            <View style={[styles.liveDivider, { backgroundColor: colors.border }]} />
+            <View style={styles.liveMetric}>
+              <Text text={t.targetTemperature} size="xxs" style={{ color: colors.textDim }} />
+              <Text
+                testID="automatic-target-temperature"
+                text={temperatureText(targetTemperatureC)}
+                weight="semiBold"
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.7}
+                style={styles.liveValue}
+              />
+            </View>
           </View>
-          <View style={[styles.liveDivider, { backgroundColor: colors.border }]} />
-          <View style={styles.liveMetric}>
-            <Text text={t.time} size="xxs" style={{ color: colors.textDim }} />
-            <Text
-              text={chartTime(timeline?.durationMs ?? 0)}
-              weight="semiBold"
-              numberOfLines={1}
-              style={styles.liveValue}
-            />
+        ) : (
+          <View style={styles.metricGroup}>
+            {showTemperature && (
+              <View style={styles.compactTemperatures}>
+                <View style={styles.compactMetric}>
+                  <Text text={t.temperature} size="xxs" style={{ color: colors.textDim }} />
+                  <Text
+                    testID="automatic-temperature"
+                    text={temperatureText(measuredTemperatureC)}
+                    weight="semiBold"
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.7}
+                    style={styles.compactValue}
+                  />
+                </View>
+                <View style={[styles.liveDivider, { backgroundColor: colors.border }]} />
+                <View style={styles.compactMetric}>
+                  <Text text={t.targetTemperature} size="xxs" style={{ color: colors.textDim }} />
+                  <Text
+                    testID="automatic-target-temperature"
+                    text={temperatureText(targetTemperatureC)}
+                    weight="semiBold"
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.7}
+                    style={styles.compactValue}
+                  />
+                </View>
+              </View>
+            )}
+            <View
+              style={[
+                styles.liveMetrics,
+                { borderTopColor: colors.border, borderBottomColor: colors.border },
+              ]}
+            >
+              <View style={styles.liveMetric}>
+                <Text text={t.current} size="xxs" style={{ color: colors.textDim }} />
+                <Text
+                  testID="automatic-yield"
+                  text={`${resultYield.toFixed(1)} g`}
+                  weight="semiBold"
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.7}
+                  style={styles.liveValue}
+                />
+              </View>
+              <View style={[styles.liveDivider, { backgroundColor: colors.border }]} />
+              <View style={styles.liveMetric}>
+                <Text text={t.time} size="xxs" style={{ color: colors.textDim }} />
+                <Text
+                  text={chartTime(timeline?.durationMs ?? 0)}
+                  weight="semiBold"
+                  numberOfLines={1}
+                  style={styles.liveValue}
+                />
+              </View>
+              <View style={[styles.liveDivider, { backgroundColor: colors.border }]} />
+              <View style={styles.liveMetric}>
+                <Text text={t.flow} size="xxs" style={{ color: colors.textDim }} />
+                <Text
+                  testID="automatic-flow"
+                  text={`${resultFlow?.toFixed(1) ?? "—"} g/s`}
+                  weight="semiBold"
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.7}
+                  style={styles.liveValue}
+                />
+              </View>
+            </View>
           </View>
-          <View style={[styles.liveDivider, { backgroundColor: colors.border }]} />
-          <View style={styles.liveMetric}>
-            <Text text={t.flow} size="xxs" style={{ color: colors.textDim }} />
-            <Text
-              testID="automatic-flow"
-              text={`${resultFlow?.toFixed(1) ?? "—"} g/s`}
-              weight="semiBold"
-              numberOfLines={1}
-              adjustsFontSizeToFit
-              minimumFontScale={0.7}
-              style={styles.liveValue}
-            />
-          </View>
-        </View>
+        )}
         <View style={[styles.progressTrack, { backgroundColor: colors.border }]}>
           <View
             style={[
@@ -258,6 +341,9 @@ export function ExtractionResultSheet({
 
 const styles = StyleSheet.create({
   centered: { textAlign: "center" },
+  compactMetric: { alignItems: "center", flex: 1, minWidth: 0 },
+  compactTemperatures: { flexDirection: "row", gap: 8 },
+  compactValue: { fontSize: 14, letterSpacing: -0.2, lineHeight: 16 },
   details: { borderTopWidth: StyleSheet.hairlineWidth, gap: 6, paddingTop: 12 },
   liveDivider: { alignSelf: "stretch", width: StyleSheet.hairlineWidth },
   liveMetric: { alignItems: "center", flex: 1, gap: 2, minWidth: 0 },
@@ -265,9 +351,10 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderTopWidth: StyleSheet.hairlineWidth,
     flexDirection: "row",
-    paddingVertical: 12,
+    paddingVertical: 10,
   },
   liveValue: { fontSize: 24, letterSpacing: -0.8, lineHeight: 30 },
+  metricGroup: { gap: 6 },
   progressFill: { borderRadius: 2, height: "100%" },
   progressTrack: { borderRadius: 2, height: 4, overflow: "hidden" },
   result: { gap: 14 },

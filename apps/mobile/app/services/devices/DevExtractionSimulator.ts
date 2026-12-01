@@ -16,6 +16,17 @@ import type {
 import { SessionFailure } from "../SessionFailure"
 import { profileFromCurrent } from "./deviceProfile"
 
+/** Dev-only combined heating lead-in before the recorded extraction replay starts. */
+const HEATING_STEP_MS = 100
+const HEATING_MS = 10_000
+
+type DevHeating = {
+  elapsedMs: number
+  durationMs: number
+  startTemperatureC: number
+  targetTemperatureC: number
+}
+
 type DevSimulation = {
   token: number
   timer?: ReturnType<typeof setTimeout>
@@ -24,6 +35,7 @@ type DevSimulation = {
   index: number
   summary: ExtractionSummary
   published?: boolean
+  heating?: DevHeating
 }
 
 /** Everything the synthetic dev run needs from the session that hosts it. */
@@ -93,9 +105,15 @@ export class DevExtractionSimulator {
       if (machine && !stored) this.host.saveAutomaticProfile(machine.id, recipe)
       const targetTemperatureC = temperatureFromWire(recipe.wire, "celsius")
       const measured = current?.temperature
+      const startTemperatureC =
+        measured != null && Number.isFinite(measured)
+          ? measured
+          : baseConfig.mode === "hotExtraction"
+            ? Math.max(20, targetTemperatureC - 25)
+            : targetTemperatureC
       const machineContext = {
         targetTemperatureC,
-        temperatureC: measured != null && Number.isFinite(measured) ? measured : targetTemperatureC,
+        temperatureC: startTemperatureC,
         pressureSetting: recipe.parameters.pressure,
         temperatureAgeMs: 0,
       }
@@ -154,6 +172,15 @@ export class DevExtractionSimulator {
       run.samples = record.samples
       run.summary = record.summary
       run.index = 0
+      run.heating =
+        actual.mode === "hotExtraction"
+          ? {
+              elapsedMs: 0,
+              durationMs: HEATING_MS,
+              startTemperatureC,
+              targetTemperatureC,
+            }
+          : undefined
       this.schedule(run, 0)
     } catch (error) {
       if (this.run?.token === run.token) {
@@ -248,6 +275,20 @@ export class DevExtractionSimulator {
     if (this.run !== run || !run.record) return
     run.timer = undefined
     const record = run.record
+    if (run.heating) {
+      const heating = run.heating
+      heating.elapsedMs = Math.min(heating.durationMs, heating.elapsedMs + HEATING_STEP_MS)
+      const progress = heating.elapsedMs / heating.durationMs
+      const eased = progress * progress * (3 - 2 * progress)
+      const temperatureC = Math.round(
+        heating.startTemperatureC +
+          (heating.targetTemperatureC - heating.startTemperatureC) * eased,
+      )
+      this.publishHeating(run, temperatureC)
+      if (heating.elapsedMs >= heating.durationMs) this.finishHeating(run)
+      this.schedule(run)
+      return
+    }
     if (run.index >= record.samples.length) {
       this.run = undefined
       this.save(record)
@@ -277,6 +318,48 @@ export class DevExtractionSimulator {
     )
     run.index += 1
     this.schedule(run)
+  }
+
+  private publishHeating(run: DevSimulation, temperatureC: number) {
+    const record = run.record
+    if (!record) return
+    const live: ExtractionSummary = {
+      ...record.summary,
+      phase: "heating",
+      reason: undefined,
+      durationMs: 0,
+      weightGrams: 0,
+      controlFlow: null,
+      predictedFinalGrams: null,
+      stopConfirmed: false,
+      finalGrams: undefined,
+      errorGrams: undefined,
+      stopElapsedMs: undefined,
+      stopWeightGrams: undefined,
+      stopFlow: undefined,
+      sampleCount: 0,
+      machineContext: {
+        ...record.summary.machineContext,
+        temperatureC,
+        temperatureAgeMs: 0,
+      },
+    }
+    this.host.automatic.receive(JSON.stringify({ state: live, samples: [] }))
+  }
+
+  /** Reaching the target ends heating; the replayed samples then carry the warmed context. */
+  private finishHeating(run: DevSimulation) {
+    const heating = run.heating
+    const record = run.record
+    if (!heating || !record) return
+    const machineContext = {
+      ...record.summary.machineContext,
+      temperatureC: heating.targetTemperatureC,
+      temperatureAgeMs: 0,
+    }
+    record.summary.machineContext = machineContext
+    for (const sample of record.samples) sample.machineContext = machineContext
+    run.heating = undefined
   }
 
   private save(record: ExtractionRecord) {
