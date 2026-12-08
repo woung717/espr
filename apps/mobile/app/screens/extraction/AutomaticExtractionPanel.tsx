@@ -79,6 +79,7 @@ export function AutomaticExtractionPanel({
     presetAvailable,
     connected,
     ready,
+    cooling,
     act,
     saveSettings,
     resultFlow,
@@ -137,6 +138,7 @@ export function AutomaticExtractionPanel({
           active={active}
           busy={busy}
           requesting={requesting}
+          cooling={cooling}
           ready={ready}
           temperatureText={temperatureText}
           temperatureUnit={temperatureUnit}

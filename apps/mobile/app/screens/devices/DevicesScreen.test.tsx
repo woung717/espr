@@ -420,7 +420,7 @@ test("the home controls start an operation and save a device-bounded temperature
   expect(await view.findByText("Settings saved · Target temperature: 70 °C")).toBeTruthy()
 })
 
-test("the preheat sheet starts a backed-up heated extraction at the chosen temperature", async () => {
+test("the preheat sheet starts a backed-up preheat at the chosen temperature", async () => {
   const bridge = nativeSession({
     devices: [
       {
@@ -449,10 +449,12 @@ test("the preheat sheet starts a backed-up heated extraction at the chosen tempe
   expect(view.getByLabelText("Preheat temperature 96").props.accessibilityState).toMatchObject({
     selected: true,
   })
+  expect(view.getByRole("switch", { name: "Include extraction" }).props.value).toBe(true)
+  fireEvent(view.getByRole("switch", { name: "Include extraction" }), "valueChange", false)
   fireEvent.press(view.getByLabelText("Preheat temperature 96"))
   fireEvent.press(view.getByText("Start preheat"))
   await waitFor(() =>
-    expect(bridge.session.startPreheat).toHaveBeenCalledWith("machine", 96, "celsius"),
+    expect(bridge.session.startPreheat).toHaveBeenCalledWith("machine", 96, "celsius", false),
   )
   await waitFor(() => expect(view.queryByText("Start preheat")).toBeNull())
 })
@@ -469,6 +471,7 @@ test("the preheat sheet reloads the last started temperature", async () => {
         state: "ready",
         operation: "idle",
         preheatTemperature: { value: 94, unit: "celsius" },
+        preheatExtraction: false,
         temperatureSettings: {
           kind: "temperatureSettings",
           minWire: 100,
@@ -485,6 +488,7 @@ test("the preheat sheet reloads the last started temperature", async () => {
   expect(view.getByLabelText("Preheat temperature 94").props.accessibilityState).toMatchObject({
     selected: true,
   })
+  expect(view.getByRole("switch", { name: "Include extraction" }).props.value).toBe(false)
 })
 
 test("the temperature picker rounds device bounds to a 96 C maximum", async () => {

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react"
-import { temperatureDisplay } from "@espr/happygo-ble"
+import { temperatureDisplay, temperatureFromWire } from "@espr/happygo-ble"
 import { useMMKVString } from "react-native-mmkv"
 
 import { translationsFor } from "@/i18n"
@@ -137,6 +137,16 @@ export function useAutomaticExtraction(
     selectedRecipe.temperature == null
       ? "—"
       : `${selectedRecipe.temperature}°${selectedRecipe.unit === "fahrenheit" ? "F" : "C"}`
+  const targetCelsius =
+    selectedRecipe.wire != null && Number.isFinite(selectedRecipe.wire)
+      ? temperatureFromWire(selectedRecipe.wire, "celsius")
+      : null
+  const cooling =
+    requesting &&
+    mode === "hotExtraction" &&
+    currentTemperature != null &&
+    targetCelsius != null &&
+    currentTemperature > targetCelsius
   const syntheticWeight =
     devSimulation && active && shot ? (shot.finalGrams ?? shot.weightGrams) : undefined
   const weightText =
@@ -286,6 +296,7 @@ export function useAutomaticExtraction(
     presetAvailable,
     connected,
     ready,
+    cooling,
     act,
     saveSettings,
     resultFlow,

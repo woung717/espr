@@ -56,6 +56,7 @@ export interface DeviceRecord {
   temperatureUnit?: TemperatureUnit
   automaticExtractionProfile?: ExtractionProfile | null
   preheatTemperature?: PreheatTemperature | null
+  preheatExtraction?: boolean
   preheating?: boolean
   preheatFailed?: boolean
   presets?: MachinePreset[]
@@ -152,7 +153,12 @@ export interface DeviceSession {
   refreshMachine(id: string): Promise<void>
   refreshBattery(id: string): Promise<void>
   setTemperature(id: string, value: number, unit: TemperatureUnit): Promise<void>
-  startPreheat(id: string, value: number, unit: TemperatureUnit): Promise<void>
+  startPreheat(
+    id: string,
+    value: number,
+    unit: TemperatureUnit,
+    includeExtraction: boolean,
+  ): Promise<void>
   setTemperatureUnit(id: string, unit: TemperatureUnit): Promise<void>
   savePreset(id: string, name: string, value: number, unit: TemperatureUnit): Promise<void>
   applyPreset(id: string, presetId: string): Promise<void>

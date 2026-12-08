@@ -19,6 +19,7 @@ describe("automaticProfile", () => {
   test("profileValues exposes display units and keeps the raw extraction setting", () => {
     expect(profileValues(celsius)).toEqual({
       name: undefined,
+      wire: 140,
       temperature: 60,
       unit: "celsius",
       pressure: 8,
@@ -28,6 +29,7 @@ describe("automaticProfile", () => {
     })
     expect(profileValues(fahrenheit)).toEqual({
       name: "Hot",
+      wire: 158,
       temperature: 158,
       unit: "fahrenheit",
       pressure: 9,

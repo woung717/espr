@@ -1,4 +1,4 @@
-import { encodeFrame } from "@espr/happygo-ble"
+import { encodeFrame, temperatureToWire } from "@espr/happygo-ble"
 
 import {
   EquipmentSession,
@@ -597,13 +597,14 @@ test("preheat backs up the target and extraction settings, then restores both af
   native.discover("machine", "machine")
   await session.register("machine", "PCM03SMAX")
   expect((await session.getState()).devices[0].temperatureSettings?.presetWire).toBe(140)
-  await session.startPreheat("machine", 80, "celsius")
+  await session.startPreheat("machine", 80, "celsius", true)
   expect((await session.getState()).devices[0]).toMatchObject({
     operation: "running",
     operationMode: "hotExtraction",
     preheating: true,
     preheatFailed: false,
     preheatTemperature: { value: 80, unit: "celsius" },
+    preheatExtraction: true,
     temperatureSettings: { presetWire: 176 },
     workParameters: {
       pressure: { value: 8 },
@@ -640,6 +641,25 @@ test("preheat backs up the target and extraction settings, then restores both af
     },
   })
   expect(store.load()[0].preheatTemperature).toEqual({ value: 80, unit: "celsius" })
+  expect(store.load()[0].preheatExtraction).toBe(true)
+  await session.dispose()
+})
+
+test("preheat without extraction uses the heating-only mode and remembers the choice", async () => {
+  const { native, store, session } = setup()
+  native.workParameters = [5, 2, 0, 10, 3, 0, 10, 50, 10, 240, 1, 9]
+  native.discover("machine", "machine")
+  await session.register("machine", "PCM03SMAX")
+  await session.startPreheat("machine", 80, "celsius", false)
+  expect((await session.getState()).devices[0]).toMatchObject({
+    operation: "running",
+    operationMode: "hotWater",
+    preheating: true,
+    preheatTemperature: { value: 80, unit: "celsius" },
+    preheatExtraction: false,
+  })
+  expect(native.machineState).toBe(5)
+  expect(store.load()[0].preheatExtraction).toBe(false)
   await session.dispose()
 })
 
@@ -648,7 +668,7 @@ test("stopping a preheat restores the backed-up target and extraction settings",
   native.workParameters = [5, 2, 0, 10, 3, 0, 10, 50, 10, 240, 1, 9]
   native.discover("machine", "machine")
   await session.register("machine", "PCM03SMAX")
-  await session.startPreheat("machine", 85, "celsius")
+  await session.startPreheat("machine", 85, "celsius", true)
   expect((await session.getState()).devices[0]).toMatchObject({
     temperatureSettings: { presetWire: 185 },
     workParameters: {
@@ -685,7 +705,7 @@ test("preheat validates the extraction profile before changing any machine setti
   native.discover("machine", "machine")
   await session.register("machine", "PCM03SMAX")
   const writes = native.written.length
-  await expect(session.startPreheat("machine", 80, "celsius")).rejects.toMatchObject({
+  await expect(session.startPreheat("machine", 80, "celsius", true)).rejects.toMatchObject({
     code: "invalidSetting",
   })
   expect(native.written).toHaveLength(writes)
@@ -1756,6 +1776,81 @@ test("automatic extraction binds identities, applies the current profile, and ex
     })
     expect(await session.getExtractionHistory()).toEqual([summary])
     expect((await session.getExtractionRecord(summary.id))?.summary).toEqual(summary)
+  } finally {
+    await session.dispose()
+  }
+})
+
+test("heated automatic extraction waits for residual heat to reach the target", async () => {
+  const { native, session } = setup()
+  native.workParameters = [1, 2, 0, 10, 3, 0, 10]
+  native.discover("machine", "machine")
+  native.discover("scale", "scale")
+  await session.register("machine", "PCM03SMAX")
+  await session.register("scale", "BASIC3")
+  const startExtraction = jest.fn(async (_config: string) => {})
+  Object.assign(native, {
+    startExtraction,
+    stopExtraction: async () => {},
+    getExtractionSnapshot: async () => "{}",
+  })
+  const profile = {
+    wire: temperatureToWire(93, "celsius"),
+    unit: "celsius" as const,
+    parameters: { pressure: 1, soaking: 2, standstill: 3 },
+  }
+  try {
+    native.machineTemperature = 96
+    const starting = session.startAutomaticExtraction({
+      machineId: "machine",
+      scaleId: "scale",
+      doseGrams: 18,
+      targetGrams: 36,
+      mode: "hotExtraction",
+      profile,
+    })
+    await new Promise((resolve) => setTimeout(resolve, 150))
+    expect(startExtraction).not.toHaveBeenCalled()
+    native.machineTemperature = 93
+    await starting
+    expect(startExtraction).toHaveBeenCalledTimes(1)
+    expect(JSON.parse(startExtraction.mock.calls[0][0]).machineContext).toMatchObject({
+      targetTemperatureC: 93,
+      temperatureC: 93,
+    })
+  } finally {
+    await session.dispose()
+  }
+})
+
+test("brew-only automatic extraction does not wait for the temperature target", async () => {
+  const { native, session } = setup()
+  native.workParameters = [1, 2, 0, 10, 3, 0, 10]
+  native.discover("machine", "machine")
+  native.discover("scale", "scale")
+  await session.register("machine", "PCM03SMAX")
+  await session.register("scale", "BASIC3")
+  const startExtraction = jest.fn(async (_config: string) => {})
+  Object.assign(native, {
+    startExtraction,
+    stopExtraction: async () => {},
+    getExtractionSnapshot: async () => "{}",
+  })
+  try {
+    native.machineTemperature = 96
+    await session.startAutomaticExtraction({
+      machineId: "machine",
+      scaleId: "scale",
+      doseGrams: 18,
+      targetGrams: 36,
+      mode: "onlyExtraction",
+      profile: {
+        wire: temperatureToWire(93, "celsius"),
+        unit: "celsius",
+        parameters: { pressure: 1, soaking: 2, standstill: 3 },
+      },
+    })
+    expect(startExtraction).toHaveBeenCalledTimes(1)
   } finally {
     await session.dispose()
   }

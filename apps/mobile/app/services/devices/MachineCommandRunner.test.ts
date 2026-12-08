@@ -292,9 +292,11 @@ describe("MachineCommandRunner", () => {
   test("startPreheat rejects unavailable machines and out-of-range targets", async () => {
     const { record, host } = harness()
     const runner = new MachineCommandRunner(host)
-    await expect(runner.startPreheat("machine-1", 500, "celsius")).rejects.toThrow("invalidSetting")
+    await expect(runner.startPreheat("machine-1", 500, "celsius", true)).rejects.toThrow(
+      "invalidSetting",
+    )
     record.registered = false
-    await expect(runner.startPreheat("machine-1", 80, "celsius")).rejects.toThrow(
+    await expect(runner.startPreheat("machine-1", 80, "celsius", true)).rejects.toThrow(
       "deviceUnavailable",
     )
   })
@@ -302,13 +304,15 @@ describe("MachineCommandRunner", () => {
   test("startPreheat runs at the chosen target and restores the previous recipe", async () => {
     jest.useFakeTimers()
     try {
-      const { record, host } = harness()
+      const { record, driver, host } = harness()
       const runner = new MachineCommandRunner(host)
-      await runner.startPreheat("machine-1", 80, "celsius")
+      await runner.startPreheat("machine-1", 80, "celsius", true)
       expect(record.preheating).toBe(true)
       expect(record.preheatTemperature).toEqual({ value: 80, unit: "celsius" })
+      expect(record.preheatExtraction).toBe(true)
       expect(record.temperatureSettings?.presetWire).toBe(176)
       expect(record.workParameters?.extraction?.value).toBe(200)
+      expect(driver.setWork).toHaveBeenCalledWith(true, "hotExtraction")
 
       record.operation = "idle"
       runner.onStatus("machine-1", 0)
@@ -320,5 +324,18 @@ describe("MachineCommandRunner", () => {
     } finally {
       jest.useRealTimers()
     }
+  })
+
+  test("startPreheat can use the heating-only mode", async () => {
+    const { record, driver, host } = harness()
+    const runner = new MachineCommandRunner(host)
+    await runner.startPreheat("machine-1", 80, "celsius", false)
+    expect(record).toMatchObject({
+      operationMode: "hotWater",
+      preheating: true,
+      preheatTemperature: { value: 80, unit: "celsius" },
+      preheatExtraction: false,
+    })
+    expect(driver.setWork).toHaveBeenCalledWith(true, "hotWater")
   })
 })

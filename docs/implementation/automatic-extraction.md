@@ -269,6 +269,14 @@ The split-command approach was removed after the second work command appeared to
 on the device. Both heating and extraction remain under combined work mode 1; manual/target
 stops use `[01,00]` throughout.
 
+Before dispatching that combined command, the session applies the recipe and reads fresh
+machine status. If the measured temperature is above the recipe target, it polls status every
+500 ms and waits until the reading is at or below the target (bounded to ten minutes), then
+starts the heated shot. Brew-only mode skips this wait. The start action stays busy and the
+setup card shows a cooling caption while waiting. Background entry, a changed link, a machine
+operation or the time bound aborts the start and restores the temporary settings. This prevents
+residual heat, for example after preheat, from making the machine begin extraction immediately.
+
 After combined operation is confirmed, the app shows heating and polls status approximately
 once per second when the queue is free. Fresh unsolicited status updates also count. The
 first running status (state 1, no machine error) at or above the configured target Celsius

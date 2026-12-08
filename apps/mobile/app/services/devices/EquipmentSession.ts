@@ -4,6 +4,7 @@ import {
   isStoppedState,
   modeForStateCode,
   systemClock,
+  temperatureFromWire,
   type DriverClock,
   type TemperatureUnit,
   type PcmMode,
@@ -56,6 +57,7 @@ export type SavedDevice = Pick<
   | "presets"
   | "temperatureUnit"
   | "preheatTemperature"
+  | "preheatExtraction"
   | "selected"
   | "sensor"
   | "operation"
@@ -94,6 +96,9 @@ const models: readonly string[] = [...MACHINE_MODELS, ...SCALE_MODELS]
  *  the PCM drops responses when MTU is requested after notifications are registered. */
 const MACHINE_LINK: LinkOptions = { mtu: 210, settleMs: 300 }
 const SCALE_LINK: LinkOptions = { mtu: 247, settleMs: 0 }
+/** A heated shot must not start while residual heat is still above its recipe target. */
+const AUTOMATIC_COOLDOWN_POLL_MS = 500
+const AUTOMATIC_COOLDOWN_LIMIT_MS = 10 * 60_000
 /** A first native open can fail while the previous process's link is being torn down. One hidden
  *  retry keeps the device in "connecting" instead of surfacing a failed first attempt. */
 const RETRYABLE_CONNECT: ReadonlySet<SessionErrorCode> = new Set([
@@ -296,6 +301,31 @@ export class EquipmentSession implements DeviceSession {
   retrainExtractionModels(): Promise<ModelRebuildResult> {
     return this.automatic.retrain()
   }
+  /**
+   * Residual heat above the recipe target would make a combined hot-extraction command start
+   * pumping at once. Poll fresh status until the measured temperature is at or below the target,
+   * and abort if the app leaves the foreground or the selected link changes.
+   */
+  private async waitForAutomaticCooldown(id: string, wire: number, connection: Connection) {
+    const target = temperatureFromWire(wire, "celsius")
+    const deadline = performance.now() + AUTOMATIC_COOLDOWN_LIMIT_MS
+    for (;;) {
+      if (!this.foreground || this.disposed || this.connections.get(id) !== connection)
+        throw new SessionFailure("deviceUnavailable")
+      await this.machineCommand(id, async (driver) => {
+        await driver.getDeviceState()
+      })
+      if (this.activeOperation()) throw new SessionFailure("operationActive")
+      const device = this.device(id)
+      if (!device || device.state !== "ready") throw new SessionFailure("deviceUnavailable")
+      const temperature = device.temperature
+      if (temperature == null || !Number.isFinite(temperature))
+        throw new SessionFailure("invalidData")
+      if (temperature <= target) return
+      if (performance.now() >= deadline) throw new SessionFailure("timeout")
+      await this.clock.sleep(AUTOMATIC_COOLDOWN_POLL_MS)
+    }
+  }
   async startAutomaticExtraction(config: StartExtractionRequest) {
     if (this.disposed || !this.foreground) throw new SessionFailure("deviceUnavailable")
     if (this.automatic?.active || this.machineCommands.restoring || this.dev.active)
@@ -356,6 +386,7 @@ export class EquipmentSession implements DeviceSession {
     const selected = checkAvailable()
     const machineConnection = this.connections.get(selected.machine.id)
     const scaleConnection = this.connections.get(selected.scale.id)
+    if (!machineConnection || !scaleConnection) throw new SessionFailure("deviceUnavailable")
     try {
       await this.automatic.start(async () => {
         // Reserve automatic control before draining queries so no new reads or commands can race.
@@ -374,15 +405,18 @@ export class EquipmentSession implements DeviceSession {
         const recipe = profile ?? stored ?? profileFromCurrent(current)
         await this.machineCommands.applyAutomaticRecipe(current, recipe)
         if (!stored) this.savePatch(current.id, { automaticExtractionProfile: recipe })
-        const bound = this.device(machine.id) ?? machine
+        if (baseConfig.mode === "hotExtraction")
+          await this.waitForAutomaticCooldown(current.id, recipe.wire, machineConnection)
+        const verified = checkAvailable()
+        const bound = this.device(verified.machine.id) ?? verified.machine
         // Bind actual connected identities, never caller-provided model metadata.
         const actual = {
           ...baseConfig,
-          machineModel: machine.model,
-          scaleModel: scale.model,
-          machineFirmware: machine.firmware,
-          scaleFirmware: scale.firmware,
-          sensor: scale.sensor,
+          machineModel: verified.machine.model,
+          scaleModel: verified.scale.model,
+          machineFirmware: verified.machine.firmware,
+          scaleFirmware: verified.scale.firmware,
+          sensor: verified.scale.sensor,
           machineContext: machineExtractionContext(bound, performance.now()),
           preinfusion: bound.workParameters
             ? {
@@ -392,9 +426,13 @@ export class EquipmentSession implements DeviceSession {
               }
             : undefined,
         }
-        const machineToken = this.connections.get(machine.id)?.token
-        const scaleToken = this.connections.get(scale.id)?.token
-        if (!machineToken || !scaleToken || (!scale.unit && scale.model !== "OLD_DOUBLE"))
+        const machineToken = this.connections.get(verified.machine.id)?.token
+        const scaleToken = this.connections.get(verified.scale.id)?.token
+        if (
+          !machineToken ||
+          !scaleToken ||
+          (!verified.scale.unit && verified.scale.model !== "OLD_DOUBLE")
+        )
           throw new SessionFailure("deviceUnavailable")
         const key = modelKey(actual)
         return {
@@ -403,7 +441,7 @@ export class EquipmentSession implements DeviceSession {
           startedAt: new Date().toISOString(),
           machineToken,
           scaleToken,
-          unit: scale.unit ?? "g",
+          unit: verified.scale.unit ?? "g",
           modelKey: key,
           model: this.extractionStore?.loadModel(key),
         }
@@ -1142,6 +1180,7 @@ export class EquipmentSession implements DeviceSession {
     presets,
     temperatureUnit,
     preheatTemperature,
+    preheatExtraction,
     selected,
     sensor,
     operation,
@@ -1157,6 +1196,7 @@ export class EquipmentSession implements DeviceSession {
       presets,
       temperatureUnit,
       preheatTemperature,
+      preheatExtraction,
       selected,
       sensor,
       operation,
@@ -1184,8 +1224,8 @@ export class EquipmentSession implements DeviceSession {
   setTemperature(id: string, value: number, unit: TemperatureUnit) {
     return this.machineCommands.setTemperature(id, value, unit)
   }
-  startPreheat(id: string, value: number, unit: TemperatureUnit) {
-    return this.machineCommands.startPreheat(id, value, unit)
+  startPreheat(id: string, value: number, unit: TemperatureUnit, includeExtraction: boolean) {
+    return this.machineCommands.startPreheat(id, value, unit, includeExtraction)
   }
   async setTemperatureUnit(id: string, unit: TemperatureUnit) {
     this.machineCommands.setTemperatureUnit(id, unit)

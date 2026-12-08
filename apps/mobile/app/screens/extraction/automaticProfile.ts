@@ -7,6 +7,7 @@ import type { ExtractionProfile } from "@/services/extraction/types"
 
 export interface RecipeValues {
   name?: string
+  wire?: number
   temperature?: number
   unit: "celsius" | "fahrenheit"
   pressure?: number
@@ -18,6 +19,7 @@ export interface RecipeValues {
 export function profileValues(profile: ExtractionProfile): RecipeValues {
   return {
     name: profile.name,
+    wire: profile.wire,
     temperature: temperatureFromWire(profile.wire, profile.unit),
     unit: profile.unit,
     pressure: profile.parameters.pressure,

@@ -50,8 +50,24 @@ describe("PreheatSettings", () => {
     const view = show({ onStart })
     expect(view.getByText(t.preheatHint)).toBeTruthy()
     expect(view.getByText(`${t.temperature}: 70 °C`)).toBeTruthy()
+    expect(view.getByRole("switch", { name: t.preheatExtraction }).props.value).toBe(true)
     fireEvent.press(view.getByText(t.startPreheat))
-    expect(onStart).toHaveBeenCalledWith(93, "celsius")
+    expect(onStart).toHaveBeenCalledWith(93, "celsius", true)
+  })
+
+  test("loads the previous extraction choice and can heat without extraction", () => {
+    const onStart = jest.fn()
+    const view = show({
+      device: machine({ preheatExtraction: false }),
+      onStart,
+    })
+    const toggle = view.getByRole("switch", { name: t.preheatExtraction })
+    expect(toggle.props.value).toBe(false)
+    expect(view.getByText(t.preheatHeatOnlyHint)).toBeTruthy()
+    fireEvent(toggle, "valueChange", true)
+    expect(view.getByText(t.preheatHint)).toBeTruthy()
+    fireEvent.press(view.getByText(t.startPreheat))
+    expect(onStart).toHaveBeenCalledWith(93, "celsius", true)
   })
 
   test("honors a stored preheat temperature and adjusts it before starting", () => {
@@ -62,7 +78,7 @@ describe("PreheatSettings", () => {
     })
     fireEvent.press(view.getByLabelText(`${t.decrease} ${t.preheatTemperature}`))
     fireEvent.press(view.getByText(t.startPreheat))
-    expect(onStart).toHaveBeenCalledWith(79, "celsius")
+    expect(onStart).toHaveBeenCalledWith(79, "celsius", true)
   })
 
   test("converts the stored target and bounds for Fahrenheit machines", () => {
@@ -76,13 +92,14 @@ describe("PreheatSettings", () => {
     })
     expect(view.getByText(`${t.temperature}: 158 °F`)).toBeTruthy()
     fireEvent.press(view.getByText(t.startPreheat))
-    expect(onStart).toHaveBeenCalledWith(158, "fahrenheit")
+    expect(onStart).toHaveBeenCalledWith(158, "fahrenheit", true)
   })
 
   test("pending, unavailable and locked states disable the start button", () => {
     for (const overrides of [{ pending: true }, { unavailable: true }, { locked: true }]) {
       const view = show(overrides)
       expect(view.getByText(t.startPreheat)).toBeDisabled()
+      expect(view.getByRole("switch", { name: t.preheatExtraction }).props.disabled).toBe(true)
       view.unmount()
     }
   })

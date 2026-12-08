@@ -30,6 +30,7 @@ export class NativePeer implements NativeBle {
   machineState = 0
   machineBattery = 50
   machineChargeFlags = 0
+  machineTemperature = 60
   scaleBattery = 90
   ignoreWork = false
   dropWorkReceipt = false
@@ -119,7 +120,14 @@ export class NativePeer implements NativeBle {
         code === 8
           ? [0, 1, 65, 1, 66, project.length, ...Array.from(project, (c) => c.charCodeAt(0))]
           : code === 0
-            ? [0, this.machineBattery, this.machineChargeFlags, 60, this.machineState, 0]
+            ? [
+                0,
+                this.machineBattery,
+                this.machineChargeFlags,
+                this.machineTemperature,
+                this.machineState,
+                0,
+              ]
             : code === 0x15
               ? [this.temperatureMin, this.temperatureMax, this.target]
               : code === 0x17

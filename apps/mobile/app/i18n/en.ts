@@ -97,6 +97,9 @@ const en = {
     preheat: "Preheat",
     preheatTemperature: "Preheat temperature",
     preheatHint: "Heats and extracts at the preheat temperature, then restores the current target.",
+    preheatHeatOnlyHint:
+      "Heats at the preheat temperature without extraction, then restores the current target.",
+    preheatExtraction: "Include extraction",
     startPreheat: "Start preheat",
     stopPreheat: "Stop preheat",
     preheatRestoring: "Restoring",
@@ -189,6 +192,7 @@ const en = {
     settingsError: "Unable to save the automatic extraction settings.",
     dismiss: "Close",
     start: "Start extraction",
+    waitingForCooling: "Waiting for the machine to cool to the target temperature…",
     heated: "Heat + brew",
     brew: "Brew",
     stop: "Stop extraction",

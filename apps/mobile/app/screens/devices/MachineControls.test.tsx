@@ -109,10 +109,14 @@ describe("MachineControls", () => {
     expect(view.getByLabelText("Start extraction")).toBeDisabled()
   })
 
-  test("preheating exposes the stop-preheat action", async () => {
+  test.each([
+    ["heated extraction", 1],
+    ["heating only", 5],
+  ])("preheating with %s exposes the stop-preheat action", async (_label, machineState) => {
     const { controls, view } = show(
-      device({ preheating: true, machineState: 1, operation: "running" }),
+      device({ preheating: true, machineState, operation: "running" }),
     )
+    expect(view.queryByLabelText("Stop machine")).toBeNull()
     fireEvent.press(view.getByLabelText("Stop preheat"))
     await act(async () => {})
     expect(controls.stopOperation).toHaveBeenCalledWith("machine-1")

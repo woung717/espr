@@ -230,11 +230,11 @@ export class MachineCommandRunner {
   }
 
   /**
-   * Backs up the current target and extraction settings, runs one heated-extraction
-   * cycle at the chosen preheat temperature, then restores both from the completion
-   * (or manual stop) status.
+   * Backs up the current target and extraction settings, runs one preheat cycle at
+   * the chosen temperature, then restores both from the completion (or manual stop)
+   * status. Extraction can be skipped to run the machine's heating-only mode.
    */
-  async startPreheat(id: string, value: number, unit: TemperatureUnit) {
+  async startPreheat(id: string, value: number, unit: TemperatureUnit, includeExtraction: boolean) {
     if (this.host.activeOperation() || this.host.automaticActive() || this.restoring)
       throw new SessionFailure("operationActive")
     const device = this.host.device(id)
@@ -283,9 +283,11 @@ export class MachineCommandRunner {
       this.host.savePatch(id, {
         preheatFailed: false,
         preheatTemperature: { value, unit },
+        preheatExtraction: includeExtraction,
         preheating: true,
       })
-      await this.startOperation(id, "hotExtraction")
+      // Work mode hotWater is the machine's heating-only mode; hotExtraction also brews.
+      await this.startOperation(id, includeExtraction ? "hotExtraction" : "hotWater")
       this.preheatPhases.set(id, "running")
       const machineState = this.host.device(id)?.machineState
       if (isStoppedState(machineState)) this.queuePreheatRestore(id)

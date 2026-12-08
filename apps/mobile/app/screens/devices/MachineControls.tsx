@@ -88,7 +88,8 @@ export function MachineControls({
         ? preheatWire
         : temperatureFromWire(preheatWire, "celsius")
   const temperatureSymbol = device.temperatureUnit === "fahrenheit" ? "F" : "C"
-  const preheatRunning = device.preheating === true && runningMode === "hotExtraction"
+  const preheatRunning =
+    device.preheating === true && (runningMode === "hotExtraction" || runningMode === "hotWater")
   const preheatRestoring = device.preheating === true && !preheatRunning
   const preheatDisabled = preheatRunning
     ? !!unavailable
@@ -192,7 +193,9 @@ export function MachineControls({
               ["hotExtraction", t.start, "coffee-maker"],
             ] as const
           ).map(([mode, label, icon]) => {
-            const active = runningMode === mode && !(preheatRunning && mode === "hotExtraction")
+            const active =
+              runningMode === mode &&
+              !(preheatRunning && (mode === "hotExtraction" || mode === "hotWater"))
             const actionColor = active
               ? colors.error
               : mode === "hotExtraction"
@@ -331,12 +334,14 @@ export function MachineControls({
             pending={pending}
             unavailable={unavailable}
             locked={locked}
-            onStart={(value, unit) => {
-              void act(() => session.startPreheat(device.id, value, unit)).then((started) => {
-                if (!started) return
-                setNotice(undefined)
-                setPreheatOpen(false)
-              })
+            onStart={(value, unit, includeExtraction) => {
+              void act(() => session.startPreheat(device.id, value, unit, includeExtraction)).then(
+                (started) => {
+                  if (!started) return
+                  setNotice(undefined)
+                  setPreheatOpen(false)
+                },
+              )
             }}
           />
         </AppSheet>
