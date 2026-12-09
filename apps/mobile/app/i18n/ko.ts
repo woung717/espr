@@ -98,8 +98,6 @@ const ko: Translations = {
     temperature: "목표 온도",
     preheat: "예열",
     preheatTemperature: "예열 온도",
-    preheatHint: "예열 온도로 가열·추출한 뒤 현재 목표 온도로 복원합니다.",
-    preheatHeatOnlyHint: "예열 온도로 추출 없이 가열한 뒤 현재 목표 온도로 복원합니다.",
     preheatExtraction: "추출까지 진행",
     startPreheat: "예열 시작",
     stopPreheat: "예열 정지",

@@ -41,7 +41,6 @@ export function PreheatSettings({
   const fahrenheit = device.temperatureUnit === "fahrenheit"
   const unit: TemperatureUnit = fahrenheit ? "fahrenheit" : "celsius"
   const range = bounds ? temperatureRange(bounds.minWire, bounds.maxWire, unit) : null
-  const current = bounds ? temperatureFromWire(bounds.presetWire, unit) : 0
   const initial = range
     ? device.preheatTemperature
       ? displayPreheat(device.preheatTemperature, fahrenheit)
@@ -57,14 +56,6 @@ export function PreheatSettings({
   const value = Math.min(range.max, Math.max(range.min, target))
   return (
     <View style={controlStyles.column}>
-      <Text
-        text={includeExtraction ? t.preheatHint : t.preheatHeatOnlyHint}
-        style={{ color: colors.textDim }}
-      />
-      <Text
-        text={`${t.temperature}: ${current} °${fahrenheit ? "F" : "C"}`}
-        style={{ color: colors.textDim }}
-      />
       <NumberPicker
         label={t.preheatTemperature}
         value={value}

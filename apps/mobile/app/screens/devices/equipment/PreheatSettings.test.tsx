@@ -45,11 +45,9 @@ function show(overrides: Record<string, unknown> = {}) {
 }
 
 describe("PreheatSettings", () => {
-  test("shows the current target and starts at the upper bound by default", () => {
+  test("starts at the upper bound by default", () => {
     const onStart = jest.fn()
     const view = show({ onStart })
-    expect(view.getByText(t.preheatHint)).toBeTruthy()
-    expect(view.getByText(`${t.temperature}: 70 °C`)).toBeTruthy()
     expect(view.getByRole("switch", { name: t.preheatExtraction }).props.value).toBe(true)
     fireEvent.press(view.getByText(t.startPreheat))
     expect(onStart).toHaveBeenCalledWith(93, "celsius", true)
@@ -63,9 +61,8 @@ describe("PreheatSettings", () => {
     })
     const toggle = view.getByRole("switch", { name: t.preheatExtraction })
     expect(toggle.props.value).toBe(false)
-    expect(view.getByText(t.preheatHeatOnlyHint)).toBeTruthy()
     fireEvent(toggle, "valueChange", true)
-    expect(view.getByText(t.preheatHint)).toBeTruthy()
+    expect(toggle.props.value).toBe(true)
     fireEvent.press(view.getByText(t.startPreheat))
     expect(onStart).toHaveBeenCalledWith(93, "celsius", true)
   })
@@ -90,7 +87,6 @@ describe("PreheatSettings", () => {
       }),
       onStart,
     })
-    expect(view.getByText(`${t.temperature}: 158 °F`)).toBeTruthy()
     fireEvent.press(view.getByText(t.startPreheat))
     expect(onStart).toHaveBeenCalledWith(158, "fahrenheit", true)
   })

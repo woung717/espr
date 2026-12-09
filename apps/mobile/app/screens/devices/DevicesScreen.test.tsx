@@ -445,7 +445,6 @@ test("the preheat sheet starts a backed-up preheat at the chosen temperature", a
   await loaded(bridge)
   fireEvent.press(view.getByRole("button", { name: /^Preheat:/ }))
   expect(view.getByText("Preheat temperature")).toBeTruthy()
-  expect(view.getByText("Target temperature: 92 °C")).toBeTruthy()
   expect(view.getByLabelText("Preheat temperature 96").props.accessibilityState).toMatchObject({
     selected: true,
   })

@@ -96,9 +96,6 @@ const en = {
     temperature: "Target temperature",
     preheat: "Preheat",
     preheatTemperature: "Preheat temperature",
-    preheatHint: "Heats and extracts at the preheat temperature, then restores the current target.",
-    preheatHeatOnlyHint:
-      "Heats at the preheat temperature without extraction, then restores the current target.",
     preheatExtraction: "Include extraction",
     startPreheat: "Start preheat",
     stopPreheat: "Stop preheat",
