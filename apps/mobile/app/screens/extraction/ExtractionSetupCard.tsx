@@ -18,7 +18,6 @@ export function ExtractionSetupCard({
   active,
   busy,
   requesting,
-  cooling,
   ready,
   temperatureText,
   temperatureUnit,
@@ -45,7 +44,6 @@ export function ExtractionSetupCard({
   active: boolean
   busy: boolean
   requesting: boolean
-  cooling: boolean
   ready: boolean
   temperatureText: string | number
   temperatureUnit: string
@@ -346,14 +344,6 @@ export function ExtractionSetupCard({
             )}
             style={styles.startButton}
           />
-          {cooling && (
-            <Text
-              testID="automatic-cooling"
-              text={t.waitingForCooling}
-              size="xs"
-              style={[styles.centered, { color: colors.textDim }]}
-            />
-          )}
           {!devSimulation && (
             <Text
               text={t.requirement}

@@ -60,7 +60,10 @@ export class TemporarySettingsRestore {
     if (!job) return
     const device = this.host.device(id)
     if (!device || device.state !== "ready") {
-      if (job.kind === "automatic") this.retry(job, "deviceUnavailable")
+      // Both kinds retry on a timer and fail bounded: leaving a preheat job
+      // registered forever made every later command reject as operationActive
+      // without touching the link again, even after a successful reconnect.
+      this.retry(job, "deviceUnavailable")
       return
     }
     if (

@@ -81,6 +81,31 @@ test("a transient first connection failure retries without a failed state", asyn
   await session.dispose()
 })
 
+test("a failed telemetry read schedules a reconnect instead of staying disconnected", async () => {
+  const { native, session } = setup()
+  native.discover("machine", "machine")
+  await session.register("machine", "PCM03SMAX")
+  const originalWrite = native.write.bind(native)
+  let failures = 1
+  native.write = async (id, token, bytes) => {
+    if (failures > 0 && bytes[0] === 127 && bytes[4] === 0) {
+      failures -= 1
+      throw Object.assign(new Error("connectionFailed"), { code: "connectionFailed" })
+    }
+    return originalWrite(id, token, bytes)
+  }
+  await expect(session.refreshBattery("machine")).rejects.toBeTruthy()
+  expect((await session.getState()).devices[0].state).toBe("disconnected")
+  const deadline = Date.now() + 10000
+  let state = (await session.getState()).devices[0].state
+  while (state !== "ready" && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    state = (await session.getState()).devices[0].state
+  }
+  expect(state).toBe("ready")
+  await session.dispose()
+})
+
 test("scale protocol initialization waits for native bond readiness", async () => {
   const { native, store, session } = setup()
   let bonded!: () => void
@@ -717,6 +742,47 @@ test("preheat validates the extraction profile before changing any machine setti
       standstill: { value: 3 },
       extraction: { value: 50 },
     },
+  })
+  await session.dispose()
+})
+
+test("preheat can be retried after the link drops while it is starting", async () => {
+  const { native, session } = setup()
+  native.workParameters = [5, 2, 0, 10, 3, 0, 10, 50, 10, 240, 1, 9]
+  native.discover("machine", "machine")
+  await session.register("machine", "PCM03SMAX")
+  const originalWrite = native.write.bind(native)
+  let dropped = false
+  native.write = async (id, token, bytes) => {
+    if (!dropped && bytes[0] === 127 && bytes[4] === 0x18) {
+      dropped = true
+      native.emit({ type: "disconnected", id, token: native.links.get(id)! })
+      throw Object.assign(new Error("connectionFailed"), { code: "connectionFailed" })
+    }
+    return originalWrite(id, token, bytes)
+  }
+  await expect(session.startPreheat("machine", 80, "celsius", true)).rejects.toMatchObject({
+    code: "connectionFailed",
+  })
+  native.write = originalWrite
+  // The dropped link reconnects on its own; the failed preheat's restore job
+  // must then finish or fail bounded instead of rejecting every retry before
+  // any command reaches the machine.
+  const deadline = Date.now() + 15000
+  let started = false
+  while (!started && Date.now() < deadline) {
+    try {
+      await session.startPreheat("machine", 80, "celsius", true)
+      started = true
+    } catch {
+      await new Promise((resolve) => setTimeout(resolve, 250))
+    }
+  }
+  expect(started).toBe(true)
+  expect((await session.getState()).devices[0]).toMatchObject({
+    state: "ready",
+    operation: "running",
+    preheating: true,
   })
   await session.dispose()
 })

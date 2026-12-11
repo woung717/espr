@@ -4,7 +4,7 @@ import { useMMKVString } from "react-native-mmkv"
 
 import { translationsFor } from "@/i18n"
 import type { AutomaticExtractionSession, SessionSnapshot } from "@/services/devices/types"
-import { doseRange, doseStorageKey } from "@/services/extraction/dose"
+import { doseRange, doseStorageKey, stepDose } from "@/services/extraction/dose"
 import { extractionTimeline } from "@/services/extraction/extractionTimeline"
 import type { ExtractionProfile, ExtractionRecord } from "@/services/extraction/types"
 import { storage } from "@/utils/storage"
@@ -50,7 +50,7 @@ export function useAutomaticExtraction(
     const next = Math.min(max, Math.max(min, (Number.isFinite(current) ? current : min) + delta))
     return next.toFixed(1)
   }
-  const changeDoseBy = (delta: number) => changeDose(nudge(dose, delta, 1, 40))
+  const changeDoseBy = (delta: number) => changeDose(stepDose(dose, delta))
   const changeTargetBy = (delta: number) => setTarget((value) => nudge(value, delta, 1, 200))
   const [mode, setMode] = useState<"hotExtraction" | "onlyExtraction">("hotExtraction")
   const [error, setError] = useState<string>()
@@ -143,6 +143,8 @@ export function useAutomaticExtraction(
       : null
   const cooling =
     requesting &&
+    !active &&
+    !devSimulation &&
     mode === "hotExtraction" &&
     currentTemperature != null &&
     targetCelsius != null &&

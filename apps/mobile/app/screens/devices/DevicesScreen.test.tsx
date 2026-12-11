@@ -1912,6 +1912,20 @@ test("automatic extraction responds to connection changes without losing the ent
   fireEvent.changeText(view.getByDisplayValue("20"), "18")
 })
 
+test("dose steppers snap to the next 0.5 step instead of offsetting the value", async () => {
+  const bridge = nativeSession({ devices: connectedExtractionDevices })
+  const view = show(bridge.session)
+  await act(async () => {})
+  fireEvent.press(view.getByRole("tab", { name: "Automatic extraction" }))
+  await view.findByText("Target yield (g)")
+  fireEvent.changeText(view.getByDisplayValue("18.0"), "18.3")
+  fireEvent.press(view.getByLabelText("Increase dose"))
+  expect(view.getByDisplayValue("18.5")).toBeTruthy()
+  fireEvent.press(view.getByLabelText("Decrease dose"))
+  expect(view.getByDisplayValue("18.0")).toBeTruthy()
+  fireEvent.changeText(view.getByDisplayValue("18.0"), "18")
+})
+
 test.each(["commandPending", "running"] as const)(
   "automatic setup stays visible while the connected machine is busy (%s)",
   async (busy) => {
@@ -2053,6 +2067,44 @@ test("automatic extraction loads the last preset profile and shows live progress
   expect(view.getByText("Taring scale and checking zero…")).toBeTruthy()
   bridge.emit({ automaticExtraction: { ...shot, phase: "completed" } })
   await waitFor(() => expect(view.queryByText("Extraction progress")).toBeNull())
+})
+
+test("heated automatic extraction shows a cooling sheet while waiting for the target", async () => {
+  const devices = profileExtractionDevices.map((device) => {
+    if (device.category !== "machine" || !device.temperatureSettings) return device
+    return {
+      ...device,
+      temperatureUnit: "celsius" as const,
+      temperature: 96,
+      temperatureSettings: { ...device.temperatureSettings, presetWire: 199 },
+    }
+  })
+  const bridge = nativeSession({ devices })
+  let finishStart: () => void = () => {}
+  bridge.session.startAutomaticExtraction = jest.fn(
+    () =>
+      new Promise<void>((resolve) => {
+        finishStart = resolve
+      }),
+  )
+  const view = show(bridge.session)
+  await act(async () => {})
+  fireEvent.press(view.getByRole("tab", { name: "Automatic extraction" }))
+  await view.findByText("Target yield (g)")
+  fireEvent.press(view.getByText("Start extraction"))
+  expect(await view.findByTestId("automatic-cooling")).toBeTruthy()
+  expect(view.getByTestId("automatic-cooling-temperature")).toHaveTextContent("96°C")
+  expect(view.getByTestId("automatic-cooling-target-temperature")).toHaveTextContent("93°C")
+  bridge.emit({
+    devices: devices.map((device) =>
+      device.category === "machine" ? { ...device, temperature: 93 } : device,
+    ),
+  })
+  await waitFor(() => expect(view.queryByTestId("automatic-cooling")).toBeNull())
+  await act(async () => {
+    finishStart()
+  })
+  view.unmount()
 })
 
 test("automatic extraction edits its phone-side profile without writing the machine", async () => {

@@ -15,7 +15,6 @@ const baseProps = {
   active: false,
   busy: false,
   requesting: false,
-  cooling: false,
   ready: true,
   temperatureText: 93,
   temperatureUnit: "C",
@@ -103,14 +102,6 @@ describe("ExtractionSetupCard", () => {
     expect(busy.getByTestId("automatic-start")).toBeDisabled()
     const waiting = show({ ready: false })
     expect(waiting.getByTestId("automatic-start")).toBeDisabled()
-  })
-
-  test("a cooldown wait is visible while the start request is pending", () => {
-    const view = show({ requesting: true, busy: true, cooling: true })
-    expect(view.getByTestId("automatic-cooling")).toHaveTextContent(
-      "Waiting for the machine to cool to the target temperature…",
-    )
-    expect(view.getByTestId("automatic-start")).toBeDisabled()
   })
 
   test("disconnected state offers the connection action instead of brew controls", () => {

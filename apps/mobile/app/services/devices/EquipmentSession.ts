@@ -1143,6 +1143,10 @@ export class EquipmentSession implements DeviceSession {
           if (current?.operation && current.operation !== "idle")
             this.rememberOperation(id, "checkDevice")
           this.patch(id, { ...emptyTelemetry, state: "disconnected", error: undefined })
+          // The dropped connection was already removed above, so connectionLost
+          // never runs for this failure; schedule the reconnect explicitly or
+          // the device stays disconnected until a manual reconnect.
+          this.scheduleReconnect(id)
           await connection.driver.disconnect().catch(() => {})
         }
         throw error

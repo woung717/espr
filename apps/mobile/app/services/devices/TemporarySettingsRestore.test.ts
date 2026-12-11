@@ -79,6 +79,22 @@ describe("TemporarySettingsRestore", () => {
     expect(writes).toEqual([{ id: "machine-1", parameters, wire: 158 }])
   })
 
+  test("retries preheat restores when the machine is not ready yet", async () => {
+    let available = false
+    const { host: h, writes } = host({ device: () => (available ? readyMachine : undefined) })
+    const restore = new TemporarySettingsRestore(h)
+    const preheat = job("machine-1", "preheat")
+    restore.register(preheat)
+    await restore.run("machine-1")
+    expect(preheat.attempts).toBe(1)
+    expect(restore.restoring).toBe(true)
+    available = true
+    await jest.advanceTimersByTimeAsync(1000)
+    expect(writes).toHaveLength(1)
+    expect(preheat.onSuccess).toHaveBeenCalled()
+    expect(restore.restoring).toBe(false)
+  })
+
   test("retries automatic restores when the machine is not ready yet", async () => {
     let available = false
     const { host: h, writes } = host({ device: () => (available ? readyMachine : undefined) })

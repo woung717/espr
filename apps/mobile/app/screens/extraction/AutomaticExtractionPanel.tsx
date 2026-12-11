@@ -8,6 +8,7 @@ import type { AutomaticExtractionSession, SessionSnapshot } from "@/services/dev
 import { useAppTheme } from "@/theme/context"
 
 import { AutomaticExtractionSettings } from "./AutomaticExtractionSettings"
+import { ExtractionCoolingSheet } from "./ExtractionCoolingSheet"
 import { ExtractionHistoryModal } from "./ExtractionHistoryModal"
 import { ExtractionResultSheet } from "./ExtractionResultSheet"
 import { ExtractionSetupCard } from "./ExtractionSetupCard"
@@ -84,17 +85,14 @@ export function AutomaticExtractionPanel({
     saveSettings,
     resultFlow,
   } = useAutomaticExtraction(session, state, korean)
+  const modalOpen = historyOpen || settingsOpen || presetsOpen || progressOpen || cooling
   return (
     <>
       <View
         testID="automatic-page"
         style={styles.page}
-        accessibilityElementsHidden={historyOpen || settingsOpen || presetsOpen || progressOpen}
-        importantForAccessibility={
-          historyOpen || settingsOpen || presetsOpen || progressOpen
-            ? "no-hide-descendants"
-            : "auto"
-        }
+        accessibilityElementsHidden={modalOpen}
+        importantForAccessibility={modalOpen ? "no-hide-descendants" : "auto"}
       >
         <View style={styles.titleRow}>
           <Text
@@ -138,7 +136,6 @@ export function AutomaticExtractionPanel({
           active={active}
           busy={busy}
           requesting={requesting}
-          cooling={cooling}
           ready={ready}
           temperatureText={temperatureText}
           temperatureUnit={temperatureUnit}
@@ -219,6 +216,14 @@ export function AutomaticExtractionPanel({
             }}
           />
         </AppSheet>
+      )}
+      {cooling && (
+        <ExtractionCoolingSheet
+          korean={korean}
+          temperatureText={temperatureText}
+          temperatureUnit={temperatureUnit}
+          targetTemperatureText={recipeTemperatureText}
+        />
       )}
       {progressOpen && shot && (
         <ExtractionResultSheet
