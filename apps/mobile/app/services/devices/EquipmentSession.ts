@@ -271,6 +271,7 @@ export class EquipmentSession implements DeviceSession {
       machineCommand: (id, action) => this.machineCommand(id, action),
       automaticActive: () => !!this.automatic?.active,
       busy: (id) => this.pendingCommands.has(id),
+      refreshState: (id) => this.readTelemetry(id),
       disposed: () => this.disposed,
       error: (code) => {
         this.state.error = code

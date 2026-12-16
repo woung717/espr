@@ -201,16 +201,19 @@ fallback; missing measurements never count as zero. `stopWeightGrams` and `stopE
 describe the stop decision. Non-target stop reasons keep their own fault reasons rather than
 becoming `stopUnconfirmed`.
 
-A machine that reports standby before the app's own stop is treated as the stop itself. During
-extraction, after a running state (1/3/5) has been observed, two consecutive standby states
-(0/2/4/6) latch `reason=machineStopped` at that moment, freeze the stop decision values and enter
-settling directly: no Stop command is transmitted because the pump is already idle, and the state
-report itself sets `stopConfirmed`. The same zero-flow stabilization rule then finishes the shot.
-A single standby report is ignored, standby during heating is ignored, and a shot already stopped
-by the app keeps its original reason. If the state report was wrong and the pump keeps running, the
-existing 60-second post-stop bound still ends the record. `machineStopped` records are retained in
-history but never train automatically; a dying-flow stop has a drip tail, not the residual-flow tail
-the target-stop model learns.
+A machine that reports standby before the app's own stop is treated as the stop itself. The start
+status confirmation arms the standby tracker immediately in both modes. During extraction, two
+consecutive standby states (0/2/4/6) latch `reason=machineStopped` at that moment, freeze the stop
+decision values and enter settling directly: no Stop command is transmitted because the pump is
+already idle, and the state report itself sets `stopConfirmed`. The same zero-flow stabilization
+rule then finishes the shot. During heated extraction, two consecutive standby states after the
+confirmed running start fault immediately with `reason=machineStopped` and no extraction start
+clock; this releases the session promptly so the temporary recipe settings are restored instead
+of waiting for the five-minute shot limit. A single standby report is ignored, and a shot already
+stopped by the app keeps its original reason. If the state report was wrong and the pump keeps
+running, the existing post-stop bound still ends the record. `machineStopped` records are retained
+in history but never train automatically; a dying-flow stop has a drip tail, not the residual-flow
+tail the target-stop model learns.
 
 The label is `finalStableWeight - weightAtStopDecision`. Learning requires target-driven stop,
 stop verification, full stabilization, stop flow at least 0.3 g/s, nonnegative residual and absolute
@@ -277,6 +280,9 @@ non-dismissible cooling sheet shows the current and target temperatures while wa
 Background entry, a changed link, a machine
 operation or the time bound aborts the start and restores the temporary settings. This prevents
 residual heat, for example after preheat, from making the machine begin extraction immediately.
+A temporary automatic restore also survives a short disconnect or reconnect/initialization delay
+(bounded to about a minute) without spending its three write attempts until the machine is ready
+again.
 
 After combined operation is confirmed, the app shows heating and polls status approximately
 once per second when the queue is free. Fresh unsolicited status updates also count. The

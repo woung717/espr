@@ -86,7 +86,7 @@ describe("TemporarySettingsRestore", () => {
     const preheat = job("machine-1", "preheat")
     restore.register(preheat)
     await restore.run("machine-1")
-    expect(preheat.attempts).toBe(1)
+    expect(preheat.attempts).toBe(0)
     expect(restore.restoring).toBe(true)
     available = true
     await jest.advanceTimersByTimeAsync(1000)
@@ -102,11 +102,98 @@ describe("TemporarySettingsRestore", () => {
     const automatic = job("machine-1", "automatic")
     restore.register(automatic)
     await restore.run("machine-1")
-    expect(automatic.attempts).toBe(1)
+    expect(automatic.attempts).toBe(0)
     available = true
     await jest.advanceTimersByTimeAsync(1000)
     expect(writes).toHaveLength(1)
     expect(automatic.onSuccess).toHaveBeenCalled()
+  })
+
+  test("keeps automatic restore pending across a slow reconnect", async () => {
+    const disconnectedMachine: DeviceRecord = {
+      ...readyMachine,
+      state: "disconnected",
+      operation: "checkDevice",
+    }
+    let available = false
+    const {
+      host: h,
+      writes,
+      errors,
+    } = host({
+      device: () => (available ? readyMachine : disconnectedMachine),
+    })
+    const restore = new TemporarySettingsRestore(h)
+    const automatic = job("machine-1", "automatic")
+    restore.register(automatic)
+    await restore.run("machine-1")
+    // A reconnect takes longer than the old three one-second write attempts.
+    await jest.advanceTimersByTimeAsync(8000)
+    expect(writes).toEqual([])
+    expect(automatic.onFailure).not.toHaveBeenCalled()
+    expect(restore.restoring).toBe(true)
+    expect(automatic.attempts).toBe(0)
+    available = true
+    await jest.advanceTimersByTimeAsync(1000)
+    expect(writes).toEqual([{ id: "machine-1", parameters, wire: 158 }])
+    expect(automatic.onSuccess).toHaveBeenCalledTimes(1)
+    expect(errors).toEqual([])
+    expect(restore.restoring).toBe(false)
+  })
+
+  test("refreshes an uncertain operation state while waiting to restore", async () => {
+    const machine: DeviceRecord = { ...readyMachine, operation: "checkDevice" }
+    let refreshCalls = 0
+    const { host: h, writes } = host({
+      device: () => machine,
+      refreshState: async () => {
+        refreshCalls += 1
+        machine.operation = "idle"
+      },
+    })
+    const restore = new TemporarySettingsRestore(h)
+    const preheat = job("machine-1", "preheat")
+    restore.register(preheat)
+    await restore.run("machine-1")
+    expect(refreshCalls).toBe(1)
+    expect(writes).toEqual([])
+    expect(restore.restoring).toBe(true)
+    await jest.advanceTimersByTimeAsync(1000)
+    expect(writes).toEqual([{ id: "machine-1", parameters, wire: 158 }])
+    expect(preheat.onSuccess).toHaveBeenCalledTimes(1)
+    expect(restore.restoring).toBe(false)
+  })
+
+  test("ignores refresh failures while an operation state is still blocked", async () => {
+    const machine: DeviceRecord = { ...readyMachine, operation: "checkDevice" }
+    const { host: h, writes } = host({
+      device: () => machine,
+      refreshState: async () => {
+        throw new SessionFailure("timeout")
+      },
+    })
+    const restore = new TemporarySettingsRestore(h)
+    restore.register(job("machine-1", "preheat"))
+    await expect(restore.run("machine-1")).resolves.toBeUndefined()
+    expect(writes).toEqual([])
+    machine.operation = "idle"
+    await jest.advanceTimersByTimeAsync(1000)
+    expect(writes).toHaveLength(1)
+  })
+
+  test("gives up waiting when the machine stays unavailable past the bounded window", async () => {
+    const disconnectedMachine: DeviceRecord = { ...readyMachine, state: "disconnected" }
+    const { host: h, errors } = host({ device: () => disconnectedMachine })
+    const restore = new TemporarySettingsRestore(h)
+    const automatic = job("machine-1", "automatic")
+    restore.register(automatic)
+    await restore.run("machine-1")
+    await jest.advanceTimersByTimeAsync(59_000)
+    expect(automatic.onFailure).not.toHaveBeenCalled()
+    await jest.advanceTimersByTimeAsync(1000)
+    expect(automatic.onFailure).toHaveBeenCalledTimes(1)
+    expect(errors).toEqual(["deviceUnavailable"])
+    expect(restore.restoring).toBe(false)
   })
 
   test("gives up after three failed writes, reports the failure and code", async () => {

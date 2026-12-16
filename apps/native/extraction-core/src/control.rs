@@ -297,6 +297,10 @@ impl Control {
             && observed >= due
         {
             self.mark_extraction_start(due);
+            // Heating was only confirmed after a running machine status; keep the standby
+            // tracker armed across the transition instead of waiting for another running frame.
+            self.machine_running_seen = true;
+            self.machine_idle_streak = 0;
             self.event("temperatureTargetDelayElapsed:extractionAssumed");
             self.set_phase("extracting");
         }
@@ -345,9 +349,22 @@ impl Control {
     }
     // The machine reported standby during extraction twice in a row. Latch the stop at that
     // moment without another mutation: the pump is already idle, so the state report itself is
-    // the confirmation and a Stop command would be redundant.
+    // the confirmation and a Stop command would be redundant. A stop during heating has not
+    // produced an extraction to stabilize, so it faults immediately and releases the session.
     fn machine_stopped(&mut self) {
-        if self.stop_latched || self.phase() != "extracting" {
+        if self.stop_latched {
+            return;
+        }
+        if self.phase() == "heating" {
+            self.summary["reason"] = json!("machineStopped");
+            self.snapshot_stop_decision();
+            self.summary["stopConfirmed"] = json!(true);
+            self.event("stopRequested:machineStopped");
+            self.event("stopConfirmed");
+            self.fault("machineStopped");
+            return;
+        }
+        if self.phase() != "extracting" {
             return;
         }
         self.stop_latched = true;
@@ -508,6 +525,10 @@ impl Control {
                     })
                 {
                     if !self.stop_latched {
+                        // The status reply itself confirmed a running machine state, so standby
+                        // reports can be tracked immediately in either mode.
+                        self.machine_running_seen = true;
+                        self.machine_idle_streak = 0;
                         if self.mode == 1 {
                             self.set_phase("heating");
                             self.event("heatingConfirmed");
@@ -624,7 +645,7 @@ impl Control {
                     self.stop("invalidSample");
                 }
             }
-            if self.phase() == "extracting" && !self.stop_latched {
+            if matches!(self.phase(), "heating" | "extracting") && !self.stop_latched {
                 let state = frame.payload[4];
                 if [1u8, 3, 5].contains(&state) {
                     self.machine_idle_streak = 0;
@@ -1800,7 +1821,18 @@ mod tests {
         assert_eq!(c.summary["stopConfirmed"], true);
     }
     #[test]
-    fn machine_standby_during_heating_does_not_stop_or_start_the_clock() {
+    fn a_single_machine_standby_during_heating_is_ignored() {
+        let mut c = heating();
+        let now = c.heat_poll_at;
+        c.last_received = now;
+        at(&mut c, now);
+        complete(&mut c, 30.0, 0, &[0, 90, 0, 90, 0, 0]);
+        assert!(!c.stop_latched);
+        assert_eq!(c.phase(), "heating");
+        assert!(c.summary["extractionStartedAtMs"].is_null());
+    }
+    #[test]
+    fn machine_standby_twice_during_heating_faults_without_a_start_clock() {
         let mut c = heating();
         for _ in 0..2 {
             let now = c.heat_poll_at;
@@ -1808,9 +1840,47 @@ mod tests {
             at(&mut c, now);
             complete(&mut c, 30.0, 0, &[0, 90, 0, 90, 0, 0]);
         }
-        assert!(!c.stop_latched);
-        assert_eq!(c.phase(), "heating");
+        assert_eq!(c.phase(), "fault");
+        assert_eq!(c.summary["reason"], "machineStopped");
+        assert_eq!(c.summary["stopConfirmed"], true);
         assert!(c.summary["extractionStartedAtMs"].is_null());
+        assert!(
+            c.events
+                .iter()
+                .any(|e| e["type"] == "stopRequested:machineStopped")
+        );
+        assert!(c.events.iter().any(|e| e["type"] == "fault:machineStopped"));
+        assert!(
+            !c.events
+                .iter()
+                .any(|e| e["type"] == "commandTransmitted" && e["command"] == "Stop")
+        );
+        assert!(!crate::history::retain_history(&c.summary));
+    }
+    #[test]
+    fn machine_standby_immediately_after_start_confirmation_latches_without_running_frame() {
+        let mut c = new();
+        preflight(&mut c);
+        send_next(&mut c);
+        complete(&mut c, 30.0, 13, &[1]);
+        c.now += 20.0;
+        c.weight(0.0, Some(0.0), false, c.now);
+        send_next(&mut c);
+        complete(&mut c, 30.0, 0, &[0, 90, 0, 90, 0, 0]);
+        send_next(&mut c);
+        complete(&mut c, 30.0, 2, &[1]);
+        send_next(&mut c);
+        complete(&mut c, 30.0, 0, &[0, 90, 0, 90, 3, 0]);
+        assert_eq!(c.phase(), "extracting");
+        for expected_stopped in [false, true] {
+            c.now += 100.0;
+            let now = c.now;
+            reply(&mut c, "machine", 0, &[0, 90, 0, 90, 0, 0], now);
+            c.last_received = c.now;
+            assert_eq!(c.stop_latched, expected_stopped);
+        }
+        assert_eq!(c.summary["reason"], "machineStopped");
+        assert_eq!(c.phase(), "settling");
     }
     #[test]
     fn stale_scale_requests_native_stop_and_disconnection_prevents_learning() {

@@ -40,6 +40,7 @@ export interface MachineCommandHost {
   machineCommand(id: string, action: (driver: HappyGoDriver) => Promise<void>): Promise<void>
   automaticActive(): boolean
   busy(id: string): boolean
+  refreshState?(id: string): Promise<void>
   disposed(): boolean
   error(code: SessionErrorCode): void
 }
@@ -57,6 +58,7 @@ export class MachineCommandRunner {
       activeOperation: () => host.activeOperation(),
       automaticActive: () => host.automaticActive(),
       busy: (id) => host.busy(id),
+      refreshState: (id) => host.refreshState?.(id) ?? Promise.resolve(),
       write: async (id, parameters, wire) => {
         await this.writeWorkParameters(id, parameters)
         await this.writeTemperature(id, wire, "fahrenheit")
@@ -304,7 +306,9 @@ export class MachineCommandRunner {
 
   /** Called after a status event publishes the machine state. */
   onStatus(id: string, stateCode: number) {
-    if (!this.restore.has(id)) return
+    // Only preheat jobs own the preheat phase. Automatic restore jobs share the
+    // restore registry and must not leave a stale preheat phase behind.
+    if (!this.preheatPhases.has(id)) return
     if (modeForStateCode(stateCode)) this.preheatPhases.set(id, "running")
     else if (isStoppedState(stateCode)) this.queuePreheatRestore(id)
   }

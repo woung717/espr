@@ -787,6 +787,46 @@ test("preheat can be retried after the link drops while it is starting", async (
   await session.dispose()
 })
 
+test("a failed preheat start clears its uncertain operation and restores settings without reconnecting", async () => {
+  const { native, session } = setup()
+  native.workParameters = [5, 2, 0, 10, 3, 0, 10, 50, 10, 240, 1, 9]
+  native.discover("machine", "machine")
+  await session.register("machine", "PCM03SMAX")
+  native.ignoreWork = true
+  try {
+    await expect(session.startPreheat("machine", 80, "celsius", true)).rejects.toMatchObject({
+      code: "operationUnconfirmed",
+    })
+    const deadline = Date.now() + 5000
+    let device = (await session.getState()).devices[0]
+    while (device.temperatureSettings?.presetWire !== 140 && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      device = (await session.getState()).devices[0]
+    }
+    expect(device).toMatchObject({
+      state: "ready",
+      operation: "idle",
+      preheating: false,
+      temperatureSettings: { presetWire: 140 },
+      workParameters: {
+        pressure: { value: 5 },
+        soaking: { value: 2 },
+        standstill: { value: 3 },
+        extraction: { value: 50 },
+      },
+    })
+    expect(native.profiles.filter((profile) => profile.id === "machine")).toHaveLength(1)
+    native.ignoreWork = false
+    await session.startPreheat("machine", 80, "celsius", true)
+    expect((await session.getState()).devices[0]).toMatchObject({
+      operation: "running",
+      preheating: true,
+    })
+  } finally {
+    await session.dispose()
+  }
+})
+
 test("PCM extraction settings follow response ranges and expose extended settings only when reported", async () => {
   const { native, session } = setup()
   native.discover("machine", "machine")
@@ -2048,6 +2088,94 @@ test.each(["target", "manual"] as const)(
     }
   },
 )
+
+test("automatic extraction restores the previous settings after a disconnect and delayed reconnect", async () => {
+  const { native, session } = setup()
+  native.workParameters = [3, 2, 0, 10, 3, 0, 10, 50, 10, 250, 1, 9]
+  native.discover("machine", "machine")
+  native.discover("scale", "scale")
+  await session.register("machine", "PCM03SMAX")
+  await session.register("scale", "BASIC3")
+  const startExtraction = jest.fn(async (_config: string) => {})
+  Object.assign(native, {
+    startExtraction,
+    stopExtraction: async () => {},
+    getExtractionSnapshot: async () => "{}",
+  })
+  const originalOpen = native.open.bind(native)
+  let disconnected = false
+  let reconnectOpens = 0
+  native.open = async (id, bond, token, probe, gatt, options) => {
+    if (disconnected && id === "machine") {
+      reconnectOpens += 1
+      if (reconnectOpens === 1)
+        throw Object.assign(new Error("connectionFailed"), { code: "connectionFailed" })
+    }
+    return originalOpen(id, bond, token, probe, gatt, options)
+  }
+  try {
+    await session.startAutomaticExtraction({
+      machineId: "machine",
+      scaleId: "scale",
+      doseGrams: 18,
+      targetGrams: 36,
+      mode: "onlyExtraction",
+      profile: {
+        wire: temperatureToWire(93, "celsius"),
+        unit: "celsius",
+        parameters: { pressure: 8, soaking: 0, standstill: 0, extraction: 200 },
+      },
+    })
+    expect((await session.getState()).devices[0]).toMatchObject({
+      temperatureSettings: { presetWire: 199 },
+      workParameters: {
+        pressure: { value: 8 },
+        soaking: { value: 0 },
+        standstill: { value: 0 },
+        extraction: { value: 200 },
+      },
+    })
+    const config = JSON.parse(startExtraction.mock.calls[0][0])
+    disconnected = true
+    jest.useFakeTimers({ doNotFake: ["performance"] })
+    native.emit({ type: "disconnected", id: "machine", token: native.links.get("machine")! })
+    native.emit({
+      type: "extraction",
+      snapshot: JSON.stringify({
+        state: {
+          ...config,
+          phase: "fault",
+          reason: "connectionLost",
+          stopConfirmed: false,
+          durationMs: 1000,
+          weightGrams: 0,
+          learningApplied: false,
+          sampleCount: 0,
+        },
+        samples: [],
+      }),
+    })
+    // The first reconnect attempt fails and the second one succeeds after the
+    // old three-second restore window would already have discarded the job.
+    await jest.advanceTimersByTimeAsync(15000)
+    expect(reconnectOpens).toBeGreaterThanOrEqual(2)
+    expect(
+      (await session.getState()).devices.find((device) => device.id === "machine"),
+    ).toMatchObject({
+      state: "ready",
+      temperatureSettings: { presetWire: 140 },
+      workParameters: {
+        pressure: { value: 3 },
+        soaking: { value: 2 },
+        standstill: { value: 3 },
+        extraction: { value: 50 },
+      },
+    })
+  } finally {
+    jest.useRealTimers()
+    await session.dispose()
+  }
+})
 
 test("automatic extraction captures the current settings as the first profile and keeps them", async () => {
   const { native, store, session } = setup()

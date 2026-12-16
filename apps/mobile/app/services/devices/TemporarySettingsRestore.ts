@@ -4,11 +4,17 @@ import type { DeviceRecord } from "@/services/devices/types"
 
 import { sessionErrorCode, type SessionErrorCode } from "../SessionFailure"
 
+const RESTORE_WRITE_ATTEMPTS = 3
+const RESTORE_WAIT_POLL_MS = 1000
+// One second per poll; long enough for the 2/4/8-second reconnect schedule to finish.
+const RESTORE_WAIT_POLL_LIMIT = 60
+
 type RestoreJob = {
   id: string
   wire: number
   parameters: WorkParameters
   attempts: number
+  waitTicks?: number
   kind: "preheat" | "automatic"
   onSuccess: () => void
   onFailure?: () => void
@@ -19,6 +25,7 @@ export interface TemporarySettingsHost {
   activeOperation(): DeviceRecord | undefined
   automaticActive(): boolean
   busy(id: string): boolean
+  refreshState?(id: string): Promise<void>
   write(id: string, parameters: WorkParameters, wire: number): Promise<void>
   error(code: SessionErrorCode): void
 }
@@ -60,19 +67,23 @@ export class TemporarySettingsRestore {
     if (!job) return
     const device = this.host.device(id)
     if (!device || device.state !== "ready") {
-      // Both kinds retry on a timer and fail bounded: leaving a preheat job
-      // registered forever made every later command reject as operationActive
-      // without touching the link again, even after a successful reconnect.
-      this.retry(job, "deviceUnavailable")
+      // Wait across reconnect/initialization without spending the bounded write
+      // attempts; otherwise a normal 2/4/8-second reconnect loses the restore.
+      // The poll limit still clears the job instead of locking commands forever.
+      this.waitForDevice(job, "deviceUnavailable")
       return
     }
-    if (
-      device.operation !== "idle" ||
-      this.host.activeOperation() ||
-      this.host.automaticActive() ||
-      this.host.busy(id)
-    ) {
-      this.schedule(id, 1000)
+    job.waitTicks = 0
+    if (this.host.automaticActive() || this.host.busy(id)) {
+      this.schedule(id, RESTORE_WAIT_POLL_MS)
+      return
+    }
+    if (device.operation !== "idle" || this.host.activeOperation()) {
+      // A failed preheat can leave operation at checkDevice (or another uncertain
+      // state). Read fresh status instead of waiting forever for a lock that has
+      // no active poll while the machine is still connected.
+      await this.host.refreshState?.(id).catch(() => {})
+      this.schedule(id, RESTORE_WAIT_POLL_MS)
       return
     }
     this.jobs.delete(id)
@@ -104,14 +115,32 @@ export class TemporarySettingsRestore {
     this.jobs.clear()
   }
 
-  private retry(job: RestoreJob, error: SessionErrorCode) {
-    job.attempts += 1
-    if (job.attempts < 3) {
-      this.jobs.set(job.id, job)
-      this.schedule(job.id, 1000)
+  private waitForDevice(job: RestoreJob, error: SessionErrorCode) {
+    const waitTicks = (job.waitTicks ?? 0) + 1
+    if (waitTicks > RESTORE_WAIT_POLL_LIMIT) {
+      this.fail(job, error)
       return
     }
+    job.waitTicks = waitTicks
+    this.jobs.set(job.id, job)
+    this.schedule(job.id, RESTORE_WAIT_POLL_MS)
+  }
+
+  private retry(job: RestoreJob, error: SessionErrorCode) {
+    job.attempts += 1
+    if (job.attempts < RESTORE_WRITE_ATTEMPTS) {
+      this.jobs.set(job.id, job)
+      this.schedule(job.id, RESTORE_WAIT_POLL_MS)
+      return
+    }
+    this.fail(job, error)
+  }
+
+  private fail(job: RestoreJob, error: SessionErrorCode) {
     this.jobs.delete(job.id)
+    const timer = this.timers.get(job.id)
+    if (timer) clearTimeout(timer)
+    this.timers.delete(job.id)
     job.onFailure?.()
     this.host.error(error)
   }

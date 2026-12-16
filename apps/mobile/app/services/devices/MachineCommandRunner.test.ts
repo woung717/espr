@@ -338,4 +338,26 @@ describe("MachineCommandRunner", () => {
     })
     expect(driver.setWork).toHaveBeenCalledWith(true, "hotWater")
   })
+
+  test("automatic restore status does not leave a stale preheat phase", async () => {
+    jest.useFakeTimers()
+    try {
+      const { record, host } = harness()
+      const runner = new MachineCommandRunner(host)
+      await runner.applyAutomaticRecipe(record, {
+        wire: temperatureToWire(93, "celsius"),
+        unit: "celsius",
+        parameters: { pressure: 8, soaking: 0, standstill: 0, extraction: 200 },
+      })
+      runner.onStatus("machine-1", 1)
+      runner.queueAutomaticRestore(0)
+      await jest.advanceTimersByTimeAsync(1)
+      expect(record.temperatureSettings?.presetWire).toBe(140)
+      expect(record.workParameters?.pressure.value).toBe(originalWork.pressure)
+      await expect(runner.startPreheat("machine-1", 80, "celsius", true)).resolves.toBeUndefined()
+      expect(record.preheating).toBe(true)
+    } finally {
+      jest.useRealTimers()
+    }
+  })
 })
