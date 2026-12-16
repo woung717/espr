@@ -8,6 +8,7 @@
 - [Automatic extraction](implementation/automatic-extraction.md): native ownership, prediction, settling, history, learning, and model lifecycle.
 - [Local data and maintenance](implementation/local-data.md): storage, additive transfers, corrections, rebuilding, and temporary recording isolation.
 - [Schema-7 decision](adr/0001-causal-extraction-feature-schema.md): unavailable stop-response features and compatible migration.
+- [Seeded initial model](adr/0004-seed-initial-model-from-release-catalog.md): release learned-catalog initial coefficients, covariance, and learned-shot count for schema 9.
 
 ## Product plans and research
 

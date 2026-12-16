@@ -138,7 +138,10 @@ fn rebuild_is_chronological_deduplicated_partitioned_and_repeatable() {
     {
         assert!((a - b).abs() < 1e-10);
     }
-    assert_eq!(store.model("other-pair")["learnedShots"], 1);
+    assert_eq!(
+        store.model("other-pair")["learnedShots"],
+        Model::default().learned_shots + 1
+    );
     let before = store.model("pair");
     store.request("historyRetrain", json!({"records":records}));
     assert_eq!(store.model("pair"), before);
@@ -202,8 +205,14 @@ fn deletion_preserves_current_model_until_explicit_rebuild() {
     assert_eq!(store.model("pair"), json!(model));
     assert_eq!(store.model("legacy-pair"), json!(model));
     store.request("historyRetrain", json!({"records":[]}));
-    assert_eq!(store.model("pair")["learnedShots"], 1);
-    assert_eq!(store.model("legacy-pair")["learnedShots"], 0);
+    assert_eq!(
+        store.model("pair")["learnedShots"],
+        Model::default().learned_shots + 1
+    );
+    assert_eq!(
+        store.model("legacy-pair")["learnedShots"],
+        Model::default().learned_shots
+    );
 }
 #[test]
 fn empty_rebuild_resets_models_and_old_commits_cannot_resurrect_them() {
@@ -382,7 +391,7 @@ fn saved_failure_inclusion_is_persisted_and_only_changes_models_on_retrain() {
     let x: Vec<f64> = serde_json::from_value(good["summary"]["stopFeatures"].clone()).unwrap();
     let actual: Model = serde_json::from_value(store.model("pair")).unwrap();
     let expected = Model::default().learn(&x, 3.0).learn(&x, 19.8 - 16.0);
-    assert_eq!(actual.learned_shots, 2);
+    assert_eq!(actual.learned_shots, expected.learned_shots);
     for (a, b) in actual
         .coefficients
         .iter()
@@ -404,7 +413,10 @@ fn saved_failure_inclusion_is_persisted_and_only_changes_models_on_retrain() {
         "historySetLearningInclusion",
         json!({"included":false,"recordPath":store.0.join("failed.json")}),
     );
-    assert_eq!(store.model("pair")["learnedShots"], 2);
+    assert_eq!(
+        store.model("pair")["learnedShots"],
+        Model::default().learned_shots + 2
+    );
     assert_eq!(
         store.request("historyRetrain", json!({"records":[]}))["trainedShots"],
         1
@@ -453,7 +465,7 @@ fn unconfirmed_stop_opt_in_trains_only_after_explicit_retrain() {
     let x: Vec<f64> = serde_json::from_value(good["summary"]["stopFeatures"].clone()).unwrap();
     let actual: Model = serde_json::from_value(store.model("pair")).unwrap();
     let expected = Model::default().learn(&x, 3.0).learn(&x, 19.8 - 16.0);
-    assert_eq!(actual.learned_shots, 2);
+    assert_eq!(actual.learned_shots, expected.learned_shots);
     for (a, b) in actual
         .coefficients
         .iter()
@@ -507,7 +519,7 @@ fn completed_target_inclusion_preference_controls_retraining() {
     let x: Vec<f64> = serde_json::from_value(first["summary"]["stopFeatures"].clone()).unwrap();
     let one = Model::default().learn(&x, 4.0);
     let actual: Model = serde_json::from_value(store.model("pair")).unwrap();
-    assert_eq!(actual.learned_shots, 1);
+    assert_eq!(actual.learned_shots, one.learned_shots);
     for (a, b) in actual
         .coefficients
         .iter()

@@ -1,5 +1,9 @@
 # Restore control-flow trend, flow ratio and measured temperature for schema 9
 
+Status: superseded for the default initial-model values by
+[ADR 0004](0004-seed-initial-model-from-release-catalog.md), which seeds the schema-9 default from
+the release learned catalog. The schema-9 feature coordinates and RLS hyperparameters remain current.
+
 Schema 9 keeps the schema-8 reduction to an intercept-dominant predictor and adds back three
 schema-7 coordinates: control-flow trend, control-flow/mean ratio and measured temperature. The
 recent-flow input remains the one-second mean scale-reported flow with a control-flow fallback.

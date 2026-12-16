@@ -1675,7 +1675,10 @@ mod tests {
         }
         assert_eq!(c.phase(), "completed");
         assert_eq!(c.summary["learningApplied"], true);
-        assert_eq!(c.trained.as_ref().unwrap().learned_shots, 1);
+        assert_eq!(
+            c.trained.as_ref().unwrap().learned_shots,
+            Model::default().learned_shots + 1
+        );
         assert_eq!(c.latency["machineStatusRttMs"], 43.0);
         assert_eq!(
             c.events

@@ -117,7 +117,10 @@ fn invalid_legacy_models_and_feature_schemas_do_not_silently_shift_coordinates()
     let fixture: serde_json::Value = serde_json::from_str(include_str!("parity.json")).unwrap();
     let mut invalid = fixture["learned"].clone();
     invalid["version"] = json!(8);
-    assert_eq!(Model::load(&invalid).learned_shots, 0);
+    assert_eq!(
+        Model::load(&invalid).learned_shots,
+        Model::default().learned_shots
+    );
     assert!(math::project_features(6, &[0.0; N]).is_none());
     assert!(math::project_features(7, &[0.0; N]).is_none());
     assert!(math::project_features(8, &[0.0; N]).is_none());

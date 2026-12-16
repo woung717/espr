@@ -87,19 +87,22 @@ scale reports flow too sparsely, the controller falls back to the existing weigh
 accepted weight samples. The summary keeps `controlFlow`, `reportedFlowMean` and `decisionFlow` so
 the fallback and input choice can be audited after a shot. Prediction is
 `referenceWeight + clamp(coefficients · features, 0, 15 g)`.
-The initial model is dominated by a 10.3 g intercept; the recent-flow coefficient starts at zero
-with variance 4.0 after `flow / 3` normalization so the data can learn the slope. Intercept variance
-is 1.0 and other diagonal entries are 0.2. ndarray performs the 13×13 regularized RLS update with
-observation-noise regularization 0.1, forgetting factor 0.99 and innovation bounded to ±8 g.
-Starting coefficients/covariance stay frozen for a shot; learning changes the next shot only. The
-prior applies when a model key has no compatible catalog entry.
+The default initial model is seeded with the exact schema-9 coefficients, 13×13 covariance, and
+`learnedShots=33` from the release app's active learned catalog. Fresh installs, missing model keys,
+and malformed or incompatible stored models start from this seeded model instead of the former
+hand-built 10.3 g intercept prior; compatible stored catalogs remain authoritative. ndarray performs
+the 13×13 regularized RLS update with observation-noise regularization 0.1, forgetting factor 0.99
+and innovation bounded to ±8 g. Starting coefficients/covariance stay frozen for a shot; learning
+changes the next shot only.
 
 Schema-6 and schema-7 records replay by projecting their frozen features onto the thirteen schema-9
 coordinates; recent flow is recomputed from accepted samples at the decision. Schema-8 records
 recover control-flow trend, control-flow/mean ratio and measured temperature from their samples and
-decision context. Stored schema-6/7/8 models reset to the schema-9 prior instead of reinterpreting
-old coefficients on a different feature set. Original records remain unchanged. Unknown or malformed
-schemas also reset to the prior. See [ADR 0003](../adr/0003-restore-trajectory-schema-nine.md).
+decision context. Stored schema-6/7/8 models reset to the seeded schema-9 initial model instead of
+reinterpreting old coefficients on a different feature set. Original records remain unchanged.
+Unknown or malformed schemas also reset to the initial model. See
+[ADR 0003](../adr/0003-restore-trajectory-schema-nine.md) and
+[ADR 0004](../adr/0004-seed-initial-model-from-release-catalog.md).
 The deferred plan for broader model comparison is in
 [extraction-model-evaluation.md](extraction-model-evaluation.md).
 
@@ -366,8 +369,9 @@ local, has no automatic eviction, and is removed with app data. Legacy MMKV hist
 1. At start, the native I/O queue loads the authoritative catalog model, or before a catalog exists,
    the newest committed `trainedModel` matching the actual
    machine/scale IDs, models, firmware, selected legacy sensor and extraction mode. A legacy compatible
-   model may seed the first native shot. Otherwise Rust constructs its default prior. Dose, target,
-   temperature and pressure are features, not separate model partitions.
+   model may seed the first native shot. Otherwise Rust uses its default initial model seeded from
+   the release learned catalog. Dose, target, temperature and pressure are features, not separate
+   model partitions.
 2. The model is frozen for the shot. Fresh preflight median RTTs are measured before tare/start;
    historical RTT values are not loaded. Each accepted scale notification computes flow, whole-shot
    features and predicted residual once sustained outflow is established. Estimated final yield is

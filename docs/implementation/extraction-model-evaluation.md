@@ -33,10 +33,12 @@ historical schema-7 layout.
 
 As of 2026-11-18 the deployed RLS update uses observation-noise regularization `λ = 0.1`,
 forgetting factor `0.99`, innovation clamp `±8 g`, and covariance normalization when a diagonal
-entry exceeds 10. The prior intercept is `10.3 g` with variance `1.0`; the recent-flow coefficient
-starts at `0.0` with variance `4.0` after `flow / 3` normalization; other diagonal entries are
-`0.2`. A prior applies only when a model key has no compatible catalog entry. See
-[automatic-extraction.md](automatic-extraction.md) for the full lifecycle.
+entry exceeds 10. The initial/default model now uses the exact coefficients, 13×13 covariance and
+`learnedShots=33` from the release app's learned schema-9 catalog instead of the original `10.3 g`
+intercept prior (variance `1.0`; flow coefficient `0.0`, variance `4.0`; other diagonal `0.2`). This
+initial model applies when a model key has no compatible catalog entry. See
+[automatic-extraction.md](automatic-extraction.md) and
+[ADR 0004](../adr/0004-seed-initial-model-from-release-catalog.md) for the full lifecycle.
 
 The diagnosis and simulation below were produced **before** schema 9, when the deployed values were
 `λ = 4`, innovation clamp `±5 g`, and prior flow coefficient `4.8` (1.6 seconds). They remain as

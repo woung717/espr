@@ -85,7 +85,7 @@ fn dose_preinfusion_temperature_and_pressure_are_distinct_features() {
     );
     assert_eq!(base[..6], configured[..6]);
     assert_eq!(&configured[6..], &[0.5, 1.0, 0.93, 0.7, 0.0, 0.0, 0.91]);
-    assert_eq!(
+    assert_ne!(
         Model::default().predict(&base),
         Model::default().predict(&configured)
     );

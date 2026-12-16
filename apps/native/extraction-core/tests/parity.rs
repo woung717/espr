@@ -42,7 +42,7 @@ fn preserves_schema_nine_features_and_learning() {
     {
         assert!((a - b).abs() < 1e-10);
     }
-    assert_eq!(learned.learned_shots, 1);
+    assert_eq!(learned.learned_shots, expected.learned_shots);
 }
 #[test]
 fn command_vectors_match_existing_drivers() {
