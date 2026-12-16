@@ -25,7 +25,16 @@ import { shouldRefreshMachine } from "./equipment/ControlParts"
 
 jest.mock("@/services/devices/types", () => ({
   MACHINE_MODELS: ["PCM03", "PCM03S", "PCM03SPRO", "PCM03SMAX"],
-  SCALE_MODELS: ["DOT", "BASIC3", "ESPRO"],
+  SCALE_MODELS: [
+    "DOT",
+    "BASIC3",
+    "ESPRO",
+    "BOOKOO_THEMIS_ULTRA",
+    "BOOKOO_THEMIS_MINI",
+    "FELICITA_ARC",
+    "FELICITA_PARALLEL",
+    "FELICITA_INCLINE",
+  ],
 }))
 jest.mock("../../services/devices/deviceSession", () => ({ deviceSession: null }))
 
@@ -319,6 +328,41 @@ test("registration asks the session to detect the model instead of presenting a 
   })
   expect(view.getByLabelText("Device menu: Espresso machine")).toBeTruthy()
   expect(view.getByText("60 °C")).toBeTruthy()
+})
+
+test("Felicita registration requires choosing Arc, Parallel, or Incline before connecting", async () => {
+  const bridge = nativeSession({
+    candidates: [
+      {
+        id: "felicita",
+        name: "FELICITA",
+        rssi: -42,
+        models: ["FELICITA_ARC", "FELICITA_PARALLEL", "FELICITA_INCLINE"],
+      },
+    ],
+  })
+  const view = show(bridge.session)
+  await loaded(bridge)
+  fireEvent.press(view.getByText("Add Scale"))
+  await act(async () => {})
+  await view.findByText("FELICITA")
+  expect(view.getByText("Select the Felicita model")).toBeTruthy()
+  expect(
+    view.getByRole("button", { name: "Connect and register" }).props.accessibilityState.disabled,
+  ).toBe(true)
+  const option = view.getByRole("radio", { name: "Felicita Parallel" })
+  expect(option.props.accessibilityState.checked).toBe(false)
+  fireEvent.press(option)
+  expect(
+    view.getByRole("radio", { name: "Felicita Parallel" }).props.accessibilityState.checked,
+  ).toBe(true)
+  expect(
+    view.getByRole("button", { name: "Connect and register" }).props.accessibilityState.disabled,
+  ).toBe(false)
+  fireEvent.press(view.getByText("Connect and register"))
+  await waitFor(() =>
+    expect(bridge.session.selectDevice).toHaveBeenCalledWith("felicita", "FELICITA_PARALLEL"),
+  )
 })
 
 test("a mismatched model stays on registration and reports the session error", async () => {

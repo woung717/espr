@@ -6,6 +6,31 @@ use serde_json::{Value, json};
 use std::collections::VecDeque;
 const SHOT_LIMIT_MS: f64 = 300_000.0;
 const POST_STOP_LIMIT_MS: f64 = 120_000.0;
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum ScaleKind {
+    Legacy,
+    BlackMirror,
+    Bookoo,
+    Felicita,
+}
+impl ScaleKind {
+    fn from_model(model: &str) -> Option<Self> {
+        match model {
+            "OLD_DOUBLE" => Some(Self::Legacy),
+            "DOT" | "BASIC3" | "ESPRO" => Some(Self::BlackMirror),
+            "BOOKOO_THEMIS_ULTRA" | "BOOKOO_THEMIS_MINI" => Some(Self::Bookoo),
+            "FELICITA_ARC" | "FELICITA_PARALLEL" | "FELICITA_INCLINE" => Some(Self::Felicita),
+            _ => None,
+        }
+    }
+    fn queries_battery(self) -> bool {
+        self == Self::BlackMirror
+    }
+    fn tare_is_protocol_acked(self) -> bool {
+        self == Self::BlackMirror
+    }
+}
+
 #[derive(Clone, PartialEq, Debug)]
 enum Kind {
     MachineProbe,
@@ -49,6 +74,8 @@ pub struct Control {
     jitter: f64,
     machine_decoder: Decoder,
     scale_decoder: Decoder,
+    bookoo_decoder: protocol::BookooDecoder,
+    felicita_decoder: protocol::FelicitaDecoder,
     queue: VecDeque<Command>,
     pending: Option<Command>,
     next_id: u64,
@@ -67,7 +94,7 @@ pub struct Control {
     extraction_due_at: Option<f64>,
     unit: String,
     sensor: String,
-    legacy: bool,
+    scale_kind: ScaleKind,
     mode: u8,
     latency: Value,
     context: Value,
@@ -95,17 +122,23 @@ impl Control {
         {
             return Err("invalidSetting".into());
         }
-        if !["PCM03", "PCM03S", "PCM03SPRO", "PCM03SMAX", "PCM03SMAXP"]
+        let scale_kind = if ["PCM03", "PCM03S", "PCM03SPRO", "PCM03SMAX", "PCM03SMAXP"]
             .contains(&config["machineModel"].as_str().unwrap_or(""))
-            || !["OLD_DOUBLE", "DOT", "BASIC3", "ESPRO"]
-                .contains(&config["scaleModel"].as_str().unwrap_or(""))
         {
+            ScaleKind::from_model(config["scaleModel"].as_str().unwrap_or(""))
+        } else {
+            None
+        };
+        let Some(scale_kind) = scale_kind else {
             return Err("unsupportedModel".into());
-        }
-        let legacy = config["scaleModel"] == "OLD_DOUBLE";
+        };
         let unit = config["unit"]
             .as_str()
-            .unwrap_or(if legacy { "g" } else { "" })
+            .unwrap_or(if scale_kind == ScaleKind::Legacy {
+                "g"
+            } else {
+                ""
+            })
             .to_string();
         if !["g", "oz"].contains(&unit.as_str()) {
             return Err("unknownUnit".into());
@@ -169,6 +202,8 @@ impl Control {
             jitter: 0.0,
             machine_decoder: Decoder::default(),
             scale_decoder: Decoder::default(),
+            bookoo_decoder: protocol::BookooDecoder::default(),
+            felicita_decoder: protocol::FelicitaDecoder::default(),
             queue: VecDeque::new(),
             pending: None,
             next_id: 0,
@@ -186,7 +221,7 @@ impl Control {
             extraction_due_at: None,
             heat_poll_at: 0.0,
             unit,
-            legacy,
+            scale_kind,
             mode,
             latency: json!({}),
             context: context.clone(),
@@ -207,12 +242,12 @@ impl Control {
             sorted[2]
         };
         self.latency["machineStatusRttMs"] = json!(median(&self.machine_probes));
-        if !self.legacy {
+        if self.scale_kind.queries_battery() {
             self.latency["scaleQueryRttMs"] = json!(median(&self.scale_probes));
         }
         self.summary["preflightRtt"] = json!({
             "statistic":"median", "machineSamplesMs":self.machine_probes,
-            "scaleSamplesMs":self.scale_probes, "scaleQuerySupported":!self.legacy,
+            "scaleSamplesMs":self.scale_probes, "scaleQuerySupported":self.scale_kind.queries_battery(),
             "machineStatusRttMs":self.latency["machineStatusRttMs"],
             "scaleQueryRttMs":self.latency["scaleQueryRttMs"]
         });
@@ -223,10 +258,11 @@ impl Control {
     fn request_tare(&mut self) {
         self.tare_completed_at = None;
         self.event("tareRequested");
-        let bytes = if self.legacy {
-            vec![0]
-        } else {
-            protocol::scale(3, 0xd, &[0, 0])
+        let bytes = match self.scale_kind {
+            ScaleKind::Legacy => vec![0],
+            ScaleKind::BlackMirror => protocol::scale(3, 0xd, &[0, 0]),
+            ScaleKind::Bookoo => protocol::bookoo_command(0x01, 0, 0),
+            ScaleKind::Felicita => protocol::felicita_command(0x54),
         };
         self.enqueue("scale", Kind::Tare, bytes);
     }
@@ -469,10 +505,10 @@ impl Control {
                     self.machine_probes.push(rtt);
                     if self.machine_probes.len() < 5 {
                         self.query(Kind::MachineProbe);
-                    } else if self.legacy {
-                        self.begin_tare();
-                    } else {
+                    } else if self.scale_kind.queries_battery() {
                         self.probe_scale();
+                    } else {
+                        self.begin_tare();
                     }
                 }
             }
@@ -489,7 +525,7 @@ impl Control {
                 }
             }
             Kind::Tare => {
-                if !self.legacy && data.first() != Some(&1) {
+                if self.scale_kind.tare_is_protocol_acked() && data.first() != Some(&1) {
                     self.fault("tareFailed")
                 } else {
                     self.event("tareCompleted");
@@ -603,7 +639,7 @@ impl Control {
         }
         let p = self.pending.as_mut().unwrap();
         p.written = true;
-        if self.legacy && p.kind == Kind::Tare {
+        if !self.scale_kind.tare_is_protocol_acked() && p.kind == Kind::Tare {
             p.reply = Some((self.now, vec![1]));
         }
         self.event("gattWriteCompleted");
@@ -614,19 +650,47 @@ impl Control {
             return;
         }
         self.packets.push(json!({"role":role,"receivedMonotonicMs":received,"processedMonotonicMs":self.now,"bytes":bytes}));
-        if role == "scale" && self.legacy {
-            if let Some((w, q, over)) = protocol::measurement(bytes, true, &self.unit, &self.sensor)
-            {
-                self.weight(w, q, over, received)
+        if role == "scale" {
+            match self.scale_kind {
+                ScaleKind::Legacy => {
+                    if let Some((w, q, over)) =
+                        protocol::measurement(bytes, true, &self.unit, &self.sensor)
+                    {
+                        self.weight(w, q, over, received)
+                    }
+                }
+                ScaleKind::BlackMirror => {
+                    for frame in self.scale_decoder.push(bytes, false, received) {
+                        if !self.active() {
+                            break;
+                        }
+                        self.frame(role, frame, received)
+                    }
+                }
+                ScaleKind::Bookoo => {
+                    for frame in self.bookoo_decoder.push(bytes) {
+                        if !self.active() {
+                            break;
+                        }
+                        if let Some((w, q)) = protocol::bookoo_measurement(&frame) {
+                            self.weight(w, q, false, received)
+                        }
+                    }
+                }
+                ScaleKind::Felicita => {
+                    for frame in self.felicita_decoder.push(bytes) {
+                        if !self.active() {
+                            break;
+                        }
+                        if let Some((w, q)) = protocol::felicita_measurement(&frame) {
+                            self.weight(w, q, false, received)
+                        }
+                    }
+                }
             }
             return;
         }
-        let frames = if role == "machine" {
-            self.machine_decoder.push(bytes, true, received)
-        } else {
-            self.scale_decoder.push(bytes, false, received)
-        };
-        for frame in frames {
+        for frame in self.machine_decoder.push(bytes, true, received) {
             if !self.active() {
                 break;
             }
@@ -1103,7 +1167,7 @@ mod tests {
             send_next(c);
             complete(c, rtt, 0, &[0, 90, 0, 90, 0, 0]);
         }
-        if !c.legacy {
+        if c.scale_kind.queries_battery() {
             for rtt in [20.0, 22.0, 24.0, 26.0, 190.0] {
                 send_next(c);
                 complete(c, rtt, 5, &[0, 90]);
@@ -2200,6 +2264,136 @@ mod tests {
                 .filter(|e| e["type"] == "commandTransmitted" && e["command"] == "Stop")
                 .count(),
             1
+        );
+    }
+
+    fn scale_config(model: &str) -> Value {
+        let mut value = config();
+        value["scaleModel"] = json!(model);
+        value
+    }
+    fn bookoo_frame(weight: f64, flow: f64) -> Vec<u8> {
+        let mut payload = [0u8; 17];
+        payload[3] = 1;
+        payload[4] = if weight < 0.0 { 0x2d } else { 0x2b };
+        let weight_raw = (weight.abs() * 100.0).round() as u32;
+        payload[5..8].copy_from_slice(&[
+            (weight_raw >> 16) as u8,
+            (weight_raw >> 8) as u8,
+            weight_raw as u8,
+        ]);
+        payload[8] = if flow < 0.0 { 0x2d } else { 0x2b };
+        let flow_raw = (flow.abs() * 100.0).round() as u16;
+        payload[9..11].copy_from_slice(&[(flow_raw >> 8) as u8, flow_raw as u8]);
+        payload[11] = 80;
+        let mut frame = vec![0x03, 0x0b];
+        frame.extend_from_slice(&payload);
+        frame.push(protocol::bookoo_xor(&frame));
+        frame
+    }
+    fn felicita_frame(weight: f64) -> Vec<u8> {
+        let digits = format!("{:06}", (weight.abs() * 100.0).round() as u32);
+        let mut frame = vec![0x01, 0x02, if weight < 0.0 { 0x2d } else { 0x2b }];
+        frame.extend_from_slice(digits.as_bytes());
+        frame.extend_from_slice(b" g");
+        frame.extend_from_slice(&[0x53, 0x4f, 0x30, 0x22, 145, 0x0d, 0x0a]);
+        frame
+    }
+    fn preflight_machine_only(c: &mut Control) {
+        for rtt in [40.0, 42.0, 43.0, 45.0, 180.0] {
+            send_next(c);
+            complete(c, rtt, 0, &[0, 90, 0, 90, 0, 0]);
+        }
+    }
+    fn feed_scale(c: &mut Control, bytes: &[u8], now: f64) {
+        c.apply(&json!({"op":"data","role":"scale","bytes":bytes,"receivedMs":now,"nowMs":now}));
+    }
+    fn complete_transport_write(c: &mut Control, rtt: f64) {
+        let pending = c.pending.as_ref().unwrap();
+        let id = pending.id;
+        let now = pending.sent.unwrap() + rtt;
+        c.apply(&json!({"op":"written","id":id,"nowMs":now}));
+    }
+    fn start_machine(c: &mut Control) {
+        send_next(c);
+        complete(c, 20.0, 0, &[0, 90, 0, 90, 0, 0]);
+        send_next(c);
+        complete(c, 20.0, 2, &[1]);
+        send_next(c);
+        complete(c, 20.0, 0, &[0, 90, 0, 90, 3, 0]);
+        assert_eq!(c.phase(), "extracting");
+    }
+    #[test]
+    fn bookoo_preflights_tare_and_uses_reported_flow() {
+        let mut c = Control::new(scale_config("BOOKOO_THEMIS_ULTRA"), 0.0).unwrap();
+        preflight_machine_only(&mut c);
+        assert_eq!(c.phase(), "preparing");
+        assert_eq!(c.summary["preflightRtt"]["scaleQuerySupported"], false);
+        assert_eq!(c.summary["preflightRtt"]["scaleSamplesMs"], json!([]));
+        assert!(c.summary["preflightRtt"]["scaleQueryRttMs"].is_null());
+        assert_eq!(
+            c.queue.front().unwrap().bytes,
+            protocol::bookoo_command(0x01, 0, 0)
+        );
+        send_next(&mut c);
+        assert_eq!(
+            c.pending.as_ref().unwrap().bytes,
+            protocol::bookoo_command(0x01, 0, 0)
+        );
+        complete_transport_write(&mut c, 20.0);
+        assert_eq!(c.phase(), "preparing");
+        let completed = c.now;
+        let mut bad = bookoo_frame(0.0, 0.0);
+        bad[19] ^= 1;
+        feed_scale(&mut c, &bad, completed);
+        assert_eq!(c.phase(), "preparing");
+        feed_scale(&mut c, &bookoo_frame(0.0, 0.0), completed + 10.0);
+        assert_eq!(c.phase(), "starting");
+        start_machine(&mut c);
+        for index in 1..=8 {
+            c.now += 100.0;
+            let now = c.now;
+            feed_scale(&mut c, &bookoo_frame(index as f64 * 0.5, 2.0), now);
+        }
+        let sample = c.samples.last().unwrap();
+        assert_eq!(sample.weight_grams, 4.0);
+        assert_eq!(sample.reported_flow, Some(2.0));
+        assert_eq!(c.summary["decisionFlow"], 2.0);
+    }
+    #[test]
+    fn felicita_preflights_tare_and_decodes_grams_without_reported_flow() {
+        let mut c = Control::new(scale_config("FELICITA_PARALLEL"), 0.0).unwrap();
+        preflight_machine_only(&mut c);
+        assert_eq!(c.phase(), "preparing");
+        assert_eq!(c.summary["preflightRtt"]["scaleQuerySupported"], false);
+        assert_eq!(
+            c.queue.front().unwrap().bytes,
+            protocol::felicita_command(0x54)
+        );
+        send_next(&mut c);
+        assert_eq!(c.pending.as_ref().unwrap().bytes, vec![0x54]);
+        complete_transport_write(&mut c, 20.0);
+        assert_eq!(c.phase(), "preparing");
+        let completed = c.now;
+        feed_scale(&mut c, &felicita_frame(0.0), completed + 10.0);
+        assert_eq!(c.phase(), "starting");
+        start_machine(&mut c);
+        for index in 1..=5 {
+            c.now += 100.0;
+            let now = c.now;
+            feed_scale(&mut c, &felicita_frame(index as f64 * 0.5), now);
+        }
+        let sample = c.samples.last().unwrap();
+        assert_eq!(sample.weight_grams, 2.5);
+        assert_eq!(sample.reported_flow, None);
+        assert!(sample.control_flow.is_some());
+        assert_eq!(c.summary["reportedFlowMean"], Value::Null);
+    }
+    #[test]
+    fn unknown_scale_models_remain_rejected() {
+        assert_eq!(
+            Control::new(scale_config("UNKNOWN_SCALE"), 0.0).err(),
+            Some("unsupportedModel".into())
         );
     }
 }

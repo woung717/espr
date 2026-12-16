@@ -15,6 +15,7 @@ const ko: Translations = {
     stopScan: "검색 중지",
     none: "아직 발견한 기기가 없습니다. 기기 전원을 켜고 가까이에서 다시 검색하세요.",
     select: "연결 후 기기에서 모델을 자동으로 확인합니다.",
+    selectModel: "Felicita 모델 선택",
     save: "연결하고 등록",
     connect: "연결",
     ready: "연결됨",

@@ -1,9 +1,11 @@
 # Native extraction core
 
 Rust owns automatic extraction's protocol decoding, causal features, prediction, stop decisions,
-command framing and learning. Kotlin/Swift retain the existing single GATT owner and execute Rust's
-write actions directly. React Native receives display snapshots; it does not schedule the stop write.
-Normal registration, settings and manual controls continue through the existing driver packages.
+command framing and learning. It decodes HappyGo machine frames plus Black Mirror, BOOKOO
+Themis Ultra/Mini, and Felicita Arc/Parallel/Incline scale notifications. Kotlin/Swift retain the
+existing single GATT owner and execute Rust's write actions directly. React Native receives display
+snapshots; it does not schedule the stop write. Normal registration, settings and manual controls
+continue through the existing driver packages.
 
 ## Build and checks
 
@@ -89,12 +91,15 @@ The C ABI accepts JSON events and returns JSON action/snapshot batches. It catch
 requires each returned allocation to be freed exactly once. Native hosts persist coalesced records on
 separate ordered I/O queues. Records contain raw native packets, receive/process timestamps,
 accepted samples, decision features and the learned model. Before each shot, Rust queries machine
-status five times, then scale battery five times, and uses each set's median RTT as a fixed query
-feature for that shot. It then tares and starts extraction. Prior RTTs are never loaded or supplied
-by JS; actual start/stop RTTs are measured separately when those operations occur. Failed or timed-out
-preflight queries abort before tare/start. Raw five-sample sets and their medians are retained in
-`summary.preflightRtt`. OLD_DOUBLE has no query command: its scale RTT remains unavailable while
-machine preflight and legacy automatic tare still run. The learned model is committed in the
+status five times, then queries scale battery five times when the scale supports a query, and uses
+each set's median RTT as a fixed query feature for that shot. It then tares and starts extraction.
+Prior RTTs are never loaded or supplied by JS; actual start/stop RTTs are measured separately when
+those operations occur. Failed or timed-out preflight queries abort before tare/start. Raw
+five-sample sets and their medians are retained in `summary.preflightRtt`. OLD_DOUBLE, BOOKOO and
+Felicita have no scale query command: their scale RTT remains unavailable while machine preflight
+and automatic tare still run. BOOKOO and Felicita tares are confirmed by GATT write completion plus
+a fresh within-tolerance weight; BOOKOO frames also supply reported flow, while Felicita falls back
+to regression control flow. The learned model is committed in the
 same atomic record as its training label. Only completed, stop-confirmed shots with at least
 five seconds between extraction start and stop are archived automatically. Live snapshots remain
 in memory; failures with samples can be saved explicitly above the graph. These manually saved

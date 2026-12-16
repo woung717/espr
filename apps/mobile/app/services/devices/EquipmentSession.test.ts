@@ -2575,3 +2575,260 @@ test("failure inclusion is saved natively without rebuilding and is locked durin
     await session.dispose()
   }
 })
+
+test("BOOKOO Themis Ultra registers over its GATT profile, streams weight/flow/timer/battery, and accepts commands", async () => {
+  const { native, store, session } = setup()
+  const wait = (ms = 10) => new Promise((resolve) => setTimeout(resolve, ms))
+  native.emit({
+    type: "discovery",
+    id: "bookoo",
+    name: "BOOKOO_SC U 715097",
+    rssi: -40,
+    services: ["00000ffe-0000-1000-8000-00805f9b34fb"],
+  })
+  try {
+    await session.selectDevice("bookoo", "BOOKOO_THEMIS_ULTRA")
+    await wait()
+    expect(native.profiles[0]).toMatchObject({
+      id: "bookoo",
+      requiresBond: false,
+      gatt: {
+        service: "00000ffe-0000-1000-8000-00805f9b34fb",
+        notify: "0000ff11-0000-1000-8000-00805f9b34fb",
+        write: "0000ff12-0000-1000-8000-00805f9b34fb",
+      },
+      options: { mtu: 247, settleMs: 0 },
+    })
+    expect(native.written).toContainEqual([0x03, 0x0a, 0x0a, 0x00, 0x00, 0x03])
+    expect(native.pairingProbes).toEqual([])
+    expect(store.save).toHaveBeenCalled()
+    expect((await session.getState()).devices[0]).toMatchObject({
+      registered: true,
+      model: "BOOKOO_THEMIS_ULTRA",
+      category: "scale",
+      state: "ready",
+      unit: "g",
+    })
+    native.bookooMeasurement("bookoo", {
+      weightGrams: 18.2,
+      flowGramsPerSecond: 2.5,
+      timerMilliseconds: 12345,
+      battery: 77,
+      unitRaw: 1,
+    })
+    await wait()
+    expect((await session.getState()).devices[0]).toMatchObject({
+      weightGrams: 18.2,
+      flowGramsPerSecond: 2.5,
+      timerSeconds: 12.345,
+      timerSource: "device",
+      battery: 77,
+      unit: "g",
+    })
+    const writesBeforeRefresh = native.written.length
+    await session.refreshBattery("bookoo")
+    expect(native.written).toHaveLength(writesBeforeRefresh)
+    await session.scaleAction("bookoo", "tare")
+    expect(native.written.at(-1)).toEqual([0x03, 0x0a, 0x01, 0x00, 0x00, 0x08])
+    await session.scaleAction("bookoo", "startTimer")
+    expect(native.written.at(-1)).toEqual([0x03, 0x0a, 0x04, 0x00, 0x00, 0x0d])
+    await session.scaleAction("bookoo", "pauseTimer")
+    expect(native.written.at(-1)).toEqual([0x03, 0x0a, 0x05, 0x00, 0x00, 0x0c])
+    await session.scaleAction("bookoo", "resetTimer")
+    expect(native.written.at(-1)).toEqual([0x03, 0x0a, 0x06, 0x00, 0x00, 0x0f])
+    expect((await session.getState()).devices[0]).toMatchObject({
+      timerSource: "device",
+      timerSeconds: 0,
+      timerRunning: false,
+      timerPaused: false,
+    })
+  } finally {
+    await session.dispose()
+  }
+})
+
+test("BOOKOO Themis Mini uses first measurement evidence without sending an Ultra firmware query", async () => {
+  const { native, session } = setup()
+  native.emit({
+    type: "discovery",
+    id: "bookoo",
+    name: "BOOKOO_SC 1A2B",
+    rssi: -42,
+    services: [],
+  })
+  try {
+    await session.selectDevice("bookoo")
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(native.written).toEqual([])
+    expect((await session.getState()).devices[0]).toMatchObject({
+      registered: true,
+      model: "BOOKOO_THEMIS_MINI",
+      category: "scale",
+      state: "ready",
+    })
+    native.bookooMeasurement("bookoo", { weightGrams: 3.4, flowGramsPerSecond: 0, battery: 50 })
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect((await session.getState()).devices[0]).toMatchObject({
+      weightGrams: 3.4,
+      battery: 50,
+    })
+  } finally {
+    await session.dispose()
+  }
+})
+
+test("Felicita registers the selected model without bonding, streams battery, and runs an app timer", async () => {
+  const { native, session } = setup()
+  const wait = (ms = 10) => new Promise((resolve) => setTimeout(resolve, ms))
+  native.emit({
+    type: "discovery",
+    id: "felicita",
+    name: "FELICITA",
+    rssi: -45,
+    services: ["0000ffe0-0000-1000-8000-00805f9b34fb"],
+  })
+  try {
+    await session.selectDevice("felicita", "FELICITA_INCLINE")
+    await wait()
+    expect(native.profiles[0]).toMatchObject({
+      id: "felicita",
+      requiresBond: false,
+      gatt: {
+        service: "0000ffe0-0000-1000-8000-00805f9b34fb",
+        notify: "0000ffe1-0000-1000-8000-00805f9b34fb",
+        write: "0000ffe1-0000-1000-8000-00805f9b34fb",
+      },
+      options: { mtu: 247, settleMs: 0 },
+    })
+    expect(native.written).toEqual([])
+    expect((await session.getState()).devices[0]).toMatchObject({
+      registered: true,
+      model: "FELICITA_INCLINE",
+      category: "scale",
+      state: "ready",
+      battery: 55,
+      unit: "g",
+    })
+    native.felicitaMeasurement("felicita", { weightGrams: 12.3, batteryRaw: 154 })
+    await wait()
+    expect((await session.getState()).devices[0]).toMatchObject({
+      weightGrams: 12.3,
+      flowGramsPerSecond: null,
+      battery: 86,
+      unit: "g",
+    })
+    await session.scaleAction("felicita", "startTimer")
+    expect(native.written.at(-1)).toEqual([0x52])
+    expect((await session.getState()).devices[0]).toMatchObject({
+      timerSource: "app",
+      timerRunning: true,
+      timerPaused: false,
+    })
+    await session.scaleAction("felicita", "pauseTimer")
+    expect(native.written.at(-1)).toEqual([0x53])
+    expect((await session.getState()).devices[0]).toMatchObject({
+      timerSource: "app",
+      timerRunning: false,
+      timerPaused: true,
+    })
+    await session.scaleAction("felicita", "resetTimer")
+    expect(native.written.at(-1)).toEqual([0x43])
+    expect((await session.getState()).devices[0]).toMatchObject({
+      timerSource: "app",
+      timerSeconds: 0,
+      timerRunning: false,
+      timerPaused: false,
+    })
+    await session.scaleAction("felicita", "tare")
+    expect(native.written.at(-1)).toEqual([0x54])
+  } finally {
+    await session.dispose()
+  }
+})
+
+test("Felicita timer mode auto-starts on a weight rise and ignores measurements for elapsed time", async () => {
+  const { native, session } = setup()
+  const wait = (ms = 15) => new Promise((resolve) => setTimeout(resolve, ms))
+  native.emit({ type: "discovery", id: "felicita", name: "FELICITA", rssi: -40, services: [] })
+  try {
+    await session.selectDevice("felicita", "FELICITA_PARALLEL")
+    await wait()
+    await session.setScaleTimerMode("felicita", true)
+    native.felicitaMeasurement("felicita", { weightGrams: 0 })
+    await wait()
+    expect((await session.getState()).devices[0].timerRunning).toBe(false)
+    native.felicitaMeasurement("felicita", { weightGrams: 5 })
+    await wait(30)
+    const state = (await session.getState()).devices[0]
+    expect(state).toMatchObject({ timerMode: true, timerRunning: true, timerSource: "app" })
+    expect(native.written).toContainEqual([0x52])
+    expect(state.weightGrams).toBe(5)
+    // Notification frames never carry a device timer and cannot overwrite the app timer.
+    const elapsed = state.timerSeconds ?? 0
+    await wait(30)
+    native.felicitaMeasurement("felicita", { weightGrams: 6 })
+    await wait()
+    const later = (await session.getState()).devices[0]
+    expect(later.timerRunning).toBe(true)
+    expect(later.timerSeconds ?? 0).toBeGreaterThanOrEqual(elapsed)
+  } finally {
+    await session.dispose()
+  }
+})
+
+test("streaming BOOKOO/Felicita telemetry disconnects on a stale stream without writing queries", async () => {
+  const { native, session } = setup({
+    driverOptions: { timeoutMs: 80, minWriteGapMs: 20, initializePauseMs: 0 },
+  })
+  native.emit({ type: "discovery", id: "felicita", name: "FELICITA", rssi: -40, services: [] })
+  try {
+    await session.selectDevice("felicita", "FELICITA_ARC")
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    const writes = native.written.length
+    native.felicitaMeasurement("felicita", { weightGrams: 1 })
+    await session.refreshBattery("felicita")
+    expect(native.written).toHaveLength(writes)
+    await new Promise((resolve) => setTimeout(resolve, 120))
+    await expect(session.refreshBattery("felicita")).rejects.toMatchObject({ code: "timeout" })
+    expect((await session.getState()).devices[0]).toMatchObject({
+      state: "disconnected",
+      battery: null,
+      weightGrams: null,
+    })
+    expect(native.written).toHaveLength(writes)
+  } finally {
+    await session.dispose()
+  }
+})
+
+test("automatic extraction binds BOOKOO and Felicita scale identity and unit", async () => {
+  const { native, session } = setup()
+  native.discover("machine", "machine")
+  native.emit({ type: "discovery", id: "scale", name: "FELICITA", rssi: -40, services: [] })
+  const start = jest.fn(async (_config: string) => {})
+  Object.assign(native, {
+    startExtraction: start,
+    stopExtraction: jest.fn(async (_reason: string) => {}),
+    getExtractionSnapshot: async () => "{}",
+  })
+  try {
+    await session.register("machine", "PCM03SMAX")
+    await session.register("scale", "FELICITA_ARC")
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    await session.startAutomaticExtraction({
+      machineId: "machine",
+      scaleId: "scale",
+      doseGrams: 18,
+      targetGrams: 36,
+      mode: "onlyExtraction",
+    })
+    expect(start).toHaveBeenCalledTimes(1)
+    expect(JSON.parse(start.mock.calls[0][0])).toMatchObject({
+      scaleModel: "FELICITA_ARC",
+      unit: "g",
+      machineModel: "PCM03SMAX",
+    })
+  } finally {
+    await session.dispose()
+  }
+})

@@ -1,19 +1,12 @@
-import {
-  SCALE_MODEL_IDS,
-  type LegacySensor,
-  type ScaleModelId,
-  type WeightUnit,
-} from "@espr/blackmirror-ble"
+import type { LegacySensor, WeightUnit } from "@espr/blackmirror-ble"
 import type {
   Appointment,
-  MachineModelId,
   WorkParameters,
   WorkParameterSettings,
   TemperatureSettings,
   TemperatureUnit,
   PcmMode,
 } from "@espr/happygo-ble"
-import { MODEL_IDS } from "@espr/happygo-ble"
 
 import type {
   ExtractionProfile,
@@ -24,10 +17,10 @@ import type {
   StartExtractionRequest,
 } from "../extraction/types"
 import type { SessionErrorCode } from "../SessionFailure"
+import { MACHINE_MODELS, SCALE_MODELS, type DeviceModel } from "./deviceModels"
 
-export const MACHINE_MODELS = MODEL_IDS
-export const SCALE_MODELS = SCALE_MODEL_IDS
-export type DeviceModel = MachineModelId | ScaleModelId
+export { MACHINE_MODELS, SCALE_MODELS }
+export type { DeviceModel, ScaleModelId } from "./deviceModels"
 export interface MachinePreset {
   id: string
   createdAt: string

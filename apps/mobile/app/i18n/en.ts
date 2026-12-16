@@ -13,6 +13,7 @@ const en = {
     stopScan: "Stop searching",
     none: "No devices found yet. Turn on your equipment, keep it nearby, and try again.",
     select: "The model will be detected after connecting.",
+    selectModel: "Select the Felicita model",
     save: "Connect and register",
     connect: "Connect",
     ready: "Connected",

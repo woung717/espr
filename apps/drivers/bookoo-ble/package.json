@@ -1,0 +1,50 @@
+{
+  "name": "@espr/bookoo-ble",
+  "version": "0.1.0",
+  "private": true,
+  "description": "BOOKOO Themis Ultra and Mini simple BLE protocol driver for React Native",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "react-native": "src/index.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "react-native": "./src/index.ts",
+      "default": "./dist/index.js"
+    },
+    "./ble-plx": {
+      "types": "./dist/ble-plx.d.ts",
+      "react-native": "./src/ble-plx.ts",
+      "default": "./dist/ble-plx.js"
+    }
+  },
+  "files": [
+    "src",
+    "dist",
+    "README.md",
+    "examples"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "tsx --test test/*.test.ts",
+    "check": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.examples.json && tsc -p tsconfig.test.json",
+    "lint": "biome check . --error-on-warnings",
+    "lint:fix": "biome check . --write",
+    "format": "biome format . --write"
+  },
+  "peerDependencies": {
+    "react-native-ble-plx": "^3.5.1"
+  },
+  "peerDependenciesMeta": {
+    "react-native-ble-plx": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.6",
+    "@types/node": "^22.20.7",
+    "react-native-ble-plx": "3.5.1",
+    "tsx": "^4.23.15",
+    "typescript": "5.9.3"
+  }
+}

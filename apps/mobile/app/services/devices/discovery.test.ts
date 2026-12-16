@@ -1,4 +1,9 @@
 import { gattForModel } from "@espr/blackmirror-ble"
+import { GATT as BOOKOO_GATT, identifyAdvertisement as identifyBookoo } from "@espr/bookoo-ble"
+import {
+  GATT as FELICITA_GATT,
+  identifyAdvertisement as identifyFelicita,
+} from "@espr/felicita-ble"
 import { GATT as HAPPYGO_GATT, MODEL_IDS } from "@espr/happygo-ble"
 
 import { gattForDevice, modelsForDiscovery } from "./discovery"
@@ -63,9 +68,57 @@ describe("discovery", () => {
     expect(modelsForDiscovery(discovery({ name: "keyboard" }))).toEqual([])
   })
 
-  test("machines share the HappyGo GATT while scales use their model profile", () => {
+  test("BOOKOO advertised names select Ultra or Mini without claiming 0x0FFE alone", () => {
+    expect(
+      modelsForDiscovery(
+        discovery({
+          name: "BOOKOO_SC U 715097",
+          services: ["00000ffe-0000-1000-8000-00805f9b34fb"],
+        }),
+      ),
+    ).toEqual(["BOOKOO_THEMIS_ULTRA"])
+    expect(modelsForDiscovery(discovery({ name: "BOOKOO_SC_U_123", services: [] }))).toEqual([
+      "BOOKOO_THEMIS_ULTRA",
+    ])
+    expect(modelsForDiscovery(discovery({ name: "BOOKOO_SC 1A2B", services: [] }))).toEqual([
+      "BOOKOO_THEMIS_MINI",
+    ])
+    expect(
+      modelsForDiscovery(
+        discovery({
+          name: "unknown",
+          services: ["00000ffe-0000-1000-8000-00805f9b34fb"],
+        }),
+      ),
+    ).toEqual([])
+    expect(identifyBookoo("BOOKOO_SC U", [])).toBeUndefined()
+  })
+
+  test("Felicita name yields all compatible models while generic FFE0 alone yields none", () => {
+    expect(modelsForDiscovery(discovery({ name: "FELICITA", services: [] }))).toEqual([
+      "FELICITA_ARC",
+      "FELICITA_PARALLEL",
+      "FELICITA_INCLINE",
+    ])
+    expect(
+      modelsForDiscovery(
+        discovery({
+          name: "unknown",
+          services: ["0000ffe0-0000-1000-8000-00805f9b34fb"],
+        }),
+      ),
+    ).toEqual([])
+    expect(identifyFelicita("unknown", ["ffe0"])).toBeUndefined()
+  })
+
+  test("machines share the HappyGo GATT while scales use their family profile", () => {
     expect(gattForDevice("machine", "PCM03SMAX")).toEqual(HAPPYGO_GATT)
     expect(gattForDevice("scale", "DOT")).toEqual(gattForModel("DOT"))
     expect(gattForDevice("scale", "ESPRO")).toEqual(gattForModel("ESPRO"))
+    expect(gattForDevice("scale", "BOOKOO_THEMIS_ULTRA")).toEqual(BOOKOO_GATT)
+    expect(gattForDevice("scale", "BOOKOO_THEMIS_MINI")).toEqual(BOOKOO_GATT)
+    expect(gattForDevice("scale", "FELICITA_ARC")).toEqual(FELICITA_GATT)
+    expect(gattForDevice("scale", "FELICITA_PARALLEL")).toEqual(FELICITA_GATT)
+    expect(gattForDevice("scale", "FELICITA_INCLINE")).toEqual(FELICITA_GATT)
   })
 })

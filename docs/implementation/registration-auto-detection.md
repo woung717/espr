@@ -10,9 +10,9 @@ After this correction, initialization reached live-status retrieval but received
 
 ## Model detection
 
-The user requested removal of manual model selection for both categories. Advertisements choose a protocol family and connection profile only. New PCM registrations adopt a recognized device-information project; modern scale registrations adopt the queried model, overriding advertisement model hints. TES08 continues strict standard-information verification. Unknown projects/models and bootloader advertisements cannot be registered. A bare FFF0 service does not establish a device family.
+The user requested removal of manual model selection for both categories. Advertisements choose a protocol family and connection profile only. New PCM registrations adopt a recognized device-information project; modern scale registrations adopt the queried model, overriding advertisement model hints. TES08 continues strict standard-information verification. BOOKOO advertisement names distinguish Themis Ultra from Mini and never claim a model from the bare `0x0FFE` service; Ultra initialization verifies a `0x0C` firmware response and Mini waits for a valid `0x0B` measurement. Unknown projects/models and bootloader advertisements cannot be registered. A bare FFF0 service does not establish a device family.
 
-Saved registrations retain identity verification on reconnect. The UI shows a single connect/register action and displays the verified model afterward. It never presents a model radio picker. Decoder CRC-policy changes preserve partial notification frames.
+Felicita is the one protocol exception: advertised names are `FELICITA`, the GATT profile and 18-byte frames are shared, and no model query or verified model field exists for Arc/Parallel/Incline. The registration sheet therefore presents three explicit model choices for a Felicita candidate and requires a choice before connecting; the selected profile is stored and the first valid frame verifies protocol readiness. Other families keep the single connect/register action and never show a model picker. Saved registrations retain identity verification on reconnect. Decoder CRC-policy changes preserve partial notification frames.
 
 ## Automatic connection
 
@@ -57,7 +57,9 @@ Android link setup now receives `mtu` and `settleMs` from the app instead of usi
 | Device family | MTU request | Settle after MTU/CCCD |
 |---|---:|---:|
 | HappyGo PCM (`PCM03*`) | 210 | 300 ms |
-| Black Mirror scales (DOT/BASIC3/ESPRO/OLD_DOUBLE) | 247 | 0 ms |
+| Black Mirror, BOOKOO, and Felicita scales | 247 | 0 ms |
+
+Black Mirror modern scales still require the existing Android bond and iOS pairing-probe flow; TES08, BOOKOO, and Felicita open without bonding.
 
 The values come from the original apps: HappyGo calls `requestMtu(210)` and then waits 300 ms; the Black Mirror Android stack negotiates 247. iOS ignores the option because CoreBluetooth negotiates MTU itself.
 
@@ -101,7 +103,7 @@ All 105 mobile tests passed across six suites for the card-menu/disconnect chang
 
 ### Identity-first connection display and cached values — 2026-11-13
 
-HappyGo and Black Mirror initialization expose an optional `onIdentified` milestone after a verified device-info/model response (TES08 uses verified standard device information). The app durably saves the verified registration and publishes `ready` at that milestone, before the remaining initial queries finish. These queries continue in driver order and update individual fields as responses arrive. An `initializing` flag prevents using stale cached settings for control commands while those reads finish. Other categories remain independent. A later initialization failure keeps the verified registration and changes the link to disconnected; unknown/mismatched models and failed registration persistence never publish ready.
+HappyGo and Black Mirror initialization expose an optional `onIdentified` milestone after a verified device-info/model response (TES08 uses verified standard device information). BOOKOO and Felicita expose the same milestone after their protocol evidence: Ultra implies firmware reply, Mini and Felicita first valid measurement, with Felicita using the user-selected model profile because no model field exists. The app durably saves the verified registration and publishes `ready` at that milestone, before the remaining initial queries finish. These queries continue in driver order and update individual fields as responses arrive. An `initializing` flag prevents using stale cached settings for control commands while those reads finish. Other categories remain independent. A later initialization failure keeps the verified registration and changes the link to disconnected; unknown/mismatched models and failed registration persistence never publish ready.
 
 Each saved record now contains a separate `lastKnown` display cache for temperatures, settings, battery/charge flags, machine status, units and device information. Reconnection restores those values for display until fresh replies replace them. The cache never restores weight, elapsed time, timer-running flags, connection state, or freshness timestamps. Scale weight, flow and elapsed time start at zero on every connection. A first connection without cached values uses unknown placeholders for machine temperature and battery, rather than inventing measurements.
 

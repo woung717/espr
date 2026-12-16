@@ -97,3 +97,92 @@ fn resynchronizes_split_corrupt_and_fragmented_machine_frames() {
         [1, 2, 3, 4]
     );
 }
+
+#[test]
+fn bookoo_and_felicita_command_vectors_match_drivers() {
+    assert_eq!(
+        protocol::bookoo_command(0x01, 0, 0),
+        [0x03, 0x0a, 0x01, 0, 0, 0x08]
+    );
+    assert_eq!(
+        protocol::bookoo_command(0x0a, 0, 0),
+        [0x03, 0x0a, 0x0a, 0, 0, 0x03]
+    );
+    assert_eq!(protocol::felicita_command(0x54), [0x54]);
+}
+fn bookoo_frame(payload: [u8; 17]) -> Vec<u8> {
+    let mut frame = vec![0x03, 0x0b];
+    frame.extend_from_slice(&payload);
+    frame.push(protocol::bookoo_xor(&frame));
+    frame
+}
+#[test]
+fn bookoo_measurement_parses_signed_weight_flow_and_rejects_out_of_spec_frames() {
+    let mut payload = [0u8; 17];
+    payload[3] = 1;
+    payload[4] = 0x2d;
+    payload[5..8].copy_from_slice(&[0, 0x04, 0xd2]);
+    payload[8] = 0x2b;
+    payload[9..11].copy_from_slice(&[0x00, 0xfa]);
+    payload[11] = 85;
+    let frame = bookoo_frame(payload);
+    assert_eq!(
+        protocol::bookoo_measurement(&frame),
+        Some((-12.34, Some(2.5)))
+    );
+    let mut bad = frame.clone();
+    bad[19] ^= 1;
+    assert_eq!(protocol::bookoo_measurement(&bad), None);
+    payload[11] = 101;
+    assert_eq!(protocol::bookoo_measurement(&bookoo_frame(payload)), None);
+    payload[11] = 80;
+    payload[4] = b'?';
+    assert_eq!(protocol::bookoo_measurement(&bookoo_frame(payload)), None);
+}
+#[test]
+fn felicita_measurement_parses_grams_ounces_signs_and_rejects_invalid_frames() {
+    let sample = [
+        1, 2, 43, 48, 48, 48, 48, 48, 48, 32, 103, 83, 79, 48, 34, 137, 13, 10,
+    ];
+    assert_eq!(protocol::felicita_measurement(&sample), Some((0.0, None)));
+    let mut grams = sample;
+    grams[3..9].copy_from_slice(b"101010");
+    assert_eq!(protocol::felicita_measurement(&grams), Some((1010.1, None)));
+    let mut negative = grams;
+    negative[2] = 0x2d;
+    assert_eq!(
+        protocol::felicita_measurement(&negative),
+        Some((-1010.1, None))
+    );
+    let mut ounces = sample;
+    ounces[3..9].copy_from_slice(b"020140");
+    ounces[9..11].copy_from_slice(b"oz");
+    let (weight, flow) = protocol::felicita_measurement(&ounces).unwrap();
+    assert!((weight - 20.14 * 28.349523125).abs() < 1e-9);
+    assert_eq!(flow, None);
+    let mut invalid = sample;
+    invalid[3] = b'x';
+    assert_eq!(protocol::felicita_measurement(&invalid), None);
+    invalid = sample;
+    invalid[9..11].copy_from_slice(b"kg");
+    assert_eq!(protocol::felicita_measurement(&invalid), None);
+}
+#[test]
+fn bookoo_and_felicita_decoders_handle_split_and_corrupt_notifications() {
+    let mut bookoo = protocol::BookooDecoder::default();
+    let mut payload = [0u8; 17];
+    payload[4] = 0x2b;
+    payload[8] = 0x2b;
+    let frame = bookoo_frame(payload);
+    assert!(bookoo.push(&[0x99, 0x03, 0x0a]).is_empty());
+    let frames = bookoo.push(&frame);
+    assert_eq!(frames.len(), 1);
+    assert_eq!(frames[0], frame);
+    let felicita = [
+        1, 2, 43, 48, 48, 48, 48, 48, 48, 32, 103, 83, 79, 48, 34, 137, 13, 10,
+    ];
+    let mut decoder = protocol::FelicitaDecoder::default();
+    assert!(decoder.push(&[0xaa, 0x01]).is_empty());
+    assert!(decoder.push(&felicita[..8]).is_empty());
+    assert_eq!(decoder.push(&felicita[8..]), vec![felicita.to_vec()]);
+}

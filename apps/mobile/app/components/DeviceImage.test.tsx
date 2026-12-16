@@ -16,6 +16,11 @@ const models: DeviceModel[] = [
   "DOT",
   "BASIC3",
   "ESPRO",
+  "BOOKOO_THEMIS_ULTRA",
+  "BOOKOO_THEMIS_MINI",
+  "FELICITA_ARC",
+  "FELICITA_PARALLEL",
+  "FELICITA_INCLINE",
 ]
 
 function show(model: DeviceModel, size?: number) {

@@ -50,6 +50,8 @@
   },
   "dependencies": {
     "@espr/blackmirror-ble": "file:../drivers/blackmirror-ble",
+    "@espr/bookoo-ble": "file:../drivers/bookoo-ble",
+    "@espr/felicita-ble": "file:../drivers/felicita-ble",
     "@espr/happygo-ble": "file:../drivers/happygo-ble",
     "@expo-google-fonts/dm-sans": "^0.4.2",
     "@expo/metro-runtime": "~55.0.6",

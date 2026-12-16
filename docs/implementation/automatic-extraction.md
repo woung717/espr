@@ -8,8 +8,10 @@ switching tabs does not interrupt a shot. Equipment and extraction UI code have 
 Automatic control now follows native BLE receive → Rust protocol parsing/features/prediction →
 Rust stop decision/framing → Kotlin/Swift write on the existing GATT connection. JS only starts or
 cancels a session and renders snapshots. Ordinary registration, settings and manual commands still
-use `apps/drivers/happygo-ble` and `apps/drivers/blackmirror-ble`; Rust mirrors the critical protocol subset.
-Protocol regressions cover framing, checksums, fragmented input, units and legacy sensors.
+use `apps/drivers/happygo-ble`, `apps/drivers/blackmirror-ble`, `apps/drivers/bookoo-ble`, and
+`apps/drivers/felicita-ble`; Rust mirrors the critical protocol subset for all of them. Protocol
+regressions cover framing, checksums, fragmented input, units, BOOKOO/Felicita frames, and legacy
+sensors.
 
 The native host captures connection tokens, reserves both links, timestamps notifications before
 forwarding display events to JS, drives a 50 ms watchdog and sends stop actions before publishing
@@ -107,22 +109,35 @@ Decision features, latency and machine context are frozen at stop, not reconstru
 
 ## Preparation, stop and learning
 
-Preparation is now five machine status queries → five scale battery queries → per-device median
-RTT (third sorted value) → automatic tare → extraction start. Each query needs both GATT completion
-and a valid matching response, with existing command spacing. Missing/invalid responses or a write
-failure abort preparation without taring or starting the machine. The UI has a separate measuring
-phase and a preflight-failure message. Preflight has a separate 25-second bound and
-commands, including tare, retain two-second response timeouts.
+Preparation is now five machine status queries → five scale battery queries on query-capable
+Black Mirror scales → per-device median RTT (third sorted value) → automatic tare → extraction
+start. Each query needs both GATT completion and a valid matching response, with existing command
+spacing. Missing/invalid responses or a write failure abort preparation without taring or starting
+the machine. The UI has a separate measuring phase and a preflight-failure message. Preflight has a
+separate 25-second bound and commands, including tare, retain two-second response timeouts.
 
 The medians are fixed machine-status/scale-query features for that shot, not substituted start/stop
 RTTs and not an extra `flow * RTT` correction. Start and stop RTTs are measured during their actual
 operations. Neither JS command history nor previous native records seed any RTT. The five raw RTTs,
-medians and statistic name are saved in `summary.preflightRtt`. OLD_DOUBLE has no query protocol,
-so only its machine is probed; scale query RTT stays unavailable and automatic legacy tare remains.
+medians and statistic name are saved in `summary.preflightRtt`. OLD_DOUBLE, BOOKOO and Felicita have
+no scale query protocol, so only the machine is probed; `scaleQuerySupported` is false, scale query
+RTT stays unavailable, and tare is confirmed by GATT write completion plus a fresh weight within
+±0.2 g. OLD_DOUBLE sends `[0]`, BOOKOO sends its XOR-framed `0x01` tare command, and Felicita sends
+`0x54` (`T`).
 
-The service binds real connected identities/models/firmware, not caller-supplied model labels. Both
-devices must be initialized, idle and available. Automatic tare must receive its protocol receipt
-(or legacy GATT completion), then a fresh, finite, non-overloaded weight within ±0.2 g before
+The Rust control owner also decodes the scale notification streams directly for automatic
+extraction. BOOKOO accepts 20-byte `0x03 0x0B` XOR-checked measurement frames, normalizes the
+documented grams payload, and keeps reported flow g/s for the predictor; malformed frames are
+ignored and stale streams still trigger the existing 1.5 s stop. Felicita accepts 18-byte
+`0x01 0x02` frames with the same gram/ounce decoding, sign rules, and battery-independent sample
+path as the TypeScript driver, with no reported flow (the regression control flow is used). Felicita
+Arc, Parallel, and Incline share this path; the registered model remains the user-selected profile.
+
+The service binds real connected identities/models/firmware, not caller-supplied model labels,
+and accepts all app scale families: Black Mirror, BOOKOO Themis Ultra/Mini, and Felicita
+Arc/Parallel/Incline. Both devices must be initialized, idle and available. Automatic tare must
+receive its protocol receipt (or transport completion for OLD_DOUBLE, BOOKOO and Felicita), then a
+fresh, finite, non-overloaded weight within ±0.2 g before
 machine start. Only reports received after completion of the current tare command are accepted.
 An out-of-range/invalid weight or five seconds without a fresh weight requests another tare,
 without a zero-confirmation error. Retries reset the receipt/measurement state, preserve RTT

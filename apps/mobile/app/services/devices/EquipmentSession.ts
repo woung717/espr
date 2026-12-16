@@ -1,4 +1,6 @@
 import { BlackMirrorDriver, type LegacySensor } from "@espr/blackmirror-ble"
+import { BookooDriver, type ScaleModelId as BookooModelId } from "@espr/bookoo-ble"
+import { FelicitaDriver, type ScaleModelId as FelicitaModelId } from "@espr/felicita-ble"
 import {
   HappyGoDriver,
   isStoppedState,
@@ -23,6 +25,13 @@ import { MACHINE_MODELS, SCALE_MODELS } from "@/services/devices/types"
 
 import { AutomaticProfileStore } from "./AutomaticProfileStore"
 import { DevExtractionSimulator } from "./DevExtractionSimulator"
+import {
+  isBlackMirrorScaleModel,
+  isBookooModel,
+  isFelicitaModel,
+  scaleRequiresBond,
+  type BlackMirrorScaleModelId,
+} from "./deviceModels"
 import { profileFromCurrent } from "./deviceProfile"
 import { gattForDevice, modelsForDiscovery } from "./discovery"
 import { restoreLastKnown, updateLastKnown } from "./lastKnownValues"
@@ -86,12 +95,15 @@ export interface EquipmentSessionOptions {
     initializePauseMs?: number
   }
 }
+type ScaleDriver = BlackMirrorDriver | BookooDriver | FelicitaDriver
 type Connection = {
   token: string
-  driver: HappyGoDriver | BlackMirrorDriver
+  driver: HappyGoDriver | ScaleDriver
   unsubscribe: () => void
 }
 const models: readonly string[] = [...MACHINE_MODELS, ...SCALE_MODELS]
+const STREAM_FRESHNESS_MS = 5000
+const appTimerModel = (model: DeviceModel) => model === "OLD_DOUBLE" || isFelicitaModel(model)
 /** Per-device MTU from the original apps. Both families negotiate MTU before CCCD on Android:
  *  the PCM drops responses when MTU is requested after notifications are registered. */
 const MACHINE_LINK: LinkOptions = { mtu: 210, settleMs: 300 }
@@ -584,10 +596,7 @@ export class EquipmentSession implements DeviceSession {
           try {
             const pending = this.backgroundReads.get(selected.id)
             if (pending) await pending
-            else if (connection.driver instanceof HappyGoDriver)
-              await connection.driver.getDeviceState()
-            else if (selected.model === "OLD_DOUBLE") await connection.driver.getDeviceInfo()
-            else await connection.driver.getBattery()
+            else await this.probeTelemetry(selected.id, connection, selected.model)
             if (
               this.connections.get(selected.id) === connection &&
               this.device(selected.id)?.state === "ready"
@@ -767,7 +776,7 @@ export class EquipmentSession implements DeviceSession {
       this.native,
       id,
       token,
-      category === "scale" && model !== "OLD_DOUBLE",
+      category === "scale" && scaleRequiresBond(model),
       gattForDevice(category, model),
       category === "machine" ? MACHINE_LINK : SCALE_LINK,
     )
@@ -831,12 +840,30 @@ export class EquipmentSession implements DeviceSession {
     record: DeviceRecord,
     token: string,
     verification: { verified: boolean },
+  ): { driver: ScaleDriver; unsubscribe: () => void } {
+    if (isBookooModel(model)) return this.bindBookooEvents(id, model, token)
+    if (isFelicitaModel(model)) return this.bindFelicitaEvents(id, model, token)
+    if (!isBlackMirrorScaleModel(model)) throw new SessionFailure("unsupportedModel")
+    return this.bindBlackMirrorEvents(id, model, expectedModel, record, token, verification)
+  }
+  private driverOptions() {
+    return {
+      ...(this.options.clock ? { clock: this.options.clock } : {}),
+      ...this.options.driverOptions,
+    }
+  }
+  private bindBlackMirrorEvents(
+    id: string,
+    model: BlackMirrorScaleModelId,
+    expectedModel: DeviceModel | undefined,
+    record: DeviceRecord,
+    token: string,
+    verification: { verified: boolean },
   ) {
     const transport = this.createTransport(id, token, "scale", model)
     const scale = new BlackMirrorDriver(transport, model, {
       legacySensor: record.sensor,
-      ...(this.options.clock ? { clock: this.options.clock } : {}),
-      ...this.options.driverOptions,
+      ...this.driverOptions(),
     })
     const unsubscribe = scale.onEvent((event) => {
       if (!this.currentConnection(id, token)) return
@@ -864,6 +891,52 @@ export class EquipmentSession implements DeviceSession {
             : { timerSeconds: sample.measurement.timerSeconds, timerSource: "device" as const }),
           overloadRaw: sample.measurement.overloadRaw,
           unit: sample.measurement.unit,
+          receivedAtMs: sample.receivedAtMonotonicMs,
+        })
+        this.autoStartScaleTimer(id, sample.weightGrams)
+      }
+    })
+    return { driver: scale, unsubscribe }
+  }
+  private bindBookooEvents(id: string, model: BookooModelId, token: string) {
+    const transport = this.createTransport(id, token, "scale", model)
+    const scale = new BookooDriver(transport, model, this.driverOptions())
+    const unsubscribe = scale.onEvent((event) => {
+      if (!this.currentConnection(id, token)) return
+      if (event.type === "connection" && !event.connected) this.connectionLost(id, token)
+      if (event.type === "measurement") {
+        const sample = event.sample
+        this.patch(id, {
+          weightGrams: sample.weightGrams,
+          flowGramsPerSecond: sample.flowGramsPerSecond,
+          timerSeconds: sample.measurement.timerSeconds,
+          timerSource: "device",
+          unit: sample.measurement.unit ?? "g",
+          battery: sample.measurement.batteryPercent,
+          batteryCheckedAtMs: sample.receivedAtMonotonicMs,
+          overloadRaw: null,
+          receivedAtMs: sample.receivedAtMonotonicMs,
+        })
+        this.autoStartScaleTimer(id, sample.weightGrams)
+      }
+    })
+    return { driver: scale, unsubscribe }
+  }
+  private bindFelicitaEvents(id: string, model: FelicitaModelId, token: string) {
+    const transport = this.createTransport(id, token, "scale", model)
+    const scale = new FelicitaDriver(transport, model, this.driverOptions())
+    const unsubscribe = scale.onEvent((event) => {
+      if (!this.currentConnection(id, token)) return
+      if (event.type === "connection" && !event.connected) this.connectionLost(id, token)
+      if (event.type === "measurement") {
+        const sample = event.sample
+        this.patch(id, {
+          weightGrams: sample.weightGrams,
+          flowGramsPerSecond: null,
+          unit: sample.measurement.unit,
+          battery: sample.measurement.batteryPercent,
+          batteryCheckedAtMs: sample.receivedAtMonotonicMs,
+          overloadRaw: null,
           receivedAtMs: sample.receivedAtMonotonicMs,
         })
         this.autoStartScaleTimer(id, sample.weightGrams)
@@ -980,7 +1053,11 @@ export class EquipmentSession implements DeviceSession {
     let identified = false
     const onIdentified = () => {
       if (!current()) throw new SessionFailure("deviceUnavailable")
-      if (driver instanceof BlackMirrorDriver && model === "OLD_DOUBLE")
+      if (
+        (driver instanceof BlackMirrorDriver && model === "OLD_DOUBLE") ||
+        driver instanceof BookooDriver ||
+        driver instanceof FelicitaDriver
+      )
         verification.verified = true
       if (!verification.verified) throw new SessionFailure("modelMismatch")
       this.persistIdentifiedDevice(id, category)
@@ -993,7 +1070,9 @@ export class EquipmentSession implements DeviceSession {
       const loading =
         driver instanceof HappyGoDriver
           ? driver.initialize({ detectModel: !expectedModel, syncClock: true, onIdentified })
-          : driver.initialize({ detectModel: !expectedModel, onIdentified })
+          : driver instanceof BlackMirrorDriver
+            ? driver.initialize({ detectModel: !expectedModel, onIdentified })
+            : driver.initialize({ onIdentified })
       this.backgroundReads.set(id, loading)
       try {
         await loading
@@ -1105,6 +1184,30 @@ export class EquipmentSession implements DeviceSession {
   async refreshBattery(id: string) {
     await this.readTelemetry(id)
   }
+  private streamFreshnessMs() {
+    return this.options.driverOptions?.timeoutMs ?? STREAM_FRESHNESS_MS
+  }
+  private async probeTelemetry(id: string, connection: Connection, model: DeviceModel) {
+    const driver = connection.driver
+    if (driver instanceof HappyGoDriver) {
+      await driver.getDeviceState()
+      return
+    }
+    if (driver instanceof BlackMirrorDriver) {
+      if (model === "OLD_DOUBLE") await driver.getDeviceInfo()
+      else await driver.getBattery()
+      return
+    }
+    // BOOKOO and Felicita stream battery and weight without a query command. Treat a
+    // silent notification stream like an unanswered periodic query.
+    const receivedAt = this.device(id)?.receivedAtMs
+    if (
+      receivedAt == null ||
+      !Number.isFinite(receivedAt) ||
+      performance.now() - receivedAt > this.streamFreshnessMs()
+    )
+      throw new SessionFailure("timeout")
+  }
   private async readTelemetry(id: string) {
     const record = this.device(id)
     const connection = this.connections.get(id)
@@ -1120,9 +1223,7 @@ export class EquipmentSession implements DeviceSession {
     const pending = this.backgroundReads.get(id)
     if (pending) return pending
     const read = (async () => {
-      if (connection.driver instanceof HappyGoDriver) await connection.driver.getDeviceState()
-      else if (record.model === "OLD_DOUBLE") await connection.driver.getDeviceInfo()
-      else await connection.driver.getBattery()
+      await this.probeTelemetry(id, connection, record.model)
       if (
         !this.disposed &&
         this.connections.get(id) === connection &&
@@ -1355,15 +1456,25 @@ export class EquipmentSession implements DeviceSession {
   async scaleAction(id: string, action: "tare" | "startTimer" | "pauseTimer" | "resetTimer") {
     if (this.automatic?.active) throw new SessionFailure("operationActive")
     const driver = this.connections.get(id)?.driver
-    if (!(driver instanceof BlackMirrorDriver) || this.device(id)?.state !== "ready")
+    const device = this.device(id)
+    if (
+      !device ||
+      device.state !== "ready" ||
+      (!(driver instanceof BlackMirrorDriver) &&
+        !(driver instanceof BookooDriver) &&
+        !(driver instanceof FelicitaDriver))
+    )
       throw new SessionFailure("deviceUnavailable")
-    await driver[action]()
+    if (action === "tare") await driver.tare()
+    else if (action === "startTimer") await driver.startTimer()
+    else if (action === "pauseTimer") await driver.pauseTimer()
+    else await driver.resetTimer()
     if (action === "tare") {
       const edge = this.scaleTimerEdges.get(id)
       if (edge) edge.weight = 0
       return
     }
-    if (this.device(id)?.model === "OLD_DOUBLE") {
+    if (appTimerModel(device.model)) {
       const timer = this.legacyTimers.get(id) ?? { elapsed: 0 }
       if (timer.started != null) timer.elapsed += (performance.now() - timer.started) / 1000
       if (timer.tick) this.clock.clearInterval(timer.tick)

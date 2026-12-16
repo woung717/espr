@@ -40,6 +40,7 @@ export class NativePeer implements NativeBle {
   temperatureMax = 200
   reportedMachine = "PCM03SMAX"
   reportedScale = "TES016"
+  bookooFirmware = [0x01, 0x36]
   emit(event: BleEvent) {
     for (const listener of this.listeners) listener(event)
   }
@@ -72,6 +73,15 @@ export class NativePeer implements NativeBle {
       if (this.failBond) throw Object.assign(new Error("pairingFailed"), { code: "pairingFailed" })
       await this.bondGate
     }
+    if (gatt.service === "00000ffe-0000-1000-8000-00805f9b34fb") {
+      setTimeout(() => {
+        if (this.links.get(id) === token) this.bookooMeasurement(id)
+      }, 0)
+    } else if (gatt.service === "0000ffe0-0000-1000-8000-00805f9b34fb") {
+      setTimeout(() => {
+        if (this.links.get(id) === token) this.felicitaMeasurement(id)
+      }, 0)
+    }
   }
   async read(
     _id: string,
@@ -97,8 +107,89 @@ export class NativePeer implements NativeBle {
     const crc = crc16(Uint8Array.from(data))
     this.data(id, [...data, crc >> 8, crc & 255])
   }
+  bookooFrame(type: number, payload: number[]) {
+    const frame = new Uint8Array(20)
+    frame[0] = 0x03
+    frame[1] = type
+    frame.set(payload.slice(0, 17), 2)
+    frame[19] = frame.slice(0, 19).reduce((xor, byte) => xor ^ byte, 0)
+    return [...frame]
+  }
+  bookooMeasurement(
+    id: string,
+    options: {
+      weightGrams?: number
+      flowGramsPerSecond?: number
+      timerMilliseconds?: number
+      unitRaw?: number
+      battery?: number
+    } = {},
+  ) {
+    const {
+      weightGrams = 0,
+      flowGramsPerSecond = 0,
+      timerMilliseconds = 0,
+      unitRaw = 1,
+      battery = 80,
+    } = options
+    const payload = new Array(17).fill(0)
+    payload[0] = (timerMilliseconds >> 16) & 0xff
+    payload[1] = (timerMilliseconds >> 8) & 0xff
+    payload[2] = timerMilliseconds & 0xff
+    payload[3] = unitRaw
+    payload[4] = weightGrams < 0 ? 0x2d : 0x2b
+    const weightRaw = Math.round(Math.abs(weightGrams) * 100)
+    payload[5] = (weightRaw >> 16) & 0xff
+    payload[6] = (weightRaw >> 8) & 0xff
+    payload[7] = weightRaw & 0xff
+    payload[8] = flowGramsPerSecond < 0 ? 0x2d : 0x2b
+    const flowRaw = Math.min(0xffff, Math.round(Math.abs(flowGramsPerSecond) * 100))
+    payload[9] = (flowRaw >> 8) & 0xff
+    payload[10] = flowRaw & 0xff
+    payload[11] = battery
+    this.data(id, this.bookooFrame(0x0b, payload))
+  }
+  felicitaMeasurement(
+    id: string,
+    options: {
+      weightGrams?: number
+      unit?: "g" | "oz"
+      batteryRaw?: number
+    } = {},
+  ) {
+    const { weightGrams = 0, unit = "g", batteryRaw = 145 } = options
+    const digits = Math.round(Math.abs(weightGrams) * 100)
+      .toString()
+      .padStart(6, "0")
+      .slice(-6)
+    const unitBytes = unit === "g" ? [0x20, 0x67] : [0x6f, 0x7a]
+    this.data(id, [
+      0x01,
+      0x02,
+      weightGrams < 0 ? 0x2d : 0x2b,
+      ...Array.from(digits, (char) => char.charCodeAt(0)),
+      ...unitBytes,
+      0x53,
+      0x4f,
+      0x30,
+      0x22,
+      batteryRaw,
+      0x0d,
+      0x0a,
+    ])
+  }
   async write(id: string, _token: string, bytes: number[]) {
     this.written.push(bytes)
+    if (bytes[0] === 0x03 && bytes[1] === 0x0a && bytes.length === 6) {
+      if (bytes[2] === 0x0a) {
+        const payload = new Array(17).fill(0)
+        payload[0] = this.bookooFirmware[0]
+        payload[1] = this.bookooFirmware[1]
+        this.data(id, this.bookooFrame(0x0c, payload))
+      }
+      return
+    }
+    if (bytes.length === 1) return
     if (bytes[0] === 127) {
       const code = bytes[4]
       if (code === 4) this.clockSynced = true

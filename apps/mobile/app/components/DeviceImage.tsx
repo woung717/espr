@@ -13,6 +13,11 @@ const artwork: Record<DeviceModel, ImageSourcePropType> = {
   DOT: require("../../assets/devices/blackmirror-dot.png"),
   BASIC3: require("../../assets/devices/blackmirror-basic3.png"),
   ESPRO: require("../../assets/devices/blackmirror-espro.png"),
+  BOOKOO_THEMIS_ULTRA: require("../../assets/devices/bookoo-themis-ultra.png"),
+  BOOKOO_THEMIS_MINI: require("../../assets/devices/bookoo-themis-mini.png"),
+  FELICITA_ARC: require("../../assets/devices/felicita-arc.png"),
+  FELICITA_PARALLEL: require("../../assets/devices/felicita-parallel.png"),
+  FELICITA_INCLINE: require("../../assets/devices/felicita-incline.png"),
 }
 
 // Original files include transparent layout margins; frame the product in the UI.
@@ -33,6 +38,39 @@ const framing: Partial<
   OLD_DOUBLE: { width: 1125, height: 900, x: 303, y: 181, productWidth: 492, productHeight: 554 },
   BASIC3: { width: 1125, height: 900, x: 375, y: 243, productWidth: 374, productHeight: 441 },
   ESPRO: { width: 990, height: 570, x: 203, y: 39, productWidth: 561, productHeight: 480 },
+  BOOKOO_THEMIS_ULTRA: {
+    width: 768,
+    height: 691,
+    x: 24,
+    y: 24,
+    productWidth: 720,
+    productHeight: 643,
+  },
+  BOOKOO_THEMIS_MINI: {
+    width: 688,
+    height: 688,
+    x: 24,
+    y: 24,
+    productWidth: 640,
+    productHeight: 640,
+  },
+  FELICITA_ARC: { width: 768, height: 438, x: 24, y: 24, productWidth: 720, productHeight: 390 },
+  FELICITA_PARALLEL: {
+    width: 768,
+    height: 415,
+    x: 24,
+    y: 24,
+    productWidth: 720,
+    productHeight: 367,
+  },
+  FELICITA_INCLINE: {
+    width: 768,
+    height: 425,
+    x: 24,
+    y: 24,
+    productWidth: 720,
+    productHeight: 377,
+  },
 }
 
 /** Decorative product artwork; the adjacent device label provides its accessible name. */

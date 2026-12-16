@@ -1,6 +1,6 @@
 # espr
 
-An iOS and Android coffee-equipment app built from Ignite 11.5.0, with local HappyGo PCM and TIMEMORE Black Mirror driver packages.
+An iOS and Android coffee-equipment app built from Ignite 11.5.0, with local HappyGo PCM, TIMEMORE Black Mirror, BOOKOO Themis and Felicita scale driver packages.
 
 ## Current delivery
 
@@ -9,9 +9,9 @@ T01–T05 and T07–T12 provide registration, saved-equipment management, legacy
 | Category | Current app models |
 | --- | --- |
 | Machine | PCM03, PCM03S, PCM03SPRO, PCM03SMAX, PCM03SMAXP |
-| Scale | OLD_DOUBLE/TES08, DOT/TES017, BASIC3/TES016, ESPRO/TES015 |
+| Scale | OLD_DOUBLE/TES08, DOT/TES017, BASIC3/TES016, ESPRO/TES015, BOOKOO_THEMIS_ULTRA, BOOKOO_THEMIS_MINI, FELICITA_ARC, FELICITA_PARALLEL, FELICITA_INCLINE |
 
-Real-device compatibility must be recorded separately from implementation coverage.
+BOOKOO Themis and Felicita scales use the local `@espr/bookoo-ble` and `@espr/felicita-ble` driver packages for registration, automatic connection, manual controls, and automatic extraction. Felicita advertisements and frames do not identify Arc/Parallel/Incline, so Felicita registration asks the user to select the model before connecting; the other scale families keep automatic model detection. Real-device compatibility, including the BOOKOO/Felicita driver README checklists, must be recorded separately from implementation coverage.
 
 ## Setup
 

@@ -554,7 +554,9 @@ export function DevicesScreen({
             void session.stopScan().catch(() => {})
           }}
           onScan={scan}
-          onRegister={(id) => void act(() => session.selectDevice(id))}
+          onRegister={(id, model) =>
+            void act(() => (model ? session.selectDevice(id, model) : session.selectDevice(id)))
+          }
         />
       )}
     </>

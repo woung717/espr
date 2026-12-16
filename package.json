@@ -2,9 +2,9 @@
   "name": "espr-workspace",
   "private": true,
   "scripts": {
-    "bootstrap": "npm --prefix apps/drivers/happygo-ble ci --legacy-peer-deps && npm --prefix apps/drivers/blackmirror-ble ci --legacy-peer-deps && npm --prefix apps/drivers/happygo-ble run build && npm --prefix apps/drivers/blackmirror-ble run build && npm --prefix apps/mobile ci --legacy-peer-deps",
-    "typecheck": "npm --prefix apps/drivers/happygo-ble run check && npm --prefix apps/drivers/blackmirror-ble run check && npm --prefix apps/mobile run compile",
-    "test:reference": "npm --prefix apps/drivers/happygo-ble test && npm --prefix apps/drivers/blackmirror-ble test",
+    "bootstrap": "npm --prefix apps/drivers/happygo-ble ci --legacy-peer-deps && npm --prefix apps/drivers/blackmirror-ble ci --legacy-peer-deps && npm --prefix apps/drivers/bookoo-ble ci --legacy-peer-deps && npm --prefix apps/drivers/felicita-ble ci --legacy-peer-deps && npm --prefix apps/drivers/happygo-ble run build && npm --prefix apps/drivers/blackmirror-ble run build && npm --prefix apps/drivers/bookoo-ble run build && npm --prefix apps/drivers/felicita-ble run build && npm --prefix apps/mobile ci --legacy-peer-deps",
+    "typecheck": "npm --prefix apps/drivers/happygo-ble run check && npm --prefix apps/drivers/blackmirror-ble run check && npm --prefix apps/drivers/bookoo-ble run check && npm --prefix apps/drivers/felicita-ble run check && npm --prefix apps/mobile run compile",
+    "test:reference": "npm --prefix apps/drivers/happygo-ble test && npm --prefix apps/drivers/blackmirror-ble test && npm --prefix apps/drivers/bookoo-ble test && npm --prefix apps/drivers/felicita-ble test",
     "test": "npm run test:reference && npm --prefix apps/mobile test -- --runInBand && npm --prefix apps/mobile run test:rust",
     "lint": "npm --prefix apps/mobile run lint && npm --prefix apps/mobile run deps:check",
     "format": "npm --prefix apps/mobile run format",
