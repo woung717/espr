@@ -140,7 +140,9 @@ receive its protocol receipt (or transport completion for OLD_DOUBLE, BOOKOO and
 fresh, finite, non-overloaded weight within ±0.2 g before
 machine start. Only reports received after completion of the current tare command are accepted.
 An out-of-range/invalid weight or five seconds without a fresh weight requests another tare,
-without a zero-confirmation error. Retries reset the receipt/measurement state, preserve RTT
+without a zero-confirmation error. Tare is limited to the initial request plus three retries (four
+transmissions total); exceeding that limit faults with `tareFailed` instead of retrying until the
+overall shot limit. Retries reset the receipt/measurement state, preserve RTT
 results and retain at least 100 ms command spacing. Queued/in-flight retries cannot be bypassed
 by cached zero reports or duplicated by additional weight reports. Manual cancellation,
 disconnect and the existing overall time limit still apply. Tare command rejection, write failure
@@ -328,9 +330,10 @@ records, original timeline for brew-only/imported records).
 ## Validation and limits
 
 Rust regression tests cover fresh-zero verification, inclusive ±0.2 g bounds, out-of-range and
-missing-report retries, legacy tare completion, reply-before-write completion, predictive stop
-and learning without JS, two bounded stop retries, a late receipt from a retry, unconfirmed
-zero-flow completion without fault or learning, machine-standby stop latching in both modes
+missing-report retries, three bounded tare retries, legacy tare completion, reply-before-write
+completion, predictive stop and learning without JS, two bounded stop retries, a late receipt from a
+retry, unconfirmed zero-flow completion without fault or learning, machine-standby stop latching in
+both modes
 without a new command, stale scale, write failure, stop latching, shutdown
 of a completed result, fragmented/corrupt frames, unit/sensor conversion and TS numerical parity at 1e-10.
 Service tests verify native delegation, suppression of JS commands and no fallback on an old binary.

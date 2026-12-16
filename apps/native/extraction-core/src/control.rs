@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use std::collections::VecDeque;
 const SHOT_LIMIT_MS: f64 = 300_000.0;
 const POST_STOP_LIMIT_MS: f64 = 120_000.0;
+const MAX_TARE_RETRIES: u8 = 3;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum ScaleKind {
     Legacy,
@@ -85,6 +86,7 @@ pub struct Control {
     stop_first_sent: f64,
     stop_unconfirmed: bool,
     tare_completed_at: Option<f64>,
+    tare_retries: u8,
     machine_probes: Vec<f64>,
     scale_probes: Vec<f64>,
     machine_idle_streak: u8,
@@ -213,6 +215,7 @@ impl Control {
             stop_first_sent: 0.0,
             stop_unconfirmed: false,
             tare_completed_at: None,
+            tare_retries: 0,
             machine_probes: vec![],
             scale_probes: vec![],
             machine_idle_streak: 0,
@@ -253,6 +256,7 @@ impl Control {
         });
         self.event("rttMeasurementCompleted");
         self.set_phase("preparing");
+        self.tare_retries = 0;
         self.request_tare();
     }
     fn request_tare(&mut self) {
@@ -267,6 +271,11 @@ impl Control {
         self.enqueue("scale", Kind::Tare, bytes);
     }
     fn retry_tare(&mut self) {
+        if self.tare_retries >= MAX_TARE_RETRIES {
+            self.fault("tareFailed");
+            return;
+        }
+        self.tare_retries += 1;
         self.event("tareZeroRetry");
         self.not_before = self.not_before.max(self.now + 100.0);
         self.request_tare();
@@ -1555,6 +1564,42 @@ mod tests {
         c.stop("manual");
         assert_eq!(c.phase(), "fault");
         assert!(c.queue.is_empty());
+    }
+    #[test]
+    fn tare_is_bounded_to_initial_attempt_plus_three_retries() {
+        let mut c = new();
+        preflight(&mut c);
+        for attempt in 0..4 {
+            send_next(&mut c);
+            assert_eq!(c.pending.as_ref().unwrap().kind, Kind::Tare);
+            complete(&mut c, 20.0, 13, &[1]);
+            c.now += 20.0;
+            c.weight(1.0, Some(0.0), false, c.now);
+            if attempt < MAX_TARE_RETRIES {
+                assert_eq!(c.phase(), "preparing");
+                assert_eq!(c.queue.len(), 1);
+                assert_eq!(c.queue.front().unwrap().kind, Kind::Tare);
+            } else {
+                assert_eq!(c.phase(), "fault");
+                assert_eq!(c.summary["reason"], "tareFailed");
+                assert!(c.queue.is_empty());
+                assert!(c.pending.is_none());
+            }
+        }
+        assert_eq!(
+            c.events
+                .iter()
+                .filter(|event| event["type"] == "tareZeroRetry")
+                .count(),
+            3
+        );
+        assert_eq!(
+            c.events
+                .iter()
+                .filter(|event| event["type"] == "tareRequested")
+                .count(),
+            4
+        );
     }
     #[test]
     fn legacy_tare_waits_for_zero_after_write_completion() {
