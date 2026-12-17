@@ -41,6 +41,10 @@ export function AppShell({ session = deviceSession }: { session?: DeviceSession 
   const [toast, setToast] = useState<string>()
   const [languageOpen, setLanguageOpen] = useState(false)
   const toastTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  // BLE notifications can arrive while the app is hidden. Keep the latest snapshot
+  // without re-rendering the full tree until the app is active again.
+  const appActive = useRef(AppState.currentState === "active")
+  const latestState = useRef<SessionSnapshot>(empty)
   const { colors } = theme
   const hasConnectedDevice = state.devices.some(
     (device) => device.registered && device.state === "ready",
@@ -50,20 +54,28 @@ export function AppShell({ session = deviceSession }: { session?: DeviceSession 
     if (!session) return
     let active = true
     let received = false
+    const update = (next: SessionSnapshot) => {
+      latestState.current = next
+      if (active && appActive.current) setState(next)
+    }
     const subscription = session.addListener((next) => {
       received = true
-      if (active) setState(next)
+      update(next)
     })
     session
       .getState()
       .then((next) => {
-        if (active && !received) setState(next)
+        if (!received) update(next)
       })
       .catch(() => {})
     void session.resume().catch(() => {})
     const appState = AppState.addEventListener("change", (next) => {
+      appActive.current = next === "active"
       if (next !== "active") void session.suspendAutomaticExtraction().catch(() => {})
-      if (next === "active") void session.resume().catch(() => {})
+      if (next === "active") {
+        setState(latestState.current)
+        void session.resume().catch(() => {})
+      }
     })
     return () => {
       active = false

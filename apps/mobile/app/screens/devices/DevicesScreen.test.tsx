@@ -1367,6 +1367,46 @@ test("background transition does not reconnect and foreground return resumes equ
   expect(remove).toHaveBeenCalled()
 })
 
+test("background telemetry updates do not re-render until foreground return", async () => {
+  let change: ((state: AppStateStatus) => void) | undefined
+  const events = jest.spyOn(AppState, "addEventListener").mockImplementation((_type, callback) => {
+    change = callback
+    return { remove: jest.fn() }
+  })
+  const machine = {
+    id: "machine",
+    name: "Machine",
+    model: "PCM03SMAX" as const,
+    category: "machine" as const,
+    registered: true,
+    state: "ready" as const,
+    temperature: 60,
+    battery: 85,
+  }
+  const bridge = nativeSession({ devices: [machine] })
+  const view = show(bridge.session)
+  try {
+    await loaded(bridge)
+    expect(view.getByText("Connected")).toBeTruthy()
+    await act(async () => {
+      change!("background")
+    })
+    bridge.emit({
+      devices: [{ ...machine, state: "disconnected", temperature: null, battery: null }],
+    })
+    expect(view.getByText("Connected")).toBeTruthy()
+    expect(view.queryByText("Disconnected")).toBeNull()
+    await act(async () => {
+      change!("active")
+    })
+    expect(view.getByText("Disconnected")).toBeTruthy()
+    expect(view.queryByText("Connected")).toBeNull()
+  } finally {
+    view.unmount()
+    events.mockRestore()
+  }
+})
+
 test("pulling the equipment cards reconnects saved devices and keeps the spinner until done", async () => {
   const bridge = nativeSession({
     devices: [
