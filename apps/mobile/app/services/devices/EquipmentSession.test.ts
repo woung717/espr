@@ -5,6 +5,7 @@ import {
   type EquipmentSessionOptions,
   type SavedDevice,
 } from "./EquipmentSession"
+import type { SessionSnapshot } from "./types"
 import { NativePeer } from "../../../test/nativePeer"
 import { exampleExtraction } from "../extraction/exampleExtraction"
 import { ExtractionStorage } from "../extraction/ExtractionStorage"
@@ -79,6 +80,123 @@ test("a transient first connection failure retries without a failed state", asyn
     state: "ready",
   })
   await session.dispose()
+})
+
+test("a saved device attempts five connections in total, keeping the UI unchanged until final failure", async () => {
+  const native = new NativePeer()
+  let opens = 0
+  native.open = async () => {
+    opens += 1
+    throw Object.assign(new Error("connectionFailed"), { code: "connectionFailed" })
+  }
+  const saved: SavedDevice[] = [
+    { id: "machine", name: "Machine", model: "PCM03SMAX", category: "machine", selected: true },
+  ]
+  const session = new EquipmentSession(native, {
+    load: () => saved,
+    save: () => {},
+  })
+  const snapshots: SessionSnapshot[] = []
+  session.addListener((state) => snapshots.push(state))
+  jest.useFakeTimers({ doNotFake: ["performance"] })
+  try {
+    const resuming = session.resume()
+    await jest.advanceTimersByTimeAsync(20000)
+    await resuming
+    expect(opens).toBe(5)
+    const final = await session.getState()
+    expect(final.devices[0]).toMatchObject({
+      registered: true,
+      state: "failed",
+      error: "connectionFailed",
+    })
+    expect(final.error).toBe("connectionFailed")
+    // Only the final failure publishes an error or leaves the connecting state.
+    expect(
+      snapshots
+        .slice(0, -2)
+        .every(
+          (snapshot) =>
+            snapshot.devices[0]?.state === "connecting" &&
+            snapshot.devices[0]?.error === undefined &&
+            snapshot.error === undefined,
+        ),
+    ).toBe(true)
+    expect(snapshots.filter((snapshot) => snapshot.error === "connectionFailed")).toHaveLength(1)
+  } finally {
+    await session.dispose()
+    jest.useRealTimers()
+  }
+})
+
+test("a saved device silently succeeds on the third auto-reconnect attempt", async () => {
+  const native = new NativePeer()
+  const originalOpen = native.open.bind(native)
+  let opens = 0
+  native.open = async (id, bond, token, probe, gatt, options) => {
+    opens += 1
+    if (opens <= 2) throw Object.assign(new Error("connectionFailed"), { code: "connectionFailed" })
+    return originalOpen(id, bond, token, probe, gatt, options)
+  }
+  const saved: SavedDevice[] = [
+    { id: "machine", name: "Machine", model: "PCM03SMAX", category: "machine", selected: true },
+  ]
+  const session = new EquipmentSession(native, {
+    load: () => saved,
+    save: () => {},
+  })
+  const snapshots: SessionSnapshot[] = []
+  session.addListener((state) => snapshots.push(state))
+  jest.useFakeTimers({ doNotFake: ["performance"] })
+  try {
+    const resuming = session.resume()
+    await jest.advanceTimersByTimeAsync(20000)
+    await resuming
+    expect(opens).toBe(3)
+    expect((await session.getState()).devices[0]).toMatchObject({
+      registered: true,
+      state: "ready",
+      error: undefined,
+    })
+    expect(snapshots.every((snapshot) => snapshot.error === undefined)).toBe(true)
+  } finally {
+    await session.dispose()
+    jest.useRealTimers()
+  }
+})
+
+test("link-loss reconnection keeps the visible state unchanged until its third attempt fails", async () => {
+  const { native, session } = setup()
+  native.discover("machine", "machine")
+  await session.register("machine", "PCM03SMAX")
+  const snapshots: SessionSnapshot[] = []
+  session.addListener((state) => snapshots.push(state))
+  native.open = async () => {
+    throw Object.assign(new Error("connectionFailed"), { code: "connectionFailed" })
+  }
+  jest.useFakeTimers({ doNotFake: ["performance"] })
+  try {
+    native.emit({ type: "disconnected", id: "machine", token: native.links.get("machine")! })
+    await jest.advanceTimersByTimeAsync(20000)
+    expect(snapshots.filter((snapshot) => snapshot.error === "connectionFailed")).toHaveLength(1)
+    expect(
+      snapshots
+        .slice(0, -2)
+        .every(
+          (snapshot) =>
+            snapshot.devices[0]?.state === "disconnected" &&
+            snapshot.devices[0]?.error === undefined &&
+            snapshot.error === undefined,
+        ),
+    ).toBe(true)
+    expect((await session.getState()).devices[0]).toMatchObject({
+      state: "failed",
+      error: "connectionFailed",
+    })
+  } finally {
+    await session.dispose()
+    jest.useRealTimers()
+  }
 })
 
 test("a failed telemetry read schedules a reconnect instead of staying disconnected", async () => {

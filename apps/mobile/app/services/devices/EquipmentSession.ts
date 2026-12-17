@@ -177,6 +177,8 @@ export class EquipmentSession implements DeviceSession {
   private readonly reconnecting = new Set<string>()
   private readonly reconnectTimers = new Map<string, ReturnType<typeof setTimeout>>()
   private readonly reconnectAttempts = new Map<string, number>()
+  private readonly reconnectLoop = new Set<string>()
+  private readonly handshakeTokens = new Map<string, string>()
   private cacheDirty = false
   private cacheTimer?: ReturnType<typeof setTimeout>
   private disposed = false
@@ -611,6 +613,7 @@ export class EquipmentSession implements DeviceSession {
         if (timer) this.clock.clearTimeout(timer)
         this.reconnectTimers.delete(selected.id)
         this.reconnectAttempts.delete(selected.id)
+        this.reconnectLoop.delete(selected.id)
         this.backgroundReads.delete(selected.id)
         if (selected.operation && selected.operation !== "idle")
           this.rememberOperation(selected.id, "checkDevice")
@@ -642,13 +645,21 @@ export class EquipmentSession implements DeviceSession {
       if (this.disposed) return
       const selected = this.selectedDevice(category)
       if (!selected || this.manuallyDisconnected.has(selected.id)) continue
-      try {
-        if (selected.state === "ready") await this.refreshBattery(selected.id)
-        else if (["failed", "disconnected"].includes(selected.state))
+      if (selected.state === "ready") {
+        try {
+          await this.refreshBattery(selected.id)
+        } catch {
+          // The failed read keeps its bounded reconnect loop silent until final failure.
+        }
+        continue
+      }
+      if (["failed", "disconnected"].includes(selected.state)) {
+        try {
           await this.selectDevice(selected.id)
-      } catch (error) {
-        this.state.error = sessionErrorCode(error)
-        this.emit()
+        } catch (error) {
+          this.state.error = sessionErrorCode(error)
+          this.emit()
+        }
       }
     }
   }
@@ -660,11 +671,21 @@ export class EquipmentSession implements DeviceSession {
   }
   private reconnectable(id: string) {
     const record = this.device(id)
+    if (
+      !record?.registered ||
+      this.manuallyDisconnected.has(id) ||
+      this.selectedDevice(record.category)?.id !== id
+    )
+      return false
+    if (["failed", "disconnected"].includes(record.state)) return true
+    return ["connecting", "verifying"].includes(record.state) && this.reconnectLoop.has(id)
+  }
+  private autoReconnectTarget(id: string) {
+    const record = this.device(id)
     return (
-      record?.registered &&
+      !!record?.registered &&
       !this.manuallyDisconnected.has(id) &&
-      this.selectedDevice(record.category)?.id === id &&
-      ["failed", "disconnected"].includes(record.state)
+      this.selectedDevice(record.category)?.id === id
     )
   }
   private scheduleReconnect(id: string) {
@@ -696,6 +717,16 @@ export class EquipmentSession implements DeviceSession {
     this.reconnecting.add(id)
     try {
       await this.selectDevice(id)
+    } catch (error) {
+      if ((this.reconnectAttempts.get(id) ?? 0) >= 3) {
+        const reason = sessionErrorCode(error)
+        if (["connecting", "verifying"].includes(this.device(id)?.state ?? ""))
+          this.patch(id, { ...emptyTelemetry, state: "failed", error: reason })
+        this.reconnectLoop.delete(id)
+        this.state.error = reason
+        this.emit()
+      }
+      throw error
     } finally {
       this.reconnecting.delete(id)
       this.scheduleReconnect(id)
@@ -756,8 +787,10 @@ export class EquipmentSession implements DeviceSession {
     return this.connections.get(id)?.token === token && this.device(id) != null
   }
   private connectionLost(id: string, token: string) {
-    this.stopAutomaticOnLinkLoss(id)
     if (!this.currentConnection(id, token)) return
+    // Register owns handshake retries and their final error until its token is cleared.
+    if (this.handshakeTokens.get(id) === token) return
+    this.stopAutomaticOnLinkLoss(id)
     this.persistDisplayCache()
     this.clearLegacyTimer(id)
     this.scaleTimerEdges.delete(id)
@@ -969,6 +1002,7 @@ export class EquipmentSession implements DeviceSession {
       error: undefined,
     })
     this.reconnectAttempts.delete(id)
+    this.reconnectLoop.delete(id)
     const reconnectTimer = this.reconnectTimers.get(id)
     if (reconnectTimer) this.clock.clearTimeout(reconnectTimer)
     this.reconnectTimers.delete(id)
@@ -989,10 +1023,16 @@ export class EquipmentSession implements DeviceSession {
       ? "machine"
       : "scale"
     if (this.categoryHasCommand(category)) throw new SessionFailure("categoryBusy")
+    const retryingSame =
+      this.reconnecting.has(id) ||
+      (this.connections.has(id) &&
+        ["connecting", "pairing", "verifying"].includes(this.device(id)?.state ?? ""))
     if (
       this.state.devices.some(
         (device) =>
-          device.category === category && !["failed", "disconnected"].includes(device.state),
+          device.category === category &&
+          !["failed", "disconnected"].includes(device.state) &&
+          !(retryingSame && device.id === id),
       )
     )
       throw new SessionFailure("categoryBusy")
@@ -1012,8 +1052,10 @@ export class EquipmentSession implements DeviceSession {
       timerRunning: false,
       timerPaused: false,
     }
-    this.state.devices = [...this.state.devices.filter((device) => device.id !== id), record]
-    this.emit()
+    if (!this.reconnecting.has(id)) {
+      this.state.devices = [...this.state.devices.filter((device) => device.id !== id), record]
+      this.emit()
+    }
     try {
       await this.native.stopScan()
       const old = this.connections.get(id)
@@ -1048,8 +1090,9 @@ export class EquipmentSession implements DeviceSession {
             verification,
           )
     const current = () => this.currentConnection(id, token)
+    this.handshakeTokens.set(id, token)
     this.connections.set(id, { token, driver, unsubscribe })
-    this.emit()
+    if (!this.reconnecting.has(id)) this.emit()
     let identified = false
     const onIdentified = () => {
       if (!current()) throw new SessionFailure("deviceUnavailable")
@@ -1066,7 +1109,7 @@ export class EquipmentSession implements DeviceSession {
     const connect = async () => {
       await driver.connect()
       if (!current()) return
-      this.patch(id, { state: "verifying" })
+      if (!this.reconnecting.has(id)) this.patch(id, { state: "verifying" })
       const loading =
         driver instanceof HappyGoDriver
           ? driver.initialize({ detectModel: !expectedModel, syncClock: true, onIdentified })
@@ -1088,40 +1131,82 @@ export class EquipmentSession implements DeviceSession {
     }
     try {
       try {
-        await connect()
+        try {
+          await connect()
+        } catch (error) {
+          const reason = sessionErrorCode(error)
+          if (
+            identified ||
+            this.disposed ||
+            this.reconnecting.has(id) ||
+            !RETRYABLE_CONNECT.has(reason)
+          )
+            throw error
+          await driver.disconnect().catch(() => {})
+          const scheduled = this.reconnectTimers.get(id)
+          if (scheduled) this.clock.clearTimeout(scheduled)
+          this.reconnectTimers.delete(id)
+          this.reconnectAttempts.delete(id)
+          if (!current()) return
+          this.patch(id, { ...emptyTelemetry, state: "connecting", error: undefined })
+          await this.clock.sleep(2000)
+          if (!current()) return
+          await connect()
+        }
+        if (!verification.verified) throw new SessionFailure("modelMismatch")
       } catch (error) {
         const reason = sessionErrorCode(error)
-        if (
-          identified ||
-          this.disposed ||
-          this.reconnecting.has(id) ||
-          !RETRYABLE_CONNECT.has(reason)
-        )
-          throw error
+        const reconnecting = this.reconnecting.has(id)
+        const attempts = this.reconnectAttempts.get(id) ?? 0
+        unsubscribe()
         await driver.disconnect().catch(() => {})
+        if (!current()) return
+        if (reconnecting) {
+          if (!identified && attempts < 3) {
+            // Auto-reconnect attempts leave the visible UI and message unchanged.
+          } else {
+            this.patch(id, {
+              ...emptyTelemetry,
+              state: identified ? "disconnected" : "failed",
+              error: reason,
+            })
+            this.persistDisplayCache()
+            if (!identified) this.reconnectLoop.delete(id)
+          }
+          throw error instanceof SessionFailure ? error : new SessionFailure(reason)
+        }
+        if (
+          !identified &&
+          !this.disposed &&
+          RETRYABLE_CONNECT.has(reason) &&
+          this.autoReconnectTarget(id)
+        ) {
+          // Initial retry is exhausted; hand off to the separate bounded auto-reconnect
+          // loop without changing the visible state or surfacing the error yet.
+          const scheduled = this.reconnectTimers.get(id)
+          if (scheduled) this.clock.clearTimeout(scheduled)
+          this.reconnectTimers.delete(id)
+          this.reconnectAttempts.delete(id)
+          this.state.error = undefined
+          this.reconnectLoop.add(id)
+          this.scheduleReconnect(id)
+          return
+        }
         const scheduled = this.reconnectTimers.get(id)
         if (scheduled) this.clock.clearTimeout(scheduled)
         this.reconnectTimers.delete(id)
         this.reconnectAttempts.delete(id)
-        if (!current()) return
-        this.patch(id, { ...emptyTelemetry, state: "connecting", error: undefined })
-        await this.clock.sleep(2000)
-        if (!current()) return
-        await connect()
+        this.reconnectLoop.delete(id)
+        this.patch(id, {
+          ...emptyTelemetry,
+          state: identified ? "disconnected" : "failed",
+          error: reason,
+        })
+        this.persistDisplayCache()
+        throw error instanceof SessionFailure ? error : new SessionFailure(reason)
       }
-      if (!verification.verified) throw new SessionFailure("modelMismatch")
-    } catch (error) {
-      const reason = sessionErrorCode(error)
-      unsubscribe()
-      await driver.disconnect().catch(() => {})
-      if (!current()) return
-      this.patch(id, {
-        ...emptyTelemetry,
-        state: identified ? "disconnected" : "failed",
-        error: reason,
-      })
-      this.persistDisplayCache()
-      throw error instanceof SessionFailure ? error : new SessionFailure(reason)
+    } finally {
+      if (this.handshakeTokens.get(id) === token) this.handshakeTokens.delete(id)
     }
   }
   private activeOperation() {
@@ -1239,6 +1324,7 @@ export class EquipmentSession implements DeviceSession {
           const timer = this.reconnectTimers.get(id)
           if (timer) this.clock.clearTimeout(timer)
           this.reconnectTimers.delete(id)
+          this.reconnectLoop.delete(id)
           this.clearLegacyTimer(id)
           this.scaleTimerEdges.delete(id)
           const current = this.device(id)
@@ -1352,6 +1438,7 @@ export class EquipmentSession implements DeviceSession {
     connection?.unsubscribe()
     this.connections.delete(id)
     this.backgroundReads.delete(id)
+    this.reconnectLoop.delete(id)
     this.clearLegacyTimer(id)
     this.scaleTimerEdges.delete(id)
     this.patch(id, { ...emptyTelemetry, selected, state: "disconnected", error: undefined })
@@ -1371,6 +1458,7 @@ export class EquipmentSession implements DeviceSession {
     if (timer) this.clock.clearTimeout(timer)
     this.reconnectTimers.delete(id)
     this.reconnectAttempts.delete(id)
+    this.reconnectLoop.delete(id)
     try {
       await this.disconnect(id, !!device.selected)
     } finally {
@@ -1547,6 +1635,8 @@ export class EquipmentSession implements DeviceSession {
     this.disposed = true
     for (const timer of this.reconnectTimers.values()) this.clock.clearTimeout(timer)
     this.reconnectTimers.clear()
+    this.reconnectLoop.clear()
+    this.handshakeTokens.clear()
     this.machineCommands.dispose()
     for (const id of this.legacyTimers.keys()) this.clearLegacyTimer(id)
     this.scaleTimerEdges.clear()
