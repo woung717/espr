@@ -41,6 +41,7 @@ export class NativePeer implements NativeBle {
   reportedMachine = "PCM03SMAX"
   reportedScale = "TES016"
   bookooFirmware = [0x01, 0x36]
+  answerBookooFirmware = true
   emit(event: BleEvent) {
     for (const listener of this.listeners) listener(event)
   }
@@ -181,7 +182,7 @@ export class NativePeer implements NativeBle {
   async write(id: string, _token: string, bytes: number[]) {
     this.written.push(bytes)
     if (bytes[0] === 0x03 && bytes[1] === 0x0a && bytes.length === 6) {
-      if (bytes[2] === 0x0a) {
+      if (bytes[2] === 0x0a && this.answerBookooFirmware) {
         const payload = new Array(17).fill(0)
         payload[0] = this.bookooFirmware[0]
         payload[1] = this.bookooFirmware[1]

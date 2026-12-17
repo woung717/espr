@@ -80,7 +80,8 @@ Command frames are 6 bytes:
 GATT notifications preserve packet boundaries, so each callback carries one
 complete 20-byte notification. Wrong lengths, wrong headers, and bad XOR
 checksums are rejected and reported as error events. The 20-byte notifications
-fit the default ATT MTU 23.
+fit the default ATT MTU 23. Initialization accepts either the `0x0B`
+measurement stream or an Ultra `0x0C` firmware reply as protocol evidence.
 
 ### Notification packet types (`0xFF11`)
 
@@ -122,8 +123,11 @@ fit the default ATT MTU 23.
 ### Commands (`0xFF12`)
 
 The protocols document no command ACK. Mutation commands are confirmed only by
-native GATT write completion (`confirmation: 'transport'`). The firmware query
-(Ultra only) waits for a matching valid `0x0C` reply (`confirmation: 'protocol'`).
+native GATT write completion (`confirmation: 'transport'`). An explicit firmware
+query (Ultra only, firmware release V3.0.4+) waits for a matching valid `0x0C`
+reply (`confirmation: 'protocol'`). Initialization sends the Ultra query only as
+a best-effort probe: its reply is optional, and the first valid `0x0B` measurement
+is the fallback identification evidence.
 
 | Code | Method | Models | Data1 | Data2 | Notes |
 | --- | --- | --- | --- | --- | --- |
@@ -135,7 +139,7 @@ native GATT write completion (`confirmation: 'transport'`). The firmware query
 | `0x06` | `resetTimer()` | both | `00` | `00` | Mini timing-mode when stopped; ignored while running/automatic |
 | `0x07` | `tareAndStartTimer()` | both | `00` | `00` | Firmware-dependent automatic-mode behavior (see profile notes) |
 | `0x08` | `setFlowSmoothing(boolean)` | both | `00`/`01` | `00` | Flag in Data1 per both vendor documents; see the caveat below |
-| `0x0A` | `getFirmwareVersion()` | Ultra only | `00` | `00` | Waits for `0x0C`; protocol confirmation; rejects clearly on Mini |
+| `0x0A` | `getFirmwareVersion()` | Ultra only | `00` | `00` | Waits for `0x0C`; protocol confirmation; rejects clearly on Mini. Firmware release V3.0.4+; initialization's probe is optional and non-fatal |
 | `0x0D` | `setPowderWeight(grams)` | Ultra only | high byte | low byte | Valid 0.1–999.9 g as grams * 10 uint16 BE; rejects clearly on Mini |
 | `0x15` | `requestShutdown()` / `powerOff()` | both | `00` | `00` | Firmware caveats below; terminal write then disconnect |
 | `0x25` | `resetAutoOffCountdown()` | both | `00` | `00` | Firmware caveats below; does not change configured duration |
@@ -237,19 +241,19 @@ driver's model or the constructor throws a mismatch error.
 - `connect()` opens the transport, resets session state, records no stale
   evidence, registers exactly one notification subscription, and emits
   `{ type: 'connection', connected: true }`.
-- **Ultra `initialize()`** sends firmware query `0x0A` and waits for a valid
-  `0x0C` reply with command timeout. Timeout or a malformed `0x0C` candidate
-  invalidates the session. After the verified reply it calls `onIdentified`
-  (if supplied), then marks the driver ready (`{ type: 'ready', ready: true }`).
-- **Mini `initialize()`** sends no command because Mini documents no query or
-  handshake. It waits for the first valid `0x0B` measurement frame within
-  `timeoutMs` as actual protocol evidence. A valid `0x0B` received between
-  `connect()` and `initialize()` is remembered and satisfies initialization
-  immediately. Malformed frames emit error events and never count as evidence;
-  Ultra-only `0x0C`/`0x0D`/`0x0F` frames also do not count. Once evidence is
-  verified it calls `onIdentified`, then marks the driver ready. Timeout (or a
-  session receiving only malformed/non-measurement frames) fails with
-  `CommandTimeoutError` and invalidates the session.
+- **`initialize()`** accepts two protocol evidence forms. Ultra sends a
+  best-effort firmware query (`0x0A`); a matching valid `0x0C` reply populates
+  `firmwareVersion` and satisfies evidence. Both models also satisfy evidence
+  with the first valid `0x0B` measurement frame within `timeoutMs`. A valid
+  evidence frame received between `connect()` and `initialize()` is remembered
+  and satisfies initialization immediately. Malformed frames emit error events
+  and never count as evidence; on Mini, Ultra-only frames are parsed as
+  `unknown` and do not count. Once evidence is verified it calls `onIdentified`,
+  then marks the driver ready (`{ type: 'ready', ready: true }`). If the scale
+  ignores `0x0A`, the probe times out silently without invalidating the session,
+  and any subsequent command supersedes it immediately. Only receiving no
+  usable evidence at all within `timeoutMs` fails with `CommandTimeoutError`
+  and invalidates the session.
 - Measurements may arrive while either model initializes and are published
   normally with monotonic receive timestamps; mutation controls remain gated
   until ready.
@@ -259,21 +263,21 @@ driver's model or the constructor throws a mismatch error.
   or failures from an old session never mutate a new one.
 - Commands are serialized FIFO. Writes respect `minWriteGapMs` (default 100 ms,
   configurable including `0`) and mutations are never replayed automatically.
-  `timeoutMs` defaults to 5000 ms and covers native write completion and
-  firmware-query/measurement-evidence waiting. Timeout or native transport
-  failure invalidates the session; reconnect and initialize rather than
-  replaying commands. `timeoutMs`, `minWriteGapMs`, `clock`, and monotonic `now`
-  are injectable for deterministic tests.
+  `timeoutMs` defaults to 5000 ms and covers native write completion,
+  measurement-evidence waiting, and explicit firmware-query waiting. A timeout
+  or native transport failure invalidates the session, except the optional
+  initialization probe timeout, which is silent and non-fatal; reconnect and
+  initialize rather than replaying commands. `timeoutMs`, `minWriteGapMs`,
+  `clock`, and monotonic `now` are injectable for deterministic tests.
 - Mutations require `isReady` and return `{ command, confirmation: 'transport' }`.
   `getFirmwareVersion()` and `setPowderWeight()` reject clearly on Mini as
   Ultra-only operations; `getFirmwareVersion()` does not require ready on Ultra
-  (it is used during initialization) and returns
-  `{ command, confirmation: 'protocol', response }`.
+  and returns `{ command, confirmation: 'protocol', response }`.
 - `DriverEvent` is a union of `connection`, `ready`, `measurement`, `response`,
   `tx`, and `error`. Malformed notifications emit `error` events without
   corrupting the last measurement or killing a healthy link, except protocol
-  failures such as a malformed firmware response during an active Ultra
-  firmware query, which invalidates the session. Snapshot getters (`sample`,
+  failures such as a malformed firmware response during an active explicit
+  (non-optional) Ultra firmware query, which invalidates the session. Snapshot getters (`sample`,
   `firmwareVersion`) return copies and do not leak mutable internal state.
 
 ## Native transport integration
@@ -310,10 +314,11 @@ npm run build
 Tests use fake transports and injected clocks to cover both models: exact
 command bytes and XOR vectors, Mini command gating and beep ranges, all packet
 types on Ultra, Mini unknown handling of Ultra-only frames, signed/negative
-values, unit flags, battery bounds, malformed frames, Mini initialization
-waiting for first valid `0x0B` evidence including the connect-to-initialize
-race and timeout/malformed-only failure, Ultra firmware initialization
-timeout/mismatch, ready gating, queue pacing, transport-only versus protocol
+values, unit flags, battery bounds, malformed frames, Ultra and Mini
+initialization from `0x0B` measurement evidence or an Ultra `0x0C` reply
+including the connect-to-initialize race and timeout/malformed-only failure,
+optional probe timeout/cancellation, explicit Ultra firmware query timeout and
+reply parsing, ready gating, queue pacing, transport-only versus protocol
 confirmation, disconnect/late-callback isolation, automatic-mode responses,
 discovery classification, and the optional `ble-plx` adapter. They do not
 represent recorded hardware sessions; physical pairing, firmware acceptance,
@@ -357,9 +362,11 @@ in place, and keeps the link connected.
 These documented behaviors depend on firmware release or physical state that
 the BLE protocol does not expose; verify on each model/firmware under test:
 
-- Ultra `getFirmwareVersion()` (`0x0A` -> `0x0C`) initializes and maps the raw
-  high/low bytes as expected; Mini has no query and `initialize()` succeeds
-  only when a valid `0x0B` arrives within `timeoutMs`.
+- Ultra and Mini `initialize()` succeed when a valid `0x0B` arrives within
+  `timeoutMs`, including on Ultra firmware that ignores the best-effort `0x0A`
+  probe. On firmware that answers `0x0A`, an explicit `getFirmwareVersion()`
+  (or the startup probe) returns `0x0C` and maps the raw high/low bytes as
+  expected; Mini has no query.
 - Ultra `0x0C`/`0x0D`/`0x0F` notifications are emitted and parsed correctly;
   Mini emits none of them and they are treated as `unknown`.
 - Ultra `setPowderWeight()` (`0x0D` grams * 10) and the resulting `0x0F` report

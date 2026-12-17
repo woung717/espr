@@ -53,13 +53,14 @@ export interface DriverOptions {
 }
 
 export interface InitializeOptions {
-  /** Called after a verified 0x0C firmware reply and before ready becomes true. */
+  /** Called after verified measurement evidence and before ready becomes true. */
   onIdentified?: () => void | Promise<void>;
 }
 
 interface Pending {
   generation: number;
   expectedType?: number;
+  optionalResponse?: boolean;
   resolve: (response: Response) => void;
   reject: (error: Error) => void;
 }
@@ -370,6 +371,10 @@ export class BookooDriver {
       const response = parseResponse(frame, this.model.id);
       if (response.kind === 'firmwareVersion') {
         this.firmware = { ...response };
+        if (!this.connected || generation !== this.generation) {
+          return;
+        }
+        this.recordEvidence(generation);
       }
       if (response.kind === 'measurement') {
         this.publishMeasurement(response);
@@ -411,6 +416,16 @@ export class BookooDriver {
     }
   }
 
+  /** Drop an outstanding best-effort probe so user commands never wait behind it. */
+  private cancelOptionalPending(): void {
+    const pending = this.pending;
+    if (!pending?.optionalResponse) {
+      return;
+    }
+    this.pending = undefined;
+    pending.reject(new CommandTimeoutError('Optional query superseded'));
+  }
+
   private async waitForGap(generation: number): Promise<void> {
     for (;;) {
       const remaining = this.gapMs - (this.clock.now() - this.lastWrite);
@@ -429,16 +444,24 @@ export class BookooDriver {
   private execute(
     name: string,
     data: Uint8Array,
-    options: { protocolResponseType?: number; requireReady?: boolean } = {},
+    options: {
+      protocolResponseType?: number;
+      requireReady?: boolean;
+      optionalResponse?: boolean;
+    } = {},
   ): Promise<CommandResult> {
     if (options.requireReady !== false) {
       this.requireReady();
     } else if (!this.connected) {
       throw new DisconnectedError('Not connected');
     }
+    this.cancelOptionalPending();
     const generation = this.generation;
     const result = this.tail.then(async () => {
       this.checkSession(generation);
+      if (!options.optionalResponse) {
+        this.cancelOptionalPending();
+      }
       let cancel!: (error: Error) => void;
       const cancelled = new Promise<never>((_, reject) => {
         cancel = reject;
@@ -454,6 +477,7 @@ export class BookooDriver {
       const pending: Pending = {
         generation,
         expectedType: options.protocolResponseType,
+        optionalResponse: options.optionalResponse === true,
         resolve: resolveReply,
         reject: (error) => {
           rejectReply(error);
@@ -465,9 +489,21 @@ export class BookooDriver {
       try {
         await Promise.race([this.waitForGap(generation), cancelled]);
         this.checkSession(generation);
+        if (this.pending !== pending) {
+          throw new CommandTimeoutError(`${name} superseded`);
+        }
         timer = this.clock.setTimeout(() => {
-          if (generation === this.generation) {
-            this.fail(new CommandTimeoutError(`${name} timed out`));
+          if (generation !== this.generation) {
+            return;
+          }
+          const timeout = new CommandTimeoutError(`${name} timed out`);
+          if (options.optionalResponse) {
+            if (this.pending === pending) {
+              this.pending = undefined;
+            }
+            pending.reject(timeout);
+          } else {
+            this.fail(timeout);
           }
         }, this.timeoutMs);
         this.lastWrite = this.clock.now();
@@ -510,13 +546,21 @@ export class BookooDriver {
     return this.execute(name, data);
   }
 
-  /** Sends 0x0A and waits for a matching valid 0x0C response (protocol confirmation). */
-  async getFirmwareVersion(): Promise<CommandResult> {
+  private requestFirmwareVersion(optional: boolean): Promise<CommandResult> {
     this.requireCapability(this.model.supportsFirmwareQuery, 'getFirmwareVersion', '0x0A');
     return this.execute('getFirmwareVersion', commands.getFirmwareVersion(), {
       protocolResponseType: 0x0c,
       requireReady: false,
+      optionalResponse: optional,
     });
+  }
+
+  /**
+   * Sends 0x0A and waits for a matching valid 0x0C response (protocol confirmation).
+   * Ultra only and firmware-gated (release V3.0.4+).
+   */
+  async getFirmwareVersion(): Promise<CommandResult> {
+    return this.requestFirmwareVersion(false);
   }
 
   async initialize(options: InitializeOptions = {}): Promise<void> {
@@ -529,12 +573,14 @@ export class BookooDriver {
     const generation = this.generation;
     try {
       if (this.model.supportsFirmwareQuery) {
-        const result = await this.getFirmwareVersion();
-        this.checkSession(generation);
-        if (result.response?.kind !== 'firmwareVersion') {
-          throw new ProtocolError('Missing firmware version response');
-        }
-      } else if (!this.evidence) {
+        // Best-effort probe: current firmware can reply 0x0C for firmwareVersion.
+        // A scale that ignores 0x0A still identifies from the 0x0B stream, and the
+        // probe's timeout never invalidates the session.
+        void this.requestFirmwareVersion(true).catch(() => {});
+      }
+      // Both models stream 0x0B measurements once notifications are enabled. Accept
+      // either the first valid measurement or a valid Ultra firmware reply as evidence.
+      if (!this.evidence) {
         await this.waitForEvidence(generation);
       }
       this.checkSession(generation);

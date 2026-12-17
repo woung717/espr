@@ -196,17 +196,17 @@ async function ready(
 ) {
   const context = makeDriver(transport, clock, options, model);
   await context.driver.connect();
-  if (model === 'BOOKOO_THEMIS_MINI') {
-    context.transport.push(measurementFrame({ weight: 100 }));
-  }
+  context.transport.push(measurementFrame({ weight: 100 }));
   await context.driver.initialize();
+  await turn();
   context.transport.writes = [];
   return context;
 }
 
-test('connect, firmware initialization, identity milestone and ready gating', async () => {
+test('connect, measurement initialization, identity milestone and ready gating', async () => {
   const transport = new FakeTransport();
   const clock = new ManualClock();
+  transport.autoFirmware = false;
   const driver = new BookooDriver(transport, { timeoutMs: 100, minWriteGapMs: 0, clock });
   transport.clock = clock;
   const events: DriverEvent[] = [];
@@ -229,35 +229,30 @@ test('connect, firmware initialization, identity milestone and ready gating', as
   const initialization = driver.initialize({
     onIdentified: async () => {
       assert.equal(driver.isReady, false);
-      assert.deepEqual(
-        transport.writes.map((write) => [...write.data]),
-        [[0x03, 0x0a, 0x0a, 0x00, 0x00, 0x03]],
-      );
+      // The best-effort firmware probe is sent, but its reply is not required.
+      assert.ok(driver.sample);
       identified.resolve();
       await gate.promise;
       assert.equal(driver.isReady, false);
     },
   });
+  transport.push(measurementFrame({ weight: 100 }));
   await identified.promise;
   assert.equal(driver.isReady, false);
   await assert.rejects(driver.initialize(), /Initialization in progress/);
   await assert.rejects(driver.tare(), /initialize/);
-  assert.equal(transport.writes.length, 1);
   gate.resolve();
   await initialization;
+  await turn();
   assert.equal(driver.isReady, true);
   assert.ok(events.some((event) => event.type === 'ready' && event.ready));
-  assert.ok(events.some((event) => event.type === 'tx' && event.command === 'getFirmwareVersion'));
-  assert.ok(
-    events.some((event) => event.type === 'response' && event.response.kind === 'firmwareVersion'),
+  assert.equal(driver.firmwareVersion, undefined);
+  assert.deepEqual(
+    transport.writes.map((write) => [...write.data]),
+    [[0x03, 0x0a, 0x0a, 0x00, 0x00, 0x03]],
   );
-  assert.deepEqual(driver.firmwareVersion, {
-    kind: 'firmwareVersion',
-    versionRaw: 0x0400,
-    versionHigh: 0x04,
-    versionLow: 0x00,
-  });
 
+  transport.autoFirmware = true;
   transport.writes = [];
   const firmware = await driver.getFirmwareVersion();
   assert.equal(firmware.confirmation, 'protocol');
@@ -267,6 +262,90 @@ test('connect, firmware initialization, identity milestone and ready gating', as
     transport.writes.map((write) => [...write.data]),
     [[0x03, 0x0a, 0x0a, 0x00, 0x00, 0x03]],
   );
+  assert.equal(driver.firmwareVersion?.versionRaw, 0x0400);
+  await driver.disconnect();
+});
+
+test('Ultra initialization accepts a firmware reply when the scale supports it', async () => {
+  const transport = new FakeTransport();
+  const clock = new ManualClock();
+  transport.clock = clock;
+  const driver = new BookooDriver(transport, { timeoutMs: 100, minWriteGapMs: 0, clock });
+  let identified = false;
+  await driver.connect();
+  await driver.initialize({
+    onIdentified: () => {
+      identified = true;
+      assert.equal(driver.isReady, false);
+    },
+  });
+  assert.equal(identified, true);
+  assert.equal(driver.isReady, true);
+  assert.equal(driver.firmwareVersion?.versionRaw, 0x0400);
+  assert.equal(driver.sample, undefined);
+  assert.deepEqual(
+    transport.writes.map((write) => [...write.data]),
+    [[0x03, 0x0a, 0x0a, 0x00, 0x00, 0x03]],
+  );
+  await driver.disconnect();
+});
+
+test('optional firmware probe times out silently without invalidating the link', async () => {
+  const clock = new ManualClock();
+  const transport = new FakeTransport();
+  transport.clock = clock;
+  transport.autoFirmware = false;
+  const driver = new BookooDriver(transport, { timeoutMs: 100, minWriteGapMs: 0, clock });
+  const events: DriverEvent[] = [];
+  driver.onEvent((event) => events.push(event));
+  await driver.connect();
+  const initialization = driver.initialize();
+  transport.push(measurementFrame({ weight: 500 }));
+  await initialization;
+  await turn();
+  assert.equal(driver.isReady, true);
+  assert.equal(transport.writes.length, 1);
+  assert.equal(transport.writes[0].data[2], 0x0a);
+  assert.equal(driver.firmwareVersion, undefined);
+
+  await clock.advance(100);
+  assert.equal(driver.isConnected, true);
+  assert.equal(driver.isReady, true);
+  assert.equal(events.filter((event) => event.type === 'error').length, 0);
+
+  transport.writes = [];
+  const tare = await driver.tare();
+  assert.equal(tare.command, 'tare');
+  assert.deepEqual(
+    transport.writes.map((write) => write.data[2]),
+    [0x01],
+  );
+  await driver.disconnect();
+});
+
+test('a queued command cancels a pending optional firmware probe immediately', async () => {
+  const clock = new ManualClock();
+  const transport = new FakeTransport();
+  transport.clock = clock;
+  transport.autoFirmware = false;
+  const driver = new BookooDriver(transport, { timeoutMs: 100, minWriteGapMs: 0, clock });
+  await driver.connect();
+  const initialization = driver.initialize();
+  transport.push(measurementFrame({ weight: 500 }));
+  await initialization;
+  await turn();
+  assert.equal(transport.writes.length, 1);
+  assert.equal(transport.writes[0].data[2], 0x0a);
+
+  transport.writes = [];
+  const tare = await driver.tare();
+  assert.equal(tare.command, 'tare');
+  assert.deepEqual(
+    transport.writes.map((write) => write.data[2]),
+    [0x01],
+  );
+  await clock.advance(100);
+  assert.equal(driver.isConnected, true);
   await driver.disconnect();
 });
 
@@ -274,7 +353,7 @@ test('early measurements publish during initialization while controls stay gated
   const transport = new FakeTransport();
   const clock = new ManualClock();
   transport.clock = clock;
-  transport.onWrite = () => {};
+  transport.autoFirmware = false;
   const driver = new BookooDriver(transport, { timeoutMs: 100, minWriteGapMs: 0, clock });
   const events: DriverEvent[] = [];
   driver.onEvent((event) => events.push(event));
@@ -283,6 +362,8 @@ test('early measurements publish during initialization while controls stay gated
   await turn();
   assert.equal(transport.writes.length, 1);
   assert.deepEqual([...transport.writes[0].data], [0x03, 0x0a, 0x0a, 0x00, 0x00, 0x03]);
+  assert.equal(driver.isReady, false);
+  await assert.rejects(driver.tare(), /initialize/);
 
   transport.push(measurementFrame({ weight: 1234, flow: 45, timer: 2500 }));
   assert.equal(driver.sample?.weightGrams, 12.34);
@@ -290,73 +371,39 @@ test('early measurements publish during initialization while controls stay gated
   assert.equal(driver.sample?.measurement.timerMilliseconds, 2500);
   assert.ok(events.some((event) => event.type === 'measurement'));
   assert.equal(driver.isReady, false);
-  await assert.rejects(driver.tare(), /initialize/);
-  assert.equal(transport.writes.length, 1);
 
-  transport.push(encodeFrame(0x0c, [0x04, 0x01]));
   await initialization;
   assert.equal(driver.isReady, true);
   assert.equal(driver.sample?.weightGrams, 12.34);
-  assert.equal(driver.firmwareVersion?.versionRaw, 0x0401);
   await driver.disconnect();
 });
 
-test('firmware timeout and malformed reply invalidate the session without replay', async () => {
-  const timeoutClock = new ManualClock();
-  const timeoutTransport = new FakeTransport();
-  timeoutTransport.clock = timeoutClock;
-  timeoutTransport.autoFirmware = false;
-  const timeoutDriver = new BookooDriver(timeoutTransport, {
+test('measurement evidence timeout invalidates the session without replay', async () => {
+  const clock = new ManualClock();
+  const transport = new FakeTransport();
+  transport.clock = clock;
+  transport.autoFirmware = false;
+  const driver = new BookooDriver(transport, {
     timeoutMs: 25,
     minWriteGapMs: 0,
-    clock: timeoutClock,
+    clock,
   });
-  const timeoutEvents: DriverEvent[] = [];
-  timeoutDriver.onEvent((event) => timeoutEvents.push(event));
-  await timeoutDriver.connect();
-  const timedOut = timeoutDriver.initialize();
-  const timeoutRejection = assert.rejects(timedOut, CommandTimeoutError);
-  await timeoutClock.advance(25);
-  await timeoutRejection;
-  assert.equal(timeoutDriver.isConnected, false);
-  assert.equal(timeoutDriver.isReady, false);
-  assert.equal(timeoutTransport.writes.length, 1);
+  const events: DriverEvent[] = [];
+  driver.onEvent((event) => events.push(event));
+  await driver.connect();
+  const timedOut = driver.initialize();
+  const rejection = assert.rejects(timedOut, CommandTimeoutError);
+  await clock.advance(25);
+  await rejection;
+  assert.equal(driver.isConnected, false);
+  assert.equal(driver.isReady, false);
+  assert.equal(transport.writes.length, 1);
+  assert.equal(transport.writes[0].data[2], 0x0a);
   assert.ok(
-    timeoutEvents.some(
-      (event) => event.type === 'error' && event.error instanceof CommandTimeoutError,
-    ),
+    events.some((event) => event.type === 'error' && event.error instanceof CommandTimeoutError),
   );
-  assert.ok(timeoutEvents.some((event) => event.type === 'connection' && !event.connected));
-  assert.ok(timeoutTransport.closeCount >= 1);
-
-  const malformedClock = new ManualClock();
-  const malformedTransport = new FakeTransport();
-  malformedTransport.clock = malformedClock;
-  malformedTransport.autoFirmware = false;
-  malformedTransport.onWrite = () => {
-    const bad = encodeFrame(0x0c, [0x04, 0x00]);
-    bad[19] ^= 1;
-    malformedTransport.push(bad);
-  };
-  const malformedDriver = new BookooDriver(malformedTransport, {
-    timeoutMs: 1000,
-    minWriteGapMs: 0,
-    clock: malformedClock,
-  });
-  const malformedEvents: DriverEvent[] = [];
-  malformedDriver.onEvent((event) => malformedEvents.push(event));
-  await malformedDriver.connect();
-  await assert.rejects(
-    malformedDriver.initialize(),
-    (error: unknown) => error instanceof ProtocolError && error.reason === 'checksumMismatch',
-  );
-  assert.equal(malformedDriver.isConnected, false);
-  assert.equal(malformedDriver.isReady, false);
-  assert.equal(malformedTransport.writes.length, 1);
-  assert.ok(
-    malformedEvents.some((event) => event.type === 'error' && event.error instanceof ProtocolError),
-  );
-  assert.ok(malformedTransport.closeCount >= 1);
+  assert.ok(events.some((event) => event.type === 'connection' && !event.connected));
+  assert.ok(transport.closeCount >= 1);
 });
 
 test('malformed notifications emit errors without corrupting measurements or killing the link', async () => {
@@ -396,11 +443,11 @@ test('malformed notifications emit errors without corrupting measurements or kil
   await driver.disconnect();
 });
 
-test('malformed non-firmware notifications do not abort a pending firmware query', async () => {
+test('malformed notifications do not satisfy initialization evidence', async () => {
   const transport = new FakeTransport();
   const clock = new ManualClock();
   transport.clock = clock;
-  transport.onWrite = () => {};
+  transport.autoFirmware = false;
   const driver = new BookooDriver(transport, { timeoutMs: 100, minWriteGapMs: 0, clock });
   const events: DriverEvent[] = [];
   driver.onEvent((event) => events.push(event));
@@ -411,10 +458,14 @@ test('malformed non-firmware notifications do not abort a pending firmware query
   bad[19] ^= 1;
   transport.push(bad);
   assert.equal(driver.isConnected, true);
-  assert.ok(events.some((event) => event.type === 'error'));
-  transport.push(encodeFrame(0x0c, [0x04, 0x00]));
+  assert.equal(driver.isReady, false);
+  assert.ok(events.some((event) => event.type === 'error' && event.error instanceof ProtocolError));
+  transport.push(measurementFrame({ weight: 1234 }));
   await initialization;
   assert.equal(driver.isReady, true);
+  assert.equal(driver.sample?.weightGrams, 12.34);
+  assert.equal(transport.writes.length, 1);
+  assert.equal(transport.writes[0].data[2], 0x0a);
   await driver.disconnect();
 });
 
@@ -425,7 +476,7 @@ test('measurement timestamps stay monotonic and snapshots do not leak internals'
   });
   const events: DriverEvent[] = [];
   driver.onEvent((event) => events.push(event));
-  assert.equal(driver.sample, undefined);
+  assert.equal(driver.sample?.weightGrams, 1);
 
   transport.push(measurementFrame({ weight: 1234, flow: 45 }));
   const sample = driver.sample;
@@ -554,7 +605,9 @@ test('requestShutdown is a terminal transport-confirmed write and requires ready
   });
   await secondDriver.connect();
   await assert.rejects(secondDriver.requestShutdown(), /initialize/);
-  await secondDriver.initialize();
+  const secondInitialization = secondDriver.initialize();
+  secondTransport.push(measurementFrame({ weight: 0 }));
+  await secondInitialization;
   const poweredOff = await secondDriver.powerOff();
   assert.equal(poweredOff.confirmation, 'transport');
   assert.deepEqual(
@@ -600,12 +653,11 @@ test('invalid arguments reject with RangeError or TypeError before any write', a
 test('command queue is FIFO, paces writes with default 100 ms gap, and supports gap 0', async () => {
   const clock = new ManualClock();
   const transport = new FakeTransport();
-  transport.clock = clock;
-  const driver = new BookooDriver(transport, { timeoutMs: 1000, clock });
-  await driver.connect();
-  await driver.initialize();
+  const { driver } = await ready(transport, clock, { timeoutMs: 1000, minWriteGapMs: 100 });
+  await clock.advance(100);
+  await driver.tare();
   assert.equal(transport.writes.length, 1);
-  assert.equal(transport.writes[0].time, 0);
+  assert.equal(transport.writes[0].time, 100);
   transport.writes = [];
 
   const pending = driver.tare();
@@ -614,7 +666,7 @@ test('command queue is FIFO, paces writes with default 100 ms gap, and supports 
   await clock.advance(1);
   await pending;
   assert.equal(transport.writes.length, 1);
-  assert.equal(transport.writes[0].time, 100);
+  assert.equal(transport.writes[0].time, 200);
 
   transport.writes = [];
   const queued = Promise.all([driver.tare(), driver.startTimer(), driver.resetTimer()]);
@@ -630,7 +682,7 @@ test('command queue is FIFO, paces writes with default 100 ms gap, and supports 
   );
   assert.deepEqual(
     transport.writes.map((write) => write.time),
-    [200, 300, 400],
+    [300, 400, 500],
   );
   assert.ok(transport.writes[1].time - transport.writes[0].time >= 100);
   assert.ok(transport.writes[2].time - transport.writes[1].time >= 100);
@@ -732,7 +784,9 @@ test('disconnect rejects active and queued work and late callbacks cannot mutate
 
   transport.onWrite = undefined;
   await driver.connect();
-  await driver.initialize();
+  const reinitialization = driver.initialize();
+  transport.push(measurementFrame({ weight: 0 }));
+  await reinitialization;
   transport.writes = [];
   const events: DriverEvent[] = [];
   driver.onEvent((event) => events.push(event));
@@ -740,7 +794,8 @@ test('disconnect rejects active and queued work and late callbacks cannot mutate
   old.onError(new Error('stale transport failure'));
   assert.equal(driver.isConnected, true);
   assert.equal(driver.isReady, true);
-  assert.equal(driver.sample, undefined);
+  assert.equal(driver.sample?.weightGrams, 0);
+  assert.equal(driver.sample?.generation, 3);
   assert.equal(events.filter((event) => event.type === 'measurement').length, 0);
   assert.equal(events.filter((event) => event.type === 'error').length, 0);
   transport.push(measurementFrame({ weight: 1000 }));

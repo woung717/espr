@@ -2717,7 +2717,8 @@ test("BOOKOO Themis Ultra registers over its GATT profile, streams weight/flow/t
       },
       options: { mtu: 247, settleMs: 0 },
     })
-    expect(native.written).toContainEqual([0x03, 0x0a, 0x0a, 0x00, 0x00, 0x03])
+    // Registration accepts the best-effort Ultra firmware probe and the 0x0B stream.
+    expect(native.written).toEqual([[0x03, 0x0a, 0x0a, 0x00, 0x00, 0x03]])
     expect(native.pairingProbes).toEqual([])
     expect(store.save).toHaveBeenCalled()
     expect((await session.getState()).devices[0]).toMatchObject({
@@ -2765,7 +2766,46 @@ test("BOOKOO Themis Ultra registers over its GATT profile, streams weight/flow/t
   }
 })
 
-test("BOOKOO Themis Mini uses first measurement evidence without sending an Ultra firmware query", async () => {
+test("BOOKOO Themis Ultra registers from measurement evidence when its firmware query is unanswered", async () => {
+  const { native, store, session } = setup()
+  const wait = (ms = 10) => new Promise((resolve) => setTimeout(resolve, ms))
+  native.answerBookooFirmware = false
+  native.emit({
+    type: "discovery",
+    id: "bookoo",
+    name: "BOOKOO_SC_U 955927",
+    rssi: -40,
+    services: ["00000ffe-0000-1000-8000-00805f9b34fb"],
+  })
+  try {
+    await session.selectDevice("bookoo")
+    await wait()
+    expect(native.written).toContainEqual([0x03, 0x0a, 0x0a, 0x00, 0x00, 0x03])
+    expect(store.save).toHaveBeenCalled()
+    expect((await session.getState()).devices[0]).toMatchObject({
+      registered: true,
+      model: "BOOKOO_THEMIS_ULTRA",
+      category: "scale",
+      state: "ready",
+    })
+    native.bookooMeasurement("bookoo", {
+      weightGrams: 12.3,
+      flowGramsPerSecond: 0,
+      battery: 66,
+    })
+    await wait()
+    expect((await session.getState()).devices[0]).toMatchObject({
+      weightGrams: 12.3,
+      battery: 66,
+    })
+    await session.scaleAction("bookoo", "tare")
+    expect(native.written.at(-1)).toEqual([0x03, 0x0a, 0x01, 0x00, 0x00, 0x08])
+  } finally {
+    await session.dispose()
+  }
+})
+
+test("BOOKOO Themis Mini registers from first measurement evidence without sending commands", async () => {
   const { native, session } = setup()
   native.emit({
     type: "discovery",
