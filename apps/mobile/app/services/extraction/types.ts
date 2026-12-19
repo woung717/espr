@@ -11,6 +11,7 @@ export type ExtractionPhase =
 export type ExtractionReason =
   | "preflightFailed"
   | "tareFailed"
+  | "initializationFailed"
   | "target"
   | "manual"
   | "machineStopped"
@@ -25,10 +26,47 @@ export type ExtractionReason =
   | "storageFailed"
   | "interrupted"
 export interface PredictionModel {
-  version: 6 | 7 | 8 | 9
+  version: 6 | 7 | 8 | 9 | 10
   coefficients: number[]
   covariance: number[][]
   learnedShots: number
+}
+export interface ExtractionConditioning {
+  mode: "passthrough" | "stabilized" | "unknown"
+  source: "idle" | "fallback" | "pending"
+  fallback: boolean
+  locked: boolean
+  idleMetrics?: {
+    sampleCount: number
+    spanMs: number
+    medianIntervalMs: number
+    intervalJitterMs: number
+    gridAlignedCount: number
+    gridMisalignedCount: number
+    alignmentRatio: number
+    maxGridResidualGrams: number
+    minWeightGrams: number
+    maxWeightGrams: number
+    spanGrams: number
+    medianWeightGrams: number
+    madGrams: number
+    stateChanges: number
+    stateChangesPerSecond: number
+    reversalCount: number
+    maxRunLength: number
+  } | null
+  parameters?: {
+    medianWindow: number
+    hysteresisGrams: number
+    confirmationSamples: number
+  } | null
+  flow?: {
+    windowMs: number
+    medianIntervalMs: number | null
+    toleranceMs: number | null
+    availableCount: number
+    missingCount: number
+  }
 }
 export interface PredictionLatency {
   machineStartRttMs?: number
@@ -52,6 +90,8 @@ export interface ExtractionSample {
   weightGrams: number
   reportedFlow: number | null
   controlFlow: number | null
+  /** Canonical DOT-equivalent flow. Absent on historical records (legacy flow fallback). */
+  canonicalFlow?: number | null
   predictedFinalGrams: number | null
 }
 export interface ExtractionEvent {
@@ -147,12 +187,17 @@ export interface ExtractionSummary extends Omit<
   timingSource?: "brewCommand" | "temperatureTarget"
   weightGrams: number
   controlFlow: number | null
+  /** Canonical DOT-equivalent flow for schema-10 records; old records lack this field. */
+  canonicalFlow?: number | null
+  canonicalFlowMean?: number | null
+  conditioning?: ExtractionConditioning
   predictedFinalGrams: number | null
   finalGrams?: number
   errorGrams?: number
   stopConfirmed: boolean
   stopWeightGrams?: number
   stopFlow?: number
+  stopCanonicalFlow?: number | null
   stopElapsedMs?: number
   model: PredictionModel
   modelKey: string

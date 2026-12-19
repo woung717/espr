@@ -1,5 +1,5 @@
 import { StyleSheet } from "react-native"
-import { render } from "@testing-library/react-native"
+import { render, within } from "@testing-library/react-native"
 import { SafeAreaInsetsContext } from "react-native-safe-area-context"
 
 import { exampleExtraction } from "@/services/extraction/exampleExtraction"
@@ -26,14 +26,14 @@ function sample(temperatureC: number): ExtractionSample {
   }
 }
 
-function show(shot: ExtractionSummary, samples: ExtractionSample[]) {
+function show(shot: ExtractionSummary, samples: ExtractionSample[], active = true) {
   return render(
     <SafeAreaInsetsContext.Provider value={{ top: 0, bottom: 0, left: 0, right: 0 }}>
       <ThemeProvider>
         <ExtractionResultSheet
           shot={shot}
           samples={samples}
-          active
+          active={active}
           korean={false}
           session={null}
           requesting={false}
@@ -46,7 +46,7 @@ function show(shot: ExtractionSummary, samples: ExtractionSample[]) {
   )
 }
 
-test("heating shows the measured temperature and the target temperature", () => {
+test("heating shows the measured temperature and the extraction temperature", () => {
   const view = show(
     {
       ...baseShot,
@@ -59,7 +59,7 @@ test("heating shows the measured temperature and the target temperature", () => 
     [sample(78)],
   )
   expect(view.getByText("Temperature")).toBeTruthy()
-  expect(view.getByText("Target temperature")).toBeTruthy()
+  expect(view.getByText("Extraction temperature")).toBeTruthy()
   expect(view.getByTestId("automatic-temperature")).toHaveTextContent("78 °C")
   expect(view.getByTestId("automatic-target-temperature")).toHaveTextContent("93 °C")
   expect(StyleSheet.flatten(view.getByTestId("automatic-temperature").props.style).fontSize).toBe(
@@ -84,7 +84,7 @@ test("heating falls back to the shot context before the first sample arrives", (
   expect(view.getByTestId("automatic-target-temperature")).toHaveTextContent("93 °C")
 })
 
-test("extraction keeps yield, time and flow with a smaller temperature row", () => {
+test("extraction progress shows the live machine temperature before yield", () => {
   const view = show(
     {
       ...baseShot,
@@ -92,17 +92,47 @@ test("extraction keeps yield, time and flow with a smaller temperature row", () 
       mode: "hotExtraction",
       phase: "extracting",
       durationMs: 0,
+      machineContext: { targetTemperatureC: 93, temperatureC: 75 },
+    },
+    [sample(75), sample(91)],
+  )
+  const metrics = view.getByTestId("automatic-metrics")
+  expect(within(metrics).getByTestId("automatic-yield")).toHaveTextContent("36.0 g")
+  expect(within(metrics).getByTestId("automatic-flow")).toBeTruthy()
+  expect(within(metrics).getByText("Temperature")).toBeTruthy()
+  expect(within(metrics).getByTestId("automatic-temperature")).toHaveTextContent("91 °C")
+  expect(within(metrics).queryByText("Extraction temperature")).toBeNull()
+  expect(
+    within(metrics)
+      .getAllByText(/^(Temperature|Yield|Flow|Time)$/)
+      .map((node) => node.props.children),
+  ).toEqual(["Temperature", "Yield", "Flow", "Time"])
+  expect(view.queryByTestId("automatic-target-temperature")).toBeNull()
+  expect(StyleSheet.flatten(view.getByTestId("automatic-temperature").props.style).fontSize).toBe(
+    24,
+  )
+})
+
+test("completed result shows the configured extraction temperature without measured temperature", () => {
+  const view = show(
+    {
+      ...baseShot,
+      id: "completed-shot",
+      mode: "hotExtraction",
+      phase: "completed",
+      durationMs: 0,
       machineContext: { targetTemperatureC: 93, temperatureC: 91 },
     },
     [sample(91)],
+    false,
   )
-  expect(view.getByTestId("automatic-yield")).toHaveTextContent("36.0 g")
-  expect(view.getByTestId("automatic-flow")).toBeTruthy()
-  expect(view.getByTestId("automatic-temperature")).toHaveTextContent("91 °C")
+  expect(view.queryByTestId("automatic-temperature")).toBeNull()
+  expect(view.queryByText("Temperature")).toBeNull()
+  expect(view.getByText("Extraction temperature")).toBeTruthy()
   expect(view.getByTestId("automatic-target-temperature")).toHaveTextContent("93 °C")
-  expect(StyleSheet.flatten(view.getByTestId("automatic-temperature").props.style).fontSize).toBe(
-    14,
-  )
+  expect(
+    StyleSheet.flatten(view.getByTestId("automatic-target-temperature").props.style).fontSize,
+  ).toBe(24)
 })
 
 test("brew-only extraction does not show temperature metrics", () => {
@@ -119,4 +149,5 @@ test("brew-only extraction does not show temperature metrics", () => {
   )
   expect(view.getByTestId("automatic-yield")).toBeTruthy()
   expect(view.queryByTestId("automatic-temperature")).toBeNull()
+  expect(view.queryByTestId("automatic-target-temperature")).toBeNull()
 })

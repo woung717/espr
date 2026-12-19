@@ -40,19 +40,26 @@ npm run test:rust                # Protocol, state machine, numerical parity reg
 
 ## Numerical implementation
 
-The current thirteen-feature schema-9 RLS update uses ndarray 0.17, without an external BLAS
-dependency. Schema 9 keeps the intercept, recent and mean flow, outflow duration, yield, dose,
-pre-infusion time/wait, target temperature, pressure setting, control-flow trend, control-flow/mean
-ratio and measured temperature. Measurement latency, availability flags and the near-constant
-diagnostics stay in the raw records but are not model inputs. Recent flow is the one-second mean of
-scale-reported flow, falling back to the regression control flow when a scale does not report it.
-The prior is a 10.3 g intercept with variance 1.0; recent flow starts at zero with variance 4.0
-after `flow / 3` normalization, and other variance is 0.2. The update uses observation-noise
-regularization 0.1, forgetting factor 0.99, an innovation bound of ±8 g and the existing covariance
-normalization. Initial models, prediction, incremental learning and full rebuilds all use the same
-thirteen coordinates. Schema-6 and schema-7 records replay by projecting their frozen features;
-schema-8 records recover the three restored coordinates from accepted samples. Stored older-schema
-models reset to the new prior because the coordinate set changed. Existing history is not rewritten.
+The current thirteen-feature schema-10 RLS update uses ndarray 0.17, without an external BLAS
+dependency. Schema 10 keeps the intercept, recent canonical-flow mean, mean outflow, outflow
+duration, conditioned yield, dose, pre-infusion time/wait, target temperature, pressure setting,
+canonical-flow trend, canonical-flow/mean ratio and measured temperature. Measurement latency,
+availability flags and near-constant diagnostics stay in raw records but are not model inputs.
+All flow-derived inputs use canonical flow: `max(0, conditioned_weight(t) -
+conditioned_weight(nearest_t-1s)) / 1s` on an integer deci-gram/0.1 g/s grid. Devices supply idle
+stream observations to a common classifier and bounded adaptive conditioner (passthrough or
+median-of-3..7 with hysteresis `<0.05 g` and at most two confirmation samples); raw weights and
+device-reported flow remain in raw samples/packets and legacy fields for diagnostics and old-history
+display. The default schema-10 model is a deterministic replay of 33 eligible archived DOT shots
+from the neutral prior (10.3 g intercept, variance 1.0; recent-flow variance 4.0; other variance
+0.2), retrained for the 3-second zero-flow hold with fixed-seed late-tail simulation labels for
+records shorter than 3 seconds of terminal zero flow; provenance hashes are in `math.rs`. The update uses observation-noise regularization 0.1,
+forgetting factor 0.99, an innovation bound of ±8 g and the existing covariance normalization.
+Initial models, prediction, incremental learning and full rebuilds all use the same thirteen
+coordinates. Schema-6..9 records replay non-flow coordinates and reconstruct canonical-flow
+features from accepted weight samples; schema-6..9 stored models reset to the schema-10 seed.
+Existing history files are never rewritten. See
+[ADR 0005](../../../docs/adr/0005-unified-weight-conditioning-and-canonical-flow.md).
 The following implementation comparison used the former 32-feature schema. Both candidate
 implementations used the same regularization, forgetting factor, innovation bound and covariance
 normalization. The benchmark included conversion to/from the existing persisted Vec schema.
@@ -67,12 +74,11 @@ Only ndarray remains a production dependency. Android debug module/app builds pa
 default ABIs, and the packaged Kotlin/JNI/Rust entry point was called successfully on the connected
 Android device without actuating equipment. The temporary device harness was removed as well.
 
-The migration fixture retains the former TypeScript feature values for the thirteen retained
-coordinates. Schema-9 features, prediction and learning expectations were independently regenerated
-with NumPy. Retained features, coefficients and covariance entries are checked at 1e-10 tolerance.
-Migration tests cover schema-6/schema-7/schema-8 feature projection, reported-flow replay,
-schema-8 recovered trend/ratio/temperature, old-catalog reset and full rebuilding without rewriting
-old records. The duplicate TypeScript controller, math, onset detection, model
+The migration fixture retains feature values for the thirteen retained coordinates. Schema-10
+features, prediction and learning expectations were independently regenerated with NumPy.
+Retained features, coefficients and covariance entries are checked at 1e-10 tolerance. Migration
+tests cover schema-6..9 feature projection, canonical-flow replay, schema-8 recovered
+trend/ratio/temperature, old-catalog reset and full rebuilding without rewriting old records. The duplicate TypeScript controller, math, onset detection, model
 initialization/validation and RTT collector were removed. Rust is the sole implementation; TS
 retains the UI adapter, device-context mapping and legacy reads. Library context:
 [nalgebra fixed-size storage](https://www.nalgebra.rs/docs/user_guide/vectors_and_matrices/) and
@@ -98,8 +104,13 @@ those operations occur. Failed or timed-out preflight queries abort before tare/
 five-sample sets and their medians are retained in `summary.preflightRtt`. OLD_DOUBLE, BOOKOO and
 Felicita have no scale query command: their scale RTT remains unavailable while machine preflight
 and automatic tare still run. BOOKOO and Felicita tares are confirmed by GATT write completion plus
-a fresh within-tolerance weight; BOOKOO frames also supply reported flow, while Felicita falls back
-to regression control flow. The learned model is committed in the
+a fresh within-tolerance weight; BOOKOO reported flow and Felicita regression flow stay diagnostic,
+while decisions and model features use the common canonical flow. After tare, a fresh pre-start
+weight magnitude or change of at least 1 g retries tare silently within the shared three-retry
+limit, then faults with `initializationFailed` if it persists (or Start was already transmitted);
+in-flight pre-tare frames and a pending pre-start query use the same retry path without sending
+Start. The learned
+model is committed in the
 same atomic record as its training label. Only completed, stop-confirmed shots with at least
 five seconds between extraction start and stop are archived automatically. Live snapshots remain
 in memory; failures with samples can be saved explicitly above the graph. These manually saved

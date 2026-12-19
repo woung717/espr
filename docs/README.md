@@ -10,6 +10,12 @@
 - [Schema-7 decision](adr/0001-causal-extraction-feature-schema.md): unavailable stop-response features and compatible migration.
 - [Seeded initial model](adr/0004-seed-initial-model-from-release-catalog.md): release learned-catalog initial coefficients, covariance, and learned-shot count for schema 9.
 
+## Extraction conditioning and canonical flow
+
+- [Unified weight conditioning and canonical flow (ADR 0005)](adr/0005-unified-weight-conditioning-and-canonical-flow.md): accepted decisions for one DOT-equivalent flow definition, adaptive weight conditioning, schema-10 migration, and validation.
+- [Three-second settling and extended seed (ADR 0006)](adr/0006-three-second-settling-and-extended-seed.md): 3 s zero-flow completion window and simulated 3 s labels for existing seed records.
+- [Extraction flow conditioning and canonical flow (design)](implementation/extraction-flow-conditioning.md): implementation-level data model, conditioner, flow rules, migration, and test plan for schema 10.
+
 ## Product plans and research
 
 - [Product specification](specs/mobile-app.md) and [design](specs/mobile-app-design.md) retain requirements and discussion for unfinished capabilities.

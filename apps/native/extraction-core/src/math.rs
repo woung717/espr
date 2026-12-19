@@ -1,11 +1,10 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-/// Schema 9 keeps the coordinates that have a plausible independent effect and restores three
-/// interpretable trajectory terms: control-flow trend, control-flow/mean ratio and measured
-/// temperature. Measurement latency, availability flags and near-constant diagnostics stay in the
-/// raw records but are not model inputs.
+/// Schema 10 keeps the thirteen coordinates with a plausible independent effect and moves every
+/// flow-derived coordinate to canonical DOT-equivalent flow. Measurement latency, availability
+/// flags and near-constant diagnostics stay in the raw records but are not model inputs.
 pub const N: usize = 13;
-pub const MODEL_VERSION: u32 = 9;
+pub const MODEL_VERSION: u32 = 10;
 pub const FLOW_INDEX: usize = 1;
 const SCHEMA8_N: usize = 10;
 const SCHEMA7_N: usize = 30;
@@ -20,12 +19,12 @@ const SCHEMA6_RETAINED: [usize; SCHEMA7_N] = [
 // control-flow/mean ratio and measured temperature.
 const SCHEMA7_RETAINED: [usize; N] = [0, 1, 3, 5, 6, 10, 21, 22, 23, 25, 2, 9, 24];
 
-/// Project frozen historical decision features onto schema 9 without recomputing them from later
-/// observations. Schema 8 lacks the three restored coordinates; [`project_features_at`] fills them
-/// from the accepted samples when replaying a full record.
+/// Project frozen historical decision features onto the thirteen schema-10 coordinates without
+/// recomputing them from later observations. Schema 6-9 flow features are recomputed from the
+/// replayed accepted samples by [`project_features_at`].
 pub fn project_features(version: u32, features: &[f64]) -> Option<Vec<f64>> {
     let size = match version {
-        MODEL_VERSION => N,
+        MODEL_VERSION | 9 => N,
         8 => SCHEMA8_N,
         7 => SCHEMA7_N,
         6 => SCHEMA6_N,
@@ -35,7 +34,7 @@ pub fn project_features(version: u32, features: &[f64]) -> Option<Vec<f64>> {
         return None;
     }
     Some(match version {
-        MODEL_VERSION => features.to_vec(),
+        MODEL_VERSION | 9 => features.to_vec(),
         8 => {
             let mut projected = vec![0.0; N];
             projected[..SCHEMA8_N].copy_from_slice(features);
@@ -49,23 +48,54 @@ pub fn project_features(version: u32, features: &[f64]) -> Option<Vec<f64>> {
     })
 }
 
-/// Trend of control flow over at least one second. The stored schema-7 trend used the same
-/// definition; schema-8 records recover it here.
-pub fn control_flow_trend(samples: &[Sample], t: f64, current: f64) -> Option<f64> {
+/// Trend of canonical flow over at least one second.
+pub fn canonical_flow_trend(samples: &[Sample], t: f64, current: f64) -> Option<f64> {
     let old = samples
         .iter()
         .rev()
-        .find(|sample| t - sample.elapsed_ms >= 1000.0 && sample.control_flow.is_some())?;
+        .find(|sample| t - sample.elapsed_ms >= 1000.0 && sample.canonical_flow.is_some())?;
     let seconds = (t - old.elapsed_ms) / 1000.0;
-    (seconds > 0.0).then_some((current - old.control_flow?) / seconds)
+    (seconds > 0.0).then_some((current - old.canonical_flow?) / seconds)
 }
 
-fn current_control_flow(samples: &[Sample], t: f64) -> Option<f64> {
+fn current_canonical_flow(samples: &[Sample], t: f64) -> Option<f64> {
     samples
         .iter()
         .rev()
-        .find(|sample| sample.elapsed_ms <= t && sample.control_flow.is_some())
-        .and_then(|sample| sample.control_flow)
+        .find(|sample| {
+            sample.elapsed_ms <= t
+                && sample
+                    .canonical_flow
+                    .is_some_and(|value| value.is_finite() && value >= 0.0)
+        })
+        .and_then(|sample| sample.canonical_flow)
+}
+
+/// One-second mean of canonical flow. Missing samples are omitted; if too few samples cover the
+/// window the feature falls back to zero through the caller's missing-value policy.
+pub fn canonical_flow_mean(samples: &[Sample], t: f64, current: Option<f64>) -> Option<f64> {
+    let mut sum = 0.0;
+    let mut count = 0usize;
+    let mut earliest = t;
+    for sample in samples {
+        if sample.elapsed_ms > t || t - sample.elapsed_ms > 1000.0 {
+            continue;
+        }
+        if let Some(value) = sample
+            .canonical_flow
+            .filter(|value| value.is_finite() && *value >= 0.0)
+        {
+            sum += value;
+            count += 1;
+            earliest = earliest.min(sample.elapsed_ms);
+        }
+    }
+    if let Some(value) = current.filter(|value| value.is_finite() && *value >= 0.0) {
+        sum += value;
+        count += 1;
+        earliest = earliest.min(t);
+    }
+    (count >= 3 && t - earliest >= 500.0).then_some(sum / count as f64)
 }
 
 fn sample_temperature(samples: &[Sample], t: f64) -> Option<f64> {
@@ -76,9 +106,9 @@ fn sample_temperature(samples: &[Sample], t: f64) -> Option<f64> {
         .find_map(|sample| sample.machine_context["temperatureC"].as_f64())
 }
 
-/// Project frozen features for a replayed record. Schema 7 and 6 records did not store the
-/// one-second reported-flow mean, and schema 8 records omitted the restored trajectory terms, so
-/// both are recomputed from accepted samples at the decision time.
+/// Project frozen features for a replayed record. Schema 6-9 records recompute all flow-derived
+/// coordinates from accepted samples carrying replayed `canonical_flow` values at the decision
+/// time. Schema 8 additionally recovers measured temperature from sample machine context.
 pub fn project_features_at(
     version: u32,
     features: &[f64],
@@ -89,27 +119,26 @@ pub fn project_features_at(
     if version == MODEL_VERSION {
         return Some(projected);
     }
-    let control = if version == 8 {
-        current_control_flow(samples, t)
+    let current = current_canonical_flow(samples, t);
+    projected[FLOW_INDEX] = canonical_flow_mean(samples, t, None)
+        .map(|flow| (flow / 3.0).clamp(-3.0, 3.0))
+        .unwrap_or(0.0);
+    projected[10] = current
+        .and_then(|flow| canonical_flow_trend(samples, t, flow))
+        .map(|trend| (trend / 3.0).clamp(-3.0, 3.0))
+        .unwrap_or(0.0);
+    let mean = projected[2] * 3.0;
+    projected[11] = if mean > 0.1 {
+        current
+            .map(|flow| (flow / mean - 1.0).clamp(-3.0, 3.0))
+            .unwrap_or(0.0)
     } else {
-        features.get(1).map(|value| value * 3.0)
+        0.0
     };
-    if let Some(flow) = reported_flow_mean(samples, t, None) {
-        projected[FLOW_INDEX] = (flow / 3.0).clamp(-3.0, 3.0);
-    }
-    if version == 8 {
-        if let Some(control) = control {
-            if let Some(trend) = control_flow_trend(samples, t, control) {
-                projected[10] = (trend / 3.0).clamp(-3.0, 3.0);
-            }
-            let mean = projected[2] * 3.0;
-            if mean > 0.1 {
-                projected[11] = (control / mean - 1.0).clamp(-3.0, 3.0);
-            }
-        }
-        if let Some(temperature) = sample_temperature(samples, t) {
-            projected[12] = (temperature / 100.0).clamp(-3.0, 3.0);
-        }
+    if version == 8
+        && let Some(temperature) = sample_temperature(samples, t)
+    {
+        projected[12] = (temperature / 100.0).clamp(-3.0, 3.0);
     }
     Some(projected)
 }
@@ -149,222 +178,231 @@ const FORGETTING: f64 = 0.99;
 /// not truncate the learning signal at the observed residual scale.
 const INNOVATION_LIMIT_GRAMS: f64 = 8.0;
 const RESIDUAL_LIMIT_GRAMS: f64 = 15.0;
-/// Initial schema-9 model seeded from the learned catalog in the release app (33 shots).
-/// Fresh installs, empty catalogs, and corrupt/incompatible stored models start from these exact
-/// coefficients and covariance instead of the former hand-built intercept prior.
+/// Initial schema-10 seed generated offline by replaying the 33 eligible archived DOT shots from
+/// the neutral prior (10.3 g intercept, covariance diagonal 0.2 with intercept variance 1.0 and
+/// recent canonical-flow variance 4.0). Labels were retrained for the 3 s zero-flow hold: each
+/// existing terminal zero-flow window was extended to 3 s by a fixed-seed simulation of the
+/// observed late-tail drip distribution (exponential hazard fitted to stable-zero runs starting in
+/// the final 15% of the post-stop tail, with empirical drip increments) and averaged over 200,000
+/// simulations. Eligible IDs are ordered chronologically with ID tie-break (IDs SHA-256
+/// `cd8dd4010d7c090be800f9422416a30140f3d154b4f33d2422f84a70a5e1ea5f`; archived record payloads
+/// SHA-256 `85e320154fe15c878b4cb685c76a3ebf29d40528b2abb057a78b8e1a983bc843`; extended label
+/// payload SHA-256 `496028eb9a5621df9821a27025ab67bdd98d3e040ce3bdf572ac7a257dda0c2e`). Fresh
+/// installs, empty catalogs and incompatible schema-6..9 models reset to this seed.
 const INITIAL_COEFFICIENTS: [f64; N] = [
-    5.574728824353627,
-    8.547142480489295,
-    -1.2901419410496895,
-    1.8397655527077368,
-    -1.088618366202303,
-    -1.63074211165024,
-    0.09161723624727224,
-    0.5296670068917277,
-    -0.783212932133295,
-    -0.10238597079854224,
-    -1.081445145930159,
-    2.2127006649549283,
-    -0.7737312427953811,
+    5.751230243382964,
+    8.241206867692702,
+    -1.2227956373527313,
+    1.8343842906527703,
+    -1.0638533835388486,
+    -1.5587290517428527,
+    0.03479182475356091,
+    0.5107644645564566,
+    -0.7878537414827336,
+    -0.18440959213306476,
+    -0.6098599195630567,
+    2.7225249049160336,
+    -0.7952674593155029,
 ];
 const INITIAL_COVARIANCE: [[f64; N]; N] = [
     [
-        0.7007123630575787,
-        -0.12734924189802957,
-        -0.02807289707135116,
-        -0.11148378884087304,
-        -0.1084467967794552,
-        -0.1407905017052919,
-        0.007620871062773525,
-        -0.0004530792257425704,
-        -0.12705842953983332,
-        -0.08358292386194445,
-        -0.005554640906647461,
-        0.022688684329638345,
-        -0.12390210139874816,
+        0.7036832738806642,
+        -0.1371476709631948,
+        -0.025563794504237247,
+        -0.11299951461479227,
+        -0.10723584765851917,
+        -0.1396447880916526,
+        0.0064549095835251934,
+        -0.0019190760523922288,
+        -0.12644072288307048,
+        -0.08368823738049237,
+        0.0025868650339921986,
+        0.03414903254208926,
+        -0.12344824230233829,
     ],
     [
-        -0.12734924189802932,
-        0.3334822153191482,
-        -0.18289266905568047,
-        0.1174793890394002,
-        0.024467000882356864,
-        -0.020290507652966708,
-        -0.009496814003505103,
-        0.012569432039784865,
-        -0.02290628092934569,
-        -0.005851602319616986,
-        0.02064425542722326,
-        -0.07333436581153491,
-        -0.02775435733741524,
+        -0.1371476709631949,
+        0.36412475992684545,
+        -0.19165217025329329,
+        0.12356937862282989,
+        0.022004540492903787,
+        -0.02363463114279925,
+        -0.006184851178166132,
+        0.016769966180592365,
+        -0.024892246485697773,
+        -0.006172598155745916,
+        -0.002399264797562235,
+        -0.1039986354737978,
+        -0.02938339120022654,
     ],
     [
-        -0.028072897071351164,
-        -0.18289266905568047,
-        0.23056927501265803,
-        0.011437933143872024,
-        -0.010225162751086031,
-        -0.014495970255077774,
-        0.01071436095900258,
-        0.01098745719435172,
-        -0.0020543938100680216,
-        0.006874024069452126,
-        -0.01652146148836443,
-        0.030142671670542,
-        -0.0010824766019938274,
+        -0.02556379450423725,
+        -0.19165217025329329,
+        0.23166326781158872,
+        0.009993803252268032,
+        -0.009643028566200983,
+        -0.013751257554403862,
+        0.009304432427510162,
+        0.009315058456476854,
+        -0.0013803711578405434,
+        0.008136064916157792,
+        0.0008187620716061447,
+        0.039664298359059554,
+        -0.00045523332969338434,
     ],
     [
-        -0.11148378884087304,
-        0.1174793890394002,
-        0.011437933143872024,
-        0.16745598568160808,
-        -0.02341306595260122,
-        -0.01826782609423724,
-        -0.0017858516596787025,
-        -0.005551604504451096,
-        -0.019209622586906425,
-        -0.00297272055281609,
-        0.0055212573073548255,
-        0.003647195736490637,
-        -0.01538091811172252,
+        -0.11299951461479227,
+        0.12356937862282989,
+        0.009993803252268034,
+        0.16776510859947913,
+        -0.024186001147385942,
+        -0.018606694341327425,
+        -0.0012796268378393583,
+        -0.005279275158725333,
+        -0.019670338347346147,
+        -0.0034177523981890243,
+        5.569807031550633e-05,
+        -0.005107098314149516,
+        -0.01584520359163915,
     ],
     [
-        -0.1084467967794552,
-        0.02446700088235688,
-        -0.01022516275108604,
-        -0.02341306595260122,
-        0.24413554597669643,
-        -0.027868583662946565,
-        0.002704894967400087,
-        0.002218925343395969,
-        -0.020031841516463054,
-        -0.005149212403957147,
-        -0.008638890226960837,
-        0.017295246636126964,
-        -0.020239336452249485,
+        -0.10723584765851912,
+        0.022004540492903815,
+        -0.009643028566200983,
+        -0.024186001147385935,
+        0.24380766508726606,
+        -0.02755161709199882,
+        0.0024325744047898144,
+        0.0015918823421106143,
+        -0.019964968443914346,
+        -0.005072136681951934,
+        -0.000277221015330404,
+        0.01784453948315237,
+        -0.02019320229663998,
     ],
     [
-        -0.1407905017052919,
-        -0.020290507652966708,
-        -0.014495970255077774,
-        -0.01826782609423724,
-        -0.02786858366294656,
-        0.2429598241864696,
-        0.001468901411894361,
-        -0.001929267407103149,
-        -0.025259011387057245,
-        -0.006463443144074908,
-        -0.005347647799643775,
-        0.009323246112112538,
-        -0.025081422034263216,
+        -0.1396447880916526,
+        -0.023634631142799224,
+        -0.01375125755440386,
+        -0.018606694341327425,
+        -0.02755161709199882,
+        0.24335314706400127,
+        0.0010909652061340325,
+        -0.0023983968074532402,
+        -0.02510745249450795,
+        -0.0065667572863087696,
+        0.00020801094907787178,
+        0.013412130660469307,
+        -0.024987625492196134,
     ],
     [
-        0.00762087106277352,
-        -0.009496814003505103,
-        0.01071436095900258,
-        -0.0017858516596787025,
-        0.002704894967400085,
-        0.0014689014118943614,
-        0.09628059209287013,
-        -0.07492573560917816,
-        -0.002763145156493241,
-        -0.021139241228948936,
-        0.0009522083313254096,
-        -0.0017492542566875042,
-        -0.0005174988379199211,
+        0.0064549095835251934,
+        -0.006184851178166132,
+        0.009304432427510162,
+        -0.001279626837839359,
+        0.002432574404789814,
+        0.0010909652061340325,
+        0.09649533884415915,
+        -0.07510129329951797,
+        -0.0029233761896182648,
+        -0.020797627096892733,
+        0.0041644765383577935,
+        -0.006085808704431292,
+        -0.0006322209991513979,
     ],
     [
-        -0.0004530792257425704,
-        0.01256943203978486,
-        0.01098745719435172,
-        -0.005551604504451096,
-        0.002218925343395969,
-        -0.0019292674071031471,
-        -0.07492573560917816,
-        0.13410496416083836,
-        -0.0027600490338068593,
-        -0.02763880221927848,
-        -0.00106893448824825,
-        0.0027225132239130675,
-        -0.0034075409136757454,
+        -0.0019190760523922286,
+        0.01676996618059236,
+        0.009315058456476854,
+        -0.00527927515872533,
+        0.0015918823421106148,
+        -0.0023983968074532385,
+        -0.07510129329951795,
+        0.13510339667700708,
+        -0.0028899798667152365,
+        -0.026843063569762203,
+        -0.01177972016821254,
+        -0.0005202499577965084,
+        -0.003473726841510602,
     ],
     [
-        -0.12705842953983337,
-        -0.022906280929345747,
-        -0.00205439381006802,
-        -0.019209622586906415,
-        -0.020031841516463054,
-        -0.025259011387057245,
-        -0.0027631451564932396,
-        -0.0027600490338068593,
-        0.2540180166288616,
-        -0.016282767993887125,
-        -0.0011708110915411268,
-        0.0022426646582095547,
-        -0.02406263179847278,
+        -0.12644072288307048,
+        -0.024892246485697732,
+        -0.0013803711578405417,
+        -0.019670338347346144,
+        -0.019964968443914346,
+        -0.025107452494507954,
+        -0.0029233761896182643,
+        -0.0028899798667152365,
+        0.2541698462030362,
+        -0.016147111845636632,
+        -0.0007277516022732058,
+        0.004022671392620158,
+        -0.02390792611110434,
     ],
     [
-        -0.08358292386194445,
-        -0.005851602319616989,
-        0.0068740240694521275,
-        -0.00297272055281609,
-        -0.005149212403957147,
-        -0.00646344314407491,
-        -0.02113924122894893,
-        -0.02763880221927848,
-        -0.016282767993887125,
-        0.16994664458648,
-        0.011112723402664887,
-        -0.018119301734055255,
-        -0.016459410009411077,
+        -0.08368823738049237,
+        -0.006172598155745916,
+        0.008136064916157794,
+        -0.003417752398189019,
+        -0.005072136681951934,
+        -0.0065667572863087696,
+        -0.020797627096892736,
+        -0.026843063569762203,
+        -0.016147111845636632,
+        0.16981078592820184,
+        -0.0027482229010272127,
+        -0.018058840433694226,
+        -0.016269571410581826,
     ],
     [
-        -0.0055546409066474555,
-        0.02064425542722326,
-        -0.01652146148836443,
-        0.005521257307354827,
-        -0.008638890226960834,
-        -0.005347647799643775,
-        0.00095220833132541,
-        -0.0010689344882482512,
-        -0.001170811091541126,
-        0.011112723402664887,
-        0.13892818721566194,
-        -0.03421146502358208,
-        0.000207693884809347,
+        0.0025868650339921947,
+        -0.002399264797562227,
+        0.0008187620716061483,
+        5.569807031550151e-05,
+        -0.000277221015330404,
+        0.00020801094907787346,
+        0.0041644765383577935,
+        -0.011779720168212535,
+        -0.0007277516022732046,
+        -0.002748222901027214,
+        0.14606375594589935,
+        -0.030274522018402,
+        -0.000653236149932435,
     ],
     [
-        0.022688684329638345,
-        -0.07333436581153491,
-        0.030142671670542,
-        0.00364719573649064,
-        0.017295246636126967,
-        0.009323246112112538,
-        -0.001749254256687505,
-        0.0027225132239130675,
-        0.0022426646582095534,
-        -0.018119301734055248,
-        -0.03421146502358208,
-        0.13331816838261587,
-        0.00027285021202025584,
+        0.03414903254208926,
+        -0.10399863547379777,
+        0.039664298359059554,
+        -0.005107098314149516,
+        0.017844539483152365,
+        0.013412130660469307,
+        -0.006085808704431292,
+        -0.0005202499577965087,
+        0.004022671392620159,
+        -0.018058840433694226,
+        -0.030274522018401986,
+        0.16053032357295727,
+        0.0015667720394075082,
     ],
     [
-        -0.12390210139874816,
-        -0.02775435733741527,
-        -0.0010824766019938278,
-        -0.01538091811172252,
-        -0.020239336452249485,
-        -0.025081422034263216,
-        -0.0005174988379199211,
-        -0.003407540913675745,
-        -0.02406263179847278,
-        -0.016459410009411077,
-        0.000207693884809346,
-        0.0002728502120202567,
-        0.25424869959765944,
+        -0.12344824230233828,
+        -0.02938339120022654,
+        -0.0004552333296933845,
+        -0.015845203591639153,
+        -0.02019320229663998,
+        -0.02498762549219612,
+        -0.0006322209991513984,
+        -0.003473726841510602,
+        -0.02390792611110434,
+        -0.016269571410581826,
+        -0.0006532361499324348,
+        0.001566772039407508,
+        0.25441810734870335,
     ],
 ];
 const INITIAL_LEARNED_SHOTS: u64 = 33;
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Model {
@@ -462,6 +500,8 @@ pub struct Sample {
     pub weight_grams: f64,
     pub reported_flow: Option<f64>,
     pub control_flow: Option<f64>,
+    #[serde(default)]
+    pub canonical_flow: Option<f64>,
     pub predicted_final_grams: Option<f64>,
     #[serde(default)]
     pub latency: Value,
@@ -530,8 +570,7 @@ pub fn features(
     samples: &[Sample],
     t: f64,
     w: f64,
-    flow: f64,
-    control_flow: Option<f64>,
+    canonical_flow: Option<f64>,
     dose: f64,
     settings: (&Value, &Value),
 ) -> Vec<f64> {
@@ -546,19 +585,23 @@ pub fn features(
     let mean = start
         .map(|s| (w - s.1).max(0.0) / (duration / 1000.0).max(1.0))
         .unwrap_or(0.0);
-    let control = control_flow.unwrap_or(0.0);
-    let trend = control_flow
-        .and_then(|value| control_flow_trend(samples, t, value))
+    let flow = canonical_flow
+        .filter(|value| value.is_finite() && *value >= 0.0)
         .unwrap_or(0.0);
-    let ratio = if control_flow.is_some() && mean > 0.1 {
-        control / mean - 1.0
+    let recent_mean = canonical_flow_mean(samples, t, canonical_flow).unwrap_or(0.0);
+    let trend = canonical_flow
+        .filter(|value| value.is_finite() && *value >= 0.0)
+        .and_then(|value| canonical_flow_trend(samples, t, value))
+        .unwrap_or(0.0);
+    let ratio = if canonical_flow.is_some() && mean > 0.1 {
+        flow / mean - 1.0
     } else {
         0.0
     };
     let c = |v: f64| v.clamp(-3.0, 3.0);
     vec![
         1.0,
-        c(flow / 3.0),
+        c(recent_mean / 3.0),
         c(mean / 3.0),
         c(duration / 30000.0),
         c(w / 40.0),

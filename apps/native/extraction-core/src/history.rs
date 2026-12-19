@@ -1,3 +1,4 @@
+use crate::conditioning::{ConditioningMode, StabilizedParams, replay_samples};
 use crate::math::{Model, Sample, project_features, project_features_at};
 use serde_json::{Value, json};
 use std::{
@@ -44,8 +45,7 @@ fn native_records(directory: &Path) -> Result<Vec<Value>, String> {
             continue;
         }
         let bytes = fs::read(&path).map_err(|_| "storageFailed")?;
-        let record: Value =
-            serde_json::from_slice(&bytes).map_err(|_| "storageFailed")?;
+        let record: Value = serde_json::from_slice(&bytes).map_err(|_| "storageFailed")?;
         if !record["summary"]["id"].is_string() {
             return Err("storageFailed".into());
         }
@@ -133,6 +133,7 @@ fn record_samples(record: &Value) -> Vec<Sample> {
                         weight_grams: sample["weightGrams"].as_f64().unwrap_or(0.0),
                         reported_flow: sample["reportedFlow"].as_f64(),
                         control_flow: sample["controlFlow"].as_f64(),
+                        canonical_flow: sample["canonicalFlow"].as_f64(),
                         predicted_final_grams: sample["predictedFinalGrams"].as_f64(),
                         latency: sample["latency"].clone(),
                         machine_context: sample["machineContext"].clone(),
@@ -190,7 +191,24 @@ fn training_example_with(summary: &Value, samples: &[Sample]) -> Option<(Vec<f64
         let decision_time = summary["stopElapsedMs"]
             .as_f64()
             .or_else(|| summary["durationMs"].as_f64())?;
-        project_features_at(version, &features, samples, decision_time)?
+        if version < 10 {
+            let mode =
+                ConditioningMode::fallback_for_model(summary["scaleModel"].as_str().unwrap_or(""));
+            let replay = replay_samples(
+                samples,
+                mode,
+                StabilizedParams::default(),
+                summary["extractionStartedAtMs"].as_f64(),
+                decision_time,
+            );
+            if replay.is_empty() {
+                project_features_at(version, &features, samples, decision_time)?
+            } else {
+                project_features_at(version, &features, &replay, decision_time)?
+            }
+        } else {
+            project_features_at(version, &features, samples, decision_time)?
+        }
     };
     Some((features, residual))
 }

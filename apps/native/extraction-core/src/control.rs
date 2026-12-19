@@ -1,4 +1,8 @@
 use crate::{
+    conditioning::{
+        self, CanonicalFlowTracker, Conditioner, ConditioningDecision, ConditioningMode,
+        IdleClassifier, StabilizedParams,
+    },
     math::{self, Model, Sample},
     protocol::{self, Decoder, Frame},
 };
@@ -7,6 +11,7 @@ use std::collections::VecDeque;
 const SHOT_LIMIT_MS: f64 = 300_000.0;
 const POST_STOP_LIMIT_MS: f64 = 120_000.0;
 const MAX_TARE_RETRIES: u8 = 3;
+const ZERO_FLOW_HOLD_MS: f64 = 3000.0;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum ScaleKind {
     Legacy,
@@ -87,6 +92,16 @@ pub struct Control {
     stop_unconfirmed: bool,
     tare_completed_at: Option<f64>,
     tare_retries: u8,
+    post_tare_check: bool,
+    post_tare_previous: Option<f64>,
+    retry_tare_after_pending: bool,
+    start_transmitted: bool,
+    idle_classifier: IdleClassifier,
+    conditioning_decision: Option<ConditioningDecision>,
+    conditioner: Conditioner,
+    flow_tracker: Option<CanonicalFlowTracker>,
+    canonical_flow_available: u64,
+    canonical_flow_missing: u64,
     machine_probes: Vec<f64>,
     scale_probes: Vec<f64>,
     machine_idle_streak: u8,
@@ -106,7 +121,15 @@ pub struct Control {
     dirty: bool,
 }
 impl Control {
-    pub fn new(mut config: Value, now: f64) -> Result<Self, String> {
+    #[cfg(test)]
+    pub fn new(config: Value, now: f64) -> Result<Self, String> {
+        Self::new_with_conditioning(config, now, None)
+    }
+    pub(crate) fn new_with_conditioning(
+        mut config: Value,
+        now: f64,
+        cached_conditioning: Option<ConditioningDecision>,
+    ) -> Result<Self, String> {
         let target = math::num(&config, "targetGrams");
         let dose = math::num(&config, "doseGrams");
         if !(1.0..=200.0).contains(&target) || !(1.0..=40.0).contains(&dose) || !now.is_finite() {
@@ -171,6 +194,10 @@ impl Control {
         });
         summary["weightGrams"] = json!(0);
         summary["controlFlow"] = Value::Null;
+        summary["canonicalFlow"] = Value::Null;
+        summary["canonicalFlowMean"] = Value::Null;
+        summary["stopCanonicalFlow"] = Value::Null;
+        summary["conditioning"] = conditioning::decision_diagnostics(None, None);
         summary["predictedFinalGrams"] = Value::Null;
         summary["stopConfirmed"] = json!(false);
         summary["learningApplied"] = json!(false);
@@ -181,8 +208,15 @@ impl Control {
         } else {
             json!({})
         };
+        let fallback_mode =
+            ConditioningMode::fallback_for_model(config["scaleModel"].as_str().unwrap_or(""));
+        let sensor: String = config["sensor"].as_str().unwrap_or("total").into();
+        let mut idle_classifier = IdleClassifier::new(fallback_mode);
+        if let Some(decision) = cached_conditioning {
+            idle_classifier.set_decision(decision);
+        }
         let mut c = Self {
-            sensor: config["sensor"].as_str().unwrap_or("total").into(),
+            sensor,
             config,
             summary,
             model,
@@ -216,6 +250,16 @@ impl Control {
             stop_unconfirmed: false,
             tare_completed_at: None,
             tare_retries: 0,
+            post_tare_check: false,
+            post_tare_previous: None,
+            retry_tare_after_pending: false,
+            start_transmitted: false,
+            idle_classifier,
+            conditioning_decision: None,
+            conditioner: Conditioner::new(fallback_mode, StabilizedParams::default()),
+            flow_tracker: None,
+            canonical_flow_available: 0,
+            canonical_flow_missing: 0,
             machine_probes: vec![],
             scale_probes: vec![],
             machine_idle_streak: 0,
@@ -235,7 +279,113 @@ impl Control {
         };
         c.event("rttMeasurementStarted");
         c.query(Kind::MachineProbe);
+        c.update_conditioning_summary();
         Ok(c)
+    }
+    pub(crate) fn classified_conditioning_decision(&self) -> Option<ConditioningDecision> {
+        self.idle_classifier
+            .decision()
+            .filter(|decision| decision.source == "idle")
+            .cloned()
+    }
+    fn fallback_mode(&self) -> ConditioningMode {
+        match self.scale_kind {
+            ScaleKind::Bookoo => ConditioningMode::Stabilized,
+            ScaleKind::Legacy | ScaleKind::BlackMirror | ScaleKind::Felicita => {
+                ConditioningMode::Passthrough
+            }
+        }
+    }
+    fn update_conditioning_summary(&mut self) {
+        let observed = self.idle_classifier.observed_metrics();
+        let decision = self
+            .conditioning_decision
+            .as_ref()
+            .or_else(|| self.idle_classifier.decision());
+        let mut diagnostics = conditioning::decision_diagnostics(decision, observed.as_ref());
+        diagnostics["locked"] = json!(self.conditioning_decision.is_some());
+        let (median_interval_ms, tolerance_ms) = self
+            .flow_tracker
+            .as_ref()
+            .map(|tracker| (tracker.median_interval_ms(), tracker.tolerance_ms()))
+            .unwrap_or((None, None));
+        diagnostics["flow"] = json!({
+            "windowMs": conditioning::FLOW_WINDOW_MS,
+            "medianIntervalMs": median_interval_ms,
+            "toleranceMs": tolerance_ms,
+            "availableCount": self.canonical_flow_available,
+            "missingCount": self.canonical_flow_missing,
+        });
+        self.summary["conditioning"] = diagnostics;
+    }
+    fn observe_idle_weight(&mut self, weight: f64, received: f64) {
+        if self.summary["extractionStartedAtMs"].is_number()
+            || !matches!(
+                self.phase(),
+                "measuring" | "preparing" | "starting" | "heating"
+            )
+            || !weight.is_finite()
+            || self.now - received > 1500.0
+            || received > self.now + 50.0
+        {
+            return;
+        }
+        self.idle_classifier.observe(received - self.origin, weight);
+        self.update_conditioning_summary();
+    }
+    fn check_post_tare_weight(&mut self, weight: f64) -> bool {
+        if !self.post_tare_check {
+            return true;
+        }
+        let changed = weight.abs() >= 1.0
+            || self
+                .post_tare_previous
+                .is_some_and(|previous| (weight - previous).abs() >= 1.0);
+        if changed {
+            self.retry_after_weight_change();
+            return false;
+        }
+        self.post_tare_previous = Some(weight);
+        true
+    }
+    fn retry_after_weight_change(&mut self) {
+        let retryable = !self.start_transmitted
+            && matches!(self.phase(), "preparing" | "starting")
+            && self.tare_retries < MAX_TARE_RETRIES;
+        if !retryable {
+            self.fault("initializationFailed");
+            return;
+        }
+        self.queue.clear();
+        self.post_tare_check = false;
+        self.post_tare_previous = None;
+        self.tare_completed_at = None;
+        self.tare_retries += 1;
+        self.event("initializationRetry");
+        if self
+            .pending
+            .as_ref()
+            .is_some_and(|p| p.role == "machine" && p.kind == Kind::BeforeStart)
+        {
+            // Keep the in-flight pre-start query owned until it finishes, then tare again without
+            // enqueueing the machine Start command.
+            self.retry_tare_after_pending = true;
+            return;
+        }
+        self.pending = None;
+        self.set_phase("preparing");
+        self.not_before = self.not_before.max(self.now + 100.0);
+        self.request_tare();
+    }
+    fn reset_conditioning_for_scale_change(&mut self) {
+        let fallback = self.fallback_mode();
+        self.idle_classifier = IdleClassifier::new(fallback);
+        if self.summary["extractionStartedAtMs"].is_null() {
+            self.conditioning_decision = None;
+            self.conditioner = Conditioner::new(fallback, StabilizedParams::default());
+            self.flow_tracker = None;
+        }
+        self.update_conditioning_summary();
     }
     fn begin_tare(&mut self) {
         // The stop RTT is unknown until this shot stops; query RTTs are distinct features.
@@ -261,6 +411,8 @@ impl Control {
     }
     fn request_tare(&mut self) {
         self.tare_completed_at = None;
+        self.post_tare_check = false;
+        self.post_tare_previous = None;
         self.event("tareRequested");
         let bytes = match self.scale_kind {
             ScaleKind::Legacy => vec![0],
@@ -322,6 +474,16 @@ impl Control {
         self.brew_sample_start = self.samples.len();
         self.machine_idle_streak = 0;
         self.machine_running_seen = false;
+        self.post_tare_check = false;
+        self.post_tare_previous = None;
+        self.retry_tare_after_pending = false;
+        let decision = self.idle_classifier.effective_decision();
+        self.conditioner = Conditioner::new(decision.mode, decision.params.unwrap_or_default());
+        self.flow_tracker = Some(CanonicalFlowTracker::new(received - self.origin));
+        self.canonical_flow_available = 0;
+        self.canonical_flow_missing = 0;
+        self.conditioning_decision = Some(decision);
+        self.update_conditioning_summary();
     }
     fn observe_heating(&mut self, data: &[u8], received: f64) {
         if self.phase() != "heating" || self.stop_latched || data.len() < 6 || data[5] != 0 {
@@ -372,6 +534,7 @@ impl Control {
             }
             return;
         }
+        self.retry_tare_after_pending = false;
         self.stop_latched = true;
         self.stop_attempts = 0;
         self.summary["reason"] = json!(reason);
@@ -388,6 +551,7 @@ impl Control {
         self.summary["stopWeightGrams"] = self.summary["weightGrams"].clone();
         self.summary["stopFlow"] = self.summary["controlFlow"].clone();
         self.summary["stopDecisionFlow"] = self.summary["decisionFlow"].clone();
+        self.summary["stopCanonicalFlow"] = self.summary["canonicalFlow"].clone();
         self.summary["stopFeatures"] = self.summary["predictionFeatures"].clone();
         self.summary["decisionLatency"] = self.latency.clone();
         self.summary["decisionMachineContext"] = self.context.clone();
@@ -477,15 +641,20 @@ impl Control {
     fn fault(&mut self, reason: &str) {
         self.summary["reason"] = json!(reason);
         self.summary["learningApplied"] = json!(false);
+        self.post_tare_check = false;
+        self.post_tare_previous = None;
+        self.retry_tare_after_pending = false;
         self.trained = None;
         self.set_phase("fault");
         self.event(&format!("fault:{reason}"));
         self.queue.clear();
         self.pending = None;
     }
-    fn start_after_tare(&mut self) {
+    fn start_after_tare(&mut self, weight: f64) {
         if self.phase() == "preparing" {
             self.event("zeroConfirmed");
+            self.post_tare_check = true;
+            self.post_tare_previous = Some(weight);
             self.tare_completed_at = None;
             self.set_phase("starting");
             self.last_received = self.now;
@@ -539,10 +708,17 @@ impl Control {
                 } else {
                     self.event("tareCompleted");
                     self.tare_completed_at = Some(self.now);
+                    self.post_tare_check = true;
+                    self.post_tare_previous = None;
                 }
             }
             Kind::BeforeStart => {
-                if data.len() < 6 || data[5] != 0 || ![0, 2, 4, 6].contains(&data[4]) {
+                if self.retry_tare_after_pending {
+                    self.retry_tare_after_pending = false;
+                    self.set_phase("preparing");
+                    self.not_before = self.not_before.max(self.now + 100.0);
+                    self.request_tare();
+                } else if data.len() < 6 || data[5] != 0 || ![0, 2, 4, 6].contains(&data[4]) {
                     self.fault("startFailed")
                 } else if !self.stop_latched {
                     self.enqueue(
@@ -635,6 +811,13 @@ impl Control {
         }
         if error {
             self.pending = None;
+            if self.retry_tare_after_pending {
+                self.retry_tare_after_pending = false;
+                self.set_phase("preparing");
+                self.not_before = self.not_before.max(self.now + 100.0);
+                self.request_tare();
+                return;
+            }
             if self.stop_latched {
                 self.latch_stop_unconfirmed()
             } else if self.phase() == "measuring" {
@@ -733,13 +916,17 @@ impl Control {
             self.observe_heating(&frame.payload, received);
         }
         if role == "scale" && frame.code == 6 && frame.op != 3 {
-            match frame.payload.first() {
-                Some(0) => self.unit = "g".into(),
-                Some(1) => self.unit = "oz".into(),
+            let next_unit = match frame.payload.first() {
+                Some(0) => "g",
+                Some(1) => "oz",
                 _ => {
                     self.stop("invalidSample");
                     return;
                 }
+            };
+            if next_unit != self.unit {
+                self.unit = next_unit.into();
+                self.reset_conditioning_for_scale_change();
             }
         }
         if role == "scale" && frame.code == 1 && frame.op != 3 {
@@ -777,6 +964,9 @@ impl Control {
     fn weight(&mut self, w: f64, q: Option<f64>, over: bool, received: f64) {
         self.advance_heated_start(received);
         self.raw.push(json!({"receivedMonotonicMs":received,"processedMonotonicMs":self.now,"weightGrams":w,"reportedFlow":q,"overload":over}));
+        if w.is_finite() && !over && received.is_finite() {
+            self.observe_idle_weight(w, received);
+        }
         if self.phase() == "measuring" {
             return;
         }
@@ -787,8 +977,15 @@ impl Control {
                 && received <= self.now
                 && self.now - received <= 1500.0
             {
-                if !over && w.is_finite() && w.abs() <= 0.2 {
-                    self.start_after_tare();
+                if !over && w.is_finite() {
+                    if !self.check_post_tare_weight(w) {
+                        return;
+                    }
+                    if w.abs() <= 0.2 {
+                        self.start_after_tare(w);
+                    } else {
+                        self.retry_tare();
+                    }
                 } else {
                     self.retry_tare();
                 }
@@ -810,6 +1007,18 @@ impl Control {
             self.stop("invalidSample");
             return;
         }
+        let extraction_started = self.summary["extractionStartedAtMs"].as_f64();
+        if extraction_started.is_none() {
+            if !self.check_post_tare_weight(w) {
+                return;
+            }
+            self.last_received = received;
+            self.last_weight = w;
+            return;
+        }
+        let weight_deci = self.conditioner.push_grams(w);
+        let conditioned = conditioning::deci_to_grams(weight_deci);
+        let w = conditioned;
         if w < -0.5 || (!self.samples.is_empty() && w < self.last_weight - 1.0) {
             self.stop("cupMoved");
             return;
@@ -837,14 +1046,25 @@ impl Control {
         {
             return;
         }
+        let canonical_deci = self
+            .flow_tracker
+            .as_mut()
+            .and_then(|tracker| tracker.push(t, weight_deci));
+        let canonical_flow = canonical_deci.map(|deci| deci as f64 / 10.0);
+        match canonical_flow {
+            Some(_) => self.canonical_flow_available += 1,
+            None => self.canonical_flow_missing += 1,
+        }
         let control_flow = math::flow(&self.samples[self.brew_sample_start..], t, w);
-        if control_flow.is_some_and(|v| v > 15.0) {
+        if canonical_flow.is_some_and(|v| v > 15.0) {
             self.exclude_learning("excessFlow");
         }
-        // The model uses the scale's recent reported flow when it is available. The regression
-        // control flow remains the fallback for scales without a flow report.
+        // Legacy diagnostics retain the former reported-flow and regression-flow values. Model
+        // inputs, target prediction, settling and UI consumers use canonical flow instead.
         let reported_flow = math::reported_flow_mean(&self.samples[self.brew_sample_start..], t, q);
         let decision_flow = reported_flow.or(control_flow).map(|v| v.max(0.0));
+        let canonical_flow_mean =
+            math::canonical_flow_mean(&self.samples[self.brew_sample_start..], t, canonical_flow);
         self.latency["scaleIntervalMs"] = json!(self.interval);
         self.latency["scaleJitterMs"] = json!(self.jitter);
         self.latency["observedAgeMs"] = json!((self.now - received).max(0.0));
@@ -862,15 +1082,12 @@ impl Control {
                 self.event("sustainedOutflowDetected")
             }
         }
-        let features = if let Some(f) =
-            decision_flow.filter(|_| self.summary["flowStartedAtMs"].is_number())
-        {
+        let features = if self.summary["flowStartedAtMs"].is_number() {
             Some(math::features(
                 &self.samples[self.brew_sample_start..],
                 t,
                 w,
-                f,
-                control_flow,
+                canonical_flow,
                 math::num(&self.config, "doseGrams"),
                 (&self.config["preinfusion"], &self.context),
             ))
@@ -883,6 +1100,7 @@ impl Control {
             weight_grams: w,
             reported_flow: q,
             control_flow,
+            canonical_flow,
             predicted_final_grams: predicted,
             latency: self.latency.clone(),
             machine_context: self.context.clone(),
@@ -897,6 +1115,9 @@ impl Control {
         self.summary["weightGrams"] = json!(w);
         self.summary["controlFlow"] = json!(control_flow);
         self.summary["decisionFlow"] = json!(decision_flow);
+        self.summary["canonicalFlow"] = json!(canonical_flow);
+        self.summary["canonicalFlowMean"] = json!(canonical_flow_mean);
+        self.update_conditioning_summary();
         // The result card shows this prediction. Keep the decision-time value once the stop is
         // latched; settling samples still update the live weight and duration, but must not replace
         // the decision that stopped the shot.
@@ -911,7 +1132,7 @@ impl Control {
             && self.summary["extractionStartedAtMs"].is_number()
             && (w >= target
                 || (w >= 0.3
-                    && decision_flow.unwrap_or(0.0) >= 0.1
+                    && canonical_flow.unwrap_or(0.0) >= 0.1
                     && predicted.is_some_and(|p| p >= target)))
         {
             self.stop("target")
@@ -924,7 +1145,7 @@ impl Control {
                     Some("target" | "manual" | "machineStopped")
                 ))
         {
-            let zero = q.map(|v| v == 0.0).unwrap_or(true);
+            let zero = canonical_flow == Some(0.0);
             if !zero || self.zero.is_some_and(|(_, zw)| (w - zw).abs() >= 0.05) {
                 self.zero = None
             } else {
@@ -932,7 +1153,7 @@ impl Control {
             }
             if self
                 .zero
-                .is_some_and(|(since, _)| received - since >= 2500.0)
+                .is_some_and(|(since, _)| received - since >= ZERO_FLOW_HOLD_MS)
             {
                 if self.summary["stopConfirmed"] != true {
                     self.latch_stop_unconfirmed();
@@ -959,7 +1180,7 @@ impl Control {
         let error = w - math::num(&self.config, "targetGrams");
         self.summary["finalGrams"] = json!(w);
         self.summary["errorGrams"] = json!(error);
-        self.event("zeroFlowHeld2500ms");
+        self.event("zeroFlowHeld3000ms");
         if !self.stop_unconfirmed
             && let Some((features, residual)) = crate::history::training_example(&self.summary)
         {
@@ -1059,6 +1280,7 @@ impl Control {
                 }
             }
             if p.kind == Kind::Start {
+                self.start_transmitted = true;
                 self.start_deadline = self.now + 5000.0;
                 if self.mode == 2 {
                     self.mark_extraction_start(self.now);
@@ -1574,7 +1796,7 @@ mod tests {
             assert_eq!(c.pending.as_ref().unwrap().kind, Kind::Tare);
             complete(&mut c, 20.0, 13, &[1]);
             c.now += 20.0;
-            c.weight(1.0, Some(0.0), false, c.now);
+            c.weight(0.5, Some(0.0), false, c.now);
             if attempt < MAX_TARE_RETRIES {
                 assert_eq!(c.phase(), "preparing");
                 assert_eq!(c.queue.len(), 1);
@@ -1669,9 +1891,12 @@ mod tests {
             c.now += 100.0;
             c.weight(weight, Some(0.0), false, c.now);
         }
-        for _ in 0..33 {
+        for _ in 0..60 {
             c.now += 100.0;
             c.weight(38.0, Some(0.0), false, c.now);
+            if c.phase() == "completed" {
+                break;
+            }
         }
         assert_eq!(c.phase(), "completed");
         assert_eq!(c.summary["learningApplied"], true);
@@ -1778,21 +2003,24 @@ mod tests {
 
         for step in 1..=9 {
             c.now = first + step as f64 * 1000.0;
-            c.weight(5.0, Some(1.0), false, c.now);
+            c.weight(5.0 + (step - 1) as f64 * 0.1, Some(1.0), false, c.now);
             c.tick();
         }
         assert_eq!(c.summary["reason"], "stopUnconfirmed");
         assert_eq!(c.phase(), "settling");
         assert_eq!(c.summary["stopConfirmed"], false);
 
-        for step in 0..=25 {
+        for step in 0..=45 {
             c.now = first + 9100.0 + step as f64 * 100.0;
-            c.weight(5.0, Some(0.0), false, c.now);
+            c.weight(5.8, Some(0.0), false, c.now);
+            if c.phase() == "completed" {
+                break;
+            }
         }
         assert_eq!(c.phase(), "completed");
         assert_eq!(c.summary["reason"], "stopUnconfirmed");
         assert_eq!(c.summary["stopConfirmed"], false);
-        assert_eq!(c.summary["finalGrams"], 5.0);
+        assert_eq!(c.summary["finalGrams"], 5.8);
         assert_eq!(c.summary["learningApplied"], false);
         assert!(c.trained.is_none());
         assert!(crate::history::retain_history(&c.summary));
@@ -1867,8 +2095,13 @@ mod tests {
             c.weight(7.0, Some(0.0), false, c.now);
         }
         assert_eq!(c.phase(), "settling");
-        c.now += 100.0;
-        c.weight(7.0, Some(0.0), false, c.now);
+        for _ in 0..15 {
+            c.now += 100.0;
+            c.weight(7.0, Some(0.0), false, c.now);
+            if c.phase() == "completed" {
+                break;
+            }
+        }
         assert_eq!(c.phase(), "completed");
         assert_eq!(c.summary["reason"], "machineStopped");
         assert_eq!(c.summary["finalGrams"], 7.0);
@@ -2063,27 +2296,35 @@ mod tests {
         }
     }
     #[test]
-    fn stable_zero_flow_finishes_at_2500_ms_with_the_current_weight() {
+    fn stable_zero_flow_finishes_at_3000_ms_with_the_current_weight() {
         let mut c = new();
         startup(&mut c);
         c.stop("manual");
         confirm_stop(&mut c);
         c.now += 100.0;
         c.weight(19.8, Some(0.0), false, c.now);
-        for _ in 0..24 {
+        let mut zero_since = c.zero.map(|(since, _)| since);
+        for _ in 0..60 {
             c.now += 100.0;
             c.weight(19.8, Some(0.0), false, c.now);
+            zero_since = zero_since.or_else(|| c.zero.map(|(since, _)| since));
+            if let Some(since) = zero_since
+                && c.now - since < ZERO_FLOW_HOLD_MS
+            {
+                assert_eq!(c.phase(), "settling", "{}", c.now - since);
+            }
+            if c.phase() == "completed" {
+                break;
+            }
         }
-        assert_eq!(c.phase(), "settling");
-        c.now += 100.0;
-        c.weight(19.8, Some(0.0), false, c.now);
         assert_eq!(c.phase(), "completed");
+        assert_eq!(c.now - zero_since.unwrap(), ZERO_FLOW_HOLD_MS);
         assert_eq!(c.summary["finalGrams"], 19.8);
         assert!((math::num(&c.summary, "errorGrams") + 0.2).abs() < 1e-9);
         assert!(
             c.events
                 .iter()
-                .any(|event| event["type"] == "zeroFlowHeld2500ms")
+                .any(|event| event["type"] == "zeroFlowHeld3000ms")
         );
     }
     #[test]
@@ -2092,16 +2333,16 @@ mod tests {
         startup(&mut c);
         c.stop("manual");
         confirm_stop(&mut c);
-        for _ in 0..25 {
+        for _ in 0..10 {
             c.now += 100.0;
             c.weight(0.0, Some(0.0), false, c.now);
         }
         assert_eq!(c.phase(), "settling");
         c.now += 100.0;
-        c.weight(0.0, Some(0.1), false, c.now);
-        for _ in 0..25 {
+        c.weight(0.1, Some(0.0), false, c.now);
+        for _ in 0..15 {
             c.now += 100.0;
-            c.weight(0.0, Some(0.0), false, c.now);
+            c.weight(0.1, Some(0.0), false, c.now);
         }
         assert_eq!(c.phase(), "settling");
         let now = c.now + 1600.0;
@@ -2188,7 +2429,7 @@ mod tests {
             let mut c = new();
             c.config["targetGrams"] = json!(200);
             startup(&mut c);
-            for i in 0..=4 {
+            for i in 0..=8 {
                 c.now += 100.0;
                 let weight = if jump {
                     if i == 0 { 0.0 } else { 20.0 }
@@ -2404,9 +2645,14 @@ mod tests {
             feed_scale(&mut c, &bookoo_frame(index as f64 * 0.5, 2.0), now);
         }
         let sample = c.samples.last().unwrap();
-        assert_eq!(sample.weight_grams, 4.0);
+        assert_eq!(sample.weight_grams, 3.5);
         assert_eq!(sample.reported_flow, Some(2.0));
+        assert!(sample.canonical_flow.is_some());
         assert_eq!(c.summary["decisionFlow"], 2.0);
+        assert_eq!(c.summary["conditioning"]["mode"], "stabilized");
+        assert_eq!(c.summary["conditioning"]["fallback"], true);
+        let raw = c.raw.last().unwrap();
+        assert_eq!(raw["weightGrams"], 4.0);
     }
     #[test]
     fn felicita_preflights_tare_and_decodes_grams_without_reported_flow() {
@@ -2443,5 +2689,322 @@ mod tests {
             Control::new(scale_config("UNKNOWN_SCALE"), 0.0).err(),
             Some("unsupportedModel".into())
         );
+    }
+    fn dot_frame(weight: f64, flow: f64) -> Vec<u8> {
+        let mut payload = Vec::from(((weight * 10.0_f64).round() as i32).to_be_bytes());
+        payload.extend(((flow * 10.0_f64).round() as i16).to_be_bytes());
+        payload.extend([0, 0, 0]);
+        protocol::scale(1, 1, &payload)
+    }
+    fn finish_start_after_idle(c: &mut Control) {
+        if c.pending.is_none() {
+            send_next(c);
+        }
+        let pending = c.pending.as_ref().unwrap();
+        assert_eq!(pending.kind, Kind::BeforeStart);
+        let id = pending.id;
+        let now = c.now.max(pending.sent.unwrap_or(c.now)) + 10.0;
+        c.apply(&json!({"op":"written","id":id,"nowMs":now}));
+        reply(c, "machine", 0, &[0, 90, 0, 90, 0, 0], now);
+        send_next(c);
+        assert_eq!(c.pending.as_ref().unwrap().kind, Kind::Start);
+        complete(c, 20.0, 2, &[1]);
+        send_next(c);
+        assert_eq!(c.pending.as_ref().unwrap().kind, Kind::StartStatus);
+        complete(c, 20.0, 0, &[0, 90, 0, 90, 3, 0]);
+        assert_eq!(c.phase(), "extracting");
+    }
+    #[test]
+    fn transport_pre_tare_weight_changes_retry_three_times_then_fail_initialization() {
+        for model in ["BOOKOO_THEMIS_ULTRA", "FELICITA_PARALLEL", "OLD_DOUBLE"] {
+            let frame = |weight: f64| -> Vec<u8> {
+                match model {
+                    "BOOKOO_THEMIS_ULTRA" => bookoo_frame(weight, 0.0),
+                    "FELICITA_PARALLEL" => felicita_frame(weight),
+                    _ => {
+                        let mut bytes = vec![0];
+                        bytes.extend(((weight * 10.0).round() as i32).to_le_bytes());
+                        bytes
+                    }
+                }
+            };
+            let mut c = Control::new(scale_config(model), 0.0).unwrap();
+            preflight_machine_only(&mut c);
+            send_next(&mut c);
+            for attempt in 0..=MAX_TARE_RETRIES {
+                complete_transport_write(&mut c, 20.0);
+                // Pre-tare measurements can still arrive after transport completion because these
+                // families do not protocol-acknowledge the tare command.
+                let stale_at = c.now + 10.0;
+                feed_scale(&mut c, &frame(12.5), stale_at);
+                if attempt < MAX_TARE_RETRIES {
+                    assert_eq!(c.phase(), "preparing", "{model}");
+                    assert!(c.summary["reason"].is_null(), "{model}");
+                    assert_eq!(c.queue.front().unwrap().kind, Kind::Tare, "{model}");
+                    assert_eq!(
+                        c.events
+                            .iter()
+                            .filter(|event| event["type"] == "initializationRetry")
+                            .count(),
+                        attempt as usize + 1,
+                        "{model}"
+                    );
+                    send_next(&mut c);
+                } else {
+                    assert_eq!(c.phase(), "fault", "{model}");
+                    assert_eq!(c.summary["reason"], "initializationFailed", "{model}");
+                    assert!(c.queue.is_empty(), "{model}");
+                    assert!(c.pending.is_none(), "{model}");
+                    assert!(
+                        !c.events.iter().any(|event| event["command"] == "Start"),
+                        "{model}"
+                    );
+                }
+            }
+        }
+    }
+    #[test]
+    fn transport_tare_recovers_from_a_pre_tare_frame_after_retry() {
+        let mut c = Control::new(scale_config("BOOKOO_THEMIS_ULTRA"), 0.0).unwrap();
+        preflight_machine_only(&mut c);
+        send_next(&mut c);
+        complete_transport_write(&mut c, 20.0);
+        let completed = c.now;
+        feed_scale(&mut c, &bookoo_frame(12.5, 0.0), completed + 10.0);
+        assert_eq!(c.phase(), "preparing");
+        assert!(c.summary["reason"].is_null());
+        send_next(&mut c);
+        complete_transport_write(&mut c, 20.0);
+        let retried = c.now;
+        feed_scale(&mut c, &bookoo_frame(0.0, 0.0), retried + 10.0);
+        assert_eq!(c.phase(), "starting");
+        assert!(c.summary["reason"].is_null());
+    }
+    #[test]
+    fn dot_shares_the_bounded_post_tare_weight_change_guard() {
+        let mut value = config();
+        value["scaleModel"] = json!("DOT");
+        let mut c = Control::new(value, 0.0).unwrap();
+        preflight(&mut c);
+        send_next(&mut c);
+        complete(&mut c, 20.0, 13, &[1]);
+        let retry_at = c.now + 10.0;
+        c.now = retry_at;
+        feed_scale(&mut c, &dot_frame(12.5, 0.0), retry_at);
+        assert_eq!(c.phase(), "preparing");
+        assert!(c.summary["reason"].is_null());
+        assert_eq!(c.queue.front().unwrap().kind, Kind::Tare);
+        send_next(&mut c);
+        complete(&mut c, 20.0, 13, &[1]);
+        let zero_at = c.now + 10.0;
+        c.now = zero_at;
+        feed_scale(&mut c, &dot_frame(0.0, 0.0), zero_at);
+        assert_eq!(c.phase(), "starting");
+        assert!(c.summary["reason"].is_null());
+
+        let mut value = config();
+        value["scaleModel"] = json!("DOT");
+        let mut c = Control::new(value, 0.0).unwrap();
+        preflight(&mut c);
+        send_next(&mut c);
+        complete(&mut c, 20.0, 13, &[1]);
+        for attempt in 0..=MAX_TARE_RETRIES {
+            let now = c.now + 10.0;
+            c.now = now;
+            feed_scale(&mut c, &dot_frame(12.5, 0.0), now);
+            if attempt < MAX_TARE_RETRIES {
+                assert_eq!(c.phase(), "preparing");
+                assert!(c.summary["reason"].is_null());
+                assert_eq!(c.queue.front().unwrap().kind, Kind::Tare);
+                send_next(&mut c);
+                complete(&mut c, 20.0, 13, &[1]);
+            } else {
+                assert_eq!(c.phase(), "fault");
+                assert_eq!(c.summary["reason"], "initializationFailed");
+                assert!(c.queue.is_empty());
+                assert!(!c.events.iter().any(|e| e["command"] == "Start"));
+            }
+        }
+    }
+    #[test]
+    fn post_tare_weight_change_retries_three_times_then_fails_initialization() {
+        let mut c = new();
+        preflight(&mut c);
+        send_next(&mut c);
+        complete(&mut c, 20.0, 13, &[1]);
+        for attempt in 0..=MAX_TARE_RETRIES {
+            c.now += 20.0;
+            c.weight(1.2, Some(0.0), false, c.now);
+            if attempt < MAX_TARE_RETRIES {
+                assert_eq!(c.phase(), "preparing");
+                assert!(c.summary["reason"].is_null());
+                assert_eq!(c.queue.front().unwrap().kind, Kind::Tare);
+                send_next(&mut c);
+                complete(&mut c, 20.0, 13, &[1]);
+            } else {
+                assert_eq!(c.phase(), "fault");
+                assert_eq!(c.summary["reason"], "initializationFailed");
+                assert!(c.queue.is_empty());
+                assert!(c.pending.is_none());
+                assert!(!c.events.iter().any(|e| e["command"] == "Start"));
+                assert_eq!(
+                    c.events
+                        .iter()
+                        .filter(|e| e["type"] == "initializationRetry")
+                        .count(),
+                    MAX_TARE_RETRIES as usize
+                );
+            }
+        }
+    }
+    #[test]
+    fn post_tare_weight_change_during_starting_retries_tare_without_starting_machine() {
+        let mut c = new();
+        preflight(&mut c);
+        send_next(&mut c);
+        complete(&mut c, 20.0, 13, &[1]);
+        c.now += 20.0;
+        c.weight(0.0, Some(0.0), false, c.now);
+        assert_eq!(c.phase(), "starting");
+        send_next(&mut c);
+        assert_eq!(c.pending.as_ref().unwrap().kind, Kind::BeforeStart);
+        c.weight(-0.6, Some(0.0), false, c.now);
+        assert_eq!(c.phase(), "starting");
+        c.weight(0.5, Some(0.0), false, c.now);
+        assert_eq!(c.phase(), "starting");
+        assert!(c.summary["reason"].is_null());
+        assert!(c.retry_tare_after_pending);
+        assert_eq!(c.pending.as_ref().unwrap().kind, Kind::BeforeStart);
+        assert!(c.queue.is_empty());
+        assert_eq!(
+            c.events
+                .iter()
+                .filter(|e| e["type"] == "initializationRetry")
+                .count(),
+            1
+        );
+        complete(&mut c, 20.0, 0, &[0, 90, 0, 90, 0, 0]);
+        assert_eq!(c.phase(), "preparing");
+        assert!(c.summary["reason"].is_null());
+        assert!(c.pending.is_none());
+        assert_eq!(c.queue.front().unwrap().kind, Kind::Tare);
+        assert!(!c.events.iter().any(|e| e["command"] == "Start"));
+    }
+    #[test]
+    fn idle_noise_classifies_stabilized_and_conditions_weights() {
+        let mut c = Control::new(scale_config("BOOKOO_THEMIS_ULTRA"), 0.0).unwrap();
+        preflight_machine_only(&mut c);
+        send_next(&mut c);
+        complete_transport_write(&mut c, 20.0);
+        let completed = c.now;
+        feed_scale(&mut c, &bookoo_frame(0.0, 0.0), completed + 10.0);
+        assert_eq!(c.phase(), "starting");
+        for index in 0..12 {
+            let now = c.now + 100.0;
+            let offset = if index % 2 == 0 { 0.02 } else { -0.02 };
+            feed_scale(&mut c, &bookoo_frame(offset, 0.1), now);
+        }
+        let diagnostics = &c.summary["conditioning"];
+        assert_eq!(diagnostics["mode"], "stabilized");
+        assert_eq!(diagnostics["source"], "idle");
+        assert_eq!(diagnostics["fallback"], false);
+        assert!(
+            diagnostics["idleMetrics"]["alignmentRatio"]
+                .as_f64()
+                .unwrap()
+                < 1.0
+        );
+        assert!(
+            diagnostics["parameters"]["hysteresisGrams"]
+                .as_f64()
+                .unwrap()
+                < 0.05
+        );
+        assert!(
+            diagnostics["parameters"]["confirmationSamples"]
+                .as_u64()
+                .unwrap()
+                <= 2
+        );
+        finish_start_after_idle(&mut c);
+        for index in 1..=8 {
+            let now = c.now + 100.0;
+            feed_scale(&mut c, &bookoo_frame(index as f64 * 0.5, 2.0), now);
+        }
+        assert_eq!(c.summary["conditioning"]["locked"], true);
+        let sample = c.samples.last().unwrap();
+        assert_ne!(sample.weight_grams, 4.0);
+        assert_eq!(sample.reported_flow, Some(2.0));
+        assert!(sample.canonical_flow.is_some());
+        assert_eq!(c.raw.last().unwrap()["weightGrams"], 4.0);
+        assert_ne!(c.raw.last().unwrap()["weightGrams"], sample.weight_grams);
+    }
+    #[test]
+    fn clean_idle_dot_stream_uses_passthrough_and_ignores_reported_flow_for_decisions() {
+        let mut c = new();
+        preflight(&mut c);
+        send_next(&mut c);
+        complete(&mut c, 20.0, 13, &[1]);
+        c.now += 20.0;
+        c.weight(0.0, Some(0.0), false, c.now);
+        assert_eq!(c.phase(), "starting");
+        for index in 0..12 {
+            let now = c.now + 100.0;
+            feed_scale(&mut c, &dot_frame(0.0, 4.0), now);
+            assert_eq!(c.phase(), "starting", "idle sample {index}");
+        }
+        let diagnostics = &c.summary["conditioning"];
+        assert_eq!(diagnostics["mode"], "passthrough");
+        assert_eq!(diagnostics["source"], "idle");
+        assert_eq!(diagnostics["fallback"], false);
+        finish_start_after_idle(&mut c);
+        assert_eq!(c.summary["conditioning"]["locked"], true);
+        for (index, weight) in [
+            0.0, 0.5, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let now = c.now + 100.0;
+            feed_scale(&mut c, &dot_frame(weight, 4.0), now);
+            assert_eq!(c.phase(), "extracting", "sample {index}");
+        }
+        let sample = c.samples.last().unwrap();
+        assert_eq!(sample.weight_grams, 1.0);
+        assert_eq!(sample.reported_flow, Some(4.0));
+        assert_eq!(sample.canonical_flow, Some(0.0));
+        assert_eq!(c.summary["canonicalFlow"], 0.0);
+        assert_eq!(c.summary["conditioning"]["source"], "idle");
+    }
+    #[test]
+    fn missing_canonical_flow_does_not_advance_settling() {
+        let mut c = new();
+        startup(&mut c);
+        c.stop("manual");
+        confirm_stop(&mut c);
+        for _ in 0..20 {
+            c.now += 100.0;
+            c.weight(0.0, Some(0.0), false, c.now);
+        }
+        assert_eq!(c.phase(), "settling");
+        c.now += 1400.0;
+        c.weight(0.0, Some(0.0), false, c.now);
+        assert_eq!(c.phase(), "settling");
+        assert_eq!(c.summary["canonicalFlow"], Value::Null);
+        assert!(
+            c.summary["conditioning"]["flow"]["missingCount"]
+                .as_u64()
+                .unwrap()
+                >= 1
+        );
+        for _ in 0..40 {
+            c.now += 100.0;
+            c.weight(0.0, Some(0.0), false, c.now);
+            if c.phase() == "completed" {
+                break;
+            }
+        }
+        assert_eq!(c.phase(), "completed");
+        assert_eq!(c.summary["finalGrams"], 0.0);
     }
 }

@@ -18,6 +18,7 @@ export function exampleExtraction(): ExtractionRecord {
       weightGrams,
       reportedFlow: flow,
       controlFlow: flow,
+      canonicalFlow: flow,
       predictedFinalGrams: weightGrams + flow * 1.6,
     })
     previous = weightGrams
@@ -47,13 +48,16 @@ export function exampleExtraction(): ExtractionRecord {
       finalGrams: 36,
       errorGrams: 0,
       controlFlow: 0,
+      canonicalFlow: 0,
+      canonicalFlowMean: 0,
       predictedFinalGrams: 36,
       stopConfirmed: true,
       stopElapsedMs: 17400,
       stopWeightGrams: 32.8,
       stopFlow: 2,
+      stopCanonicalFlow: 2,
       // Display-only metadata; never construct or train a prediction model in JS.
-      model: { version: 9, coefficients: [], covariance: [], learnedShots: 0 },
+      model: { version: 10, coefficients: [], covariance: [], learnedShots: 0 },
       modelKey: "example-only",
       learningApplied: false,
       sampleCount: samples.length,

@@ -407,22 +407,27 @@ export function ExtractionHistoryModal({
                   value={`${record.summary.targetGrams?.toFixed(1) ?? "—"} g`}
                 />
               </View>
-              {(machine?.temperatureC != null || machine?.targetTemperatureC != null) && (
+              {(machine?.targetTemperatureC != null || machine?.pressureSetting != null) && (
                 <View
+                  testID="history-temperature-pressure"
                   style={[
                     styles.metrics,
                     styles.divider,
                     { borderColor: colors.border, backgroundColor: colors.surface },
                   ]}
                 >
-                  <DetailMetric
-                    label={t.measuredTemperature}
-                    value={`${machine.temperatureC ?? "—"} °C`}
-                  />
-                  <DetailMetric
-                    label={t.targetTemperature}
-                    value={`${machine.targetTemperatureC ?? "—"} °C`}
-                  />
+                  {machine?.targetTemperatureC != null && (
+                    <DetailMetric
+                      label={t.extractionTemperature}
+                      value={`${machine.targetTemperatureC} °C`}
+                    />
+                  )}
+                  {machine?.pressureSetting != null && (
+                    <DetailMetric
+                      label={t.pressureSetting}
+                      value={String(machine.pressureSetting)}
+                    />
+                  )}
                 </View>
               )}
               {record.summary.source?.temperatureC != null && (
@@ -431,26 +436,19 @@ export function ExtractionHistoryModal({
                   value={`${record.summary.source.temperatureC} °C`}
                 />
               )}
-              {(machine?.pressureSetting != null || record.summary.mode != null) && (
+              {record.summary.mode != null && (
                 <View
+                  testID="history-extraction-mode"
                   style={[
                     styles.metrics,
                     styles.divider,
                     { borderColor: colors.border, backgroundColor: colors.surface },
                   ]}
                 >
-                  {machine?.pressureSetting != null && (
-                    <DetailMetric
-                      label={t.pressureSetting}
-                      value={String(machine.pressureSetting)}
-                    />
-                  )}
-                  {record.summary.mode != null && (
-                    <DetailMetric
-                      label={t.extractionMode}
-                      value={record.summary.mode === "hotExtraction" ? common.heated : common.brew}
-                    />
-                  )}
+                  <DetailMetric
+                    label={t.extractionMode}
+                    value={record.summary.mode === "hotExtraction" ? common.heated : common.brew}
+                  />
                 </View>
               )}
             </View>

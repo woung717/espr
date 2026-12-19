@@ -14,6 +14,7 @@ import {
   chartSamples,
   chartTime,
   chartTimeline,
+  sampleFlow,
   type ChartFocus,
   type CurveKind,
 } from "./chartGeometry"
@@ -315,7 +316,7 @@ const CurveLines = memo(function CurveLines({
   const last = samples.at(-1)
   const colorFor = (kind: CurveKind) => ink[kind]
   const value = (point: ExtractionSample, kind: CurveKind) =>
-    kind === "yield" ? point.weightGrams : (point.reportedFlow ?? point.controlFlow ?? 0)
+    kind === "yield" ? point.weightGrams : (sampleFlow(point) ?? 0)
   const y = (point: ExtractionSample, kind: CurveKind) =>
     height *
     (1 - Math.max(0, value(point, kind)) / (kind === "yield" ? axes.weightMax : axes.flowMax))

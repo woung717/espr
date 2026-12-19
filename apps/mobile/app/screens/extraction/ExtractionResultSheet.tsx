@@ -72,8 +72,6 @@ export function ExtractionResultSheet({
       shot.phase === "preparing" ||
       shot.phase === "starting" ||
       shot.phase === "heating")
-  const showTemperature =
-    heatedExtraction && (measuredTemperatureC != null || targetTemperatureC != null)
   return (
     <AppSheet
       title={active ? t.progress : t.result}
@@ -110,11 +108,6 @@ export function ExtractionResultSheet({
                 </View>
               )}
             </View>
-            <Text
-              text={chartTime(timeline?.durationMs ?? 0)}
-              size="xs"
-              style={{ color: colors.textDim }}
-            />
           </View>
           <Pressable
             accessibilityRole="button"
@@ -166,7 +159,7 @@ export function ExtractionResultSheet({
             </View>
             <View style={[styles.liveDivider, { backgroundColor: colors.border }]} />
             <View style={styles.liveMetric}>
-              <Text text={t.targetTemperature} size="xxs" style={{ color: colors.textDim }} />
+              <Text text={t.extractionTemperature} size="xxs" style={{ color: colors.textDim }} />
               <Text
                 testID="automatic-target-temperature"
                 text={temperatureText(targetTemperatureC)}
@@ -179,77 +172,68 @@ export function ExtractionResultSheet({
             </View>
           </View>
         ) : (
-          <View style={styles.metricGroup}>
-            {showTemperature && (
-              <View style={styles.compactTemperatures}>
-                <View style={styles.compactMetric}>
-                  <Text text={t.temperature} size="xxs" style={{ color: colors.textDim }} />
+          <View
+            testID="automatic-metrics"
+            style={[
+              styles.liveMetrics,
+              { borderTopColor: colors.border, borderBottomColor: colors.border },
+            ]}
+          >
+            {heatedExtraction && (
+              <>
+                <View style={styles.liveMetric}>
                   <Text
-                    testID="automatic-temperature"
-                    text={temperatureText(measuredTemperatureC)}
+                    text={active ? t.temperature : t.extractionTemperature}
+                    size="xxs"
+                    style={{ color: colors.textDim }}
+                  />
+                  <Text
+                    testID={active ? "automatic-temperature" : "automatic-target-temperature"}
+                    text={temperatureText(active ? measuredTemperatureC : targetTemperatureC)}
                     weight="semiBold"
                     numberOfLines={1}
                     adjustsFontSizeToFit
                     minimumFontScale={0.7}
-                    style={styles.compactValue}
+                    style={styles.liveValue}
                   />
                 </View>
                 <View style={[styles.liveDivider, { backgroundColor: colors.border }]} />
-                <View style={styles.compactMetric}>
-                  <Text text={t.targetTemperature} size="xxs" style={{ color: colors.textDim }} />
-                  <Text
-                    testID="automatic-target-temperature"
-                    text={temperatureText(targetTemperatureC)}
-                    weight="semiBold"
-                    numberOfLines={1}
-                    adjustsFontSizeToFit
-                    minimumFontScale={0.7}
-                    style={styles.compactValue}
-                  />
-                </View>
-              </View>
+              </>
             )}
-            <View
-              style={[
-                styles.liveMetrics,
-                { borderTopColor: colors.border, borderBottomColor: colors.border },
-              ]}
-            >
-              <View style={styles.liveMetric}>
-                <Text text={t.current} size="xxs" style={{ color: colors.textDim }} />
-                <Text
-                  testID="automatic-yield"
-                  text={`${resultYield.toFixed(1)} g`}
-                  weight="semiBold"
-                  numberOfLines={1}
-                  adjustsFontSizeToFit
-                  minimumFontScale={0.7}
-                  style={styles.liveValue}
-                />
-              </View>
-              <View style={[styles.liveDivider, { backgroundColor: colors.border }]} />
-              <View style={styles.liveMetric}>
-                <Text text={t.time} size="xxs" style={{ color: colors.textDim }} />
-                <Text
-                  text={chartTime(timeline?.durationMs ?? 0)}
-                  weight="semiBold"
-                  numberOfLines={1}
-                  style={styles.liveValue}
-                />
-              </View>
-              <View style={[styles.liveDivider, { backgroundColor: colors.border }]} />
-              <View style={styles.liveMetric}>
-                <Text text={t.flow} size="xxs" style={{ color: colors.textDim }} />
-                <Text
-                  testID="automatic-flow"
-                  text={`${resultFlow?.toFixed(1) ?? "—"} g/s`}
-                  weight="semiBold"
-                  numberOfLines={1}
-                  adjustsFontSizeToFit
-                  minimumFontScale={0.7}
-                  style={styles.liveValue}
-                />
-              </View>
+            <View style={styles.liveMetric}>
+              <Text text={t.current} size="xxs" style={{ color: colors.textDim }} />
+              <Text
+                testID="automatic-yield"
+                text={`${resultYield.toFixed(1)} g`}
+                weight="semiBold"
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.7}
+                style={styles.liveValue}
+              />
+            </View>
+            <View style={[styles.liveDivider, { backgroundColor: colors.border }]} />
+            <View style={styles.liveMetric}>
+              <Text text={t.flow} size="xxs" style={{ color: colors.textDim }} />
+              <Text
+                testID="automatic-flow"
+                text={`${resultFlow?.toFixed(1) ?? "—"} g/s`}
+                weight="semiBold"
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.7}
+                style={styles.liveValue}
+              />
+            </View>
+            <View style={[styles.liveDivider, { backgroundColor: colors.border }]} />
+            <View style={styles.liveMetric}>
+              <Text text={t.time} size="xxs" style={{ color: colors.textDim }} />
+              <Text
+                text={chartTime(timeline?.durationMs ?? 0)}
+                weight="semiBold"
+                numberOfLines={1}
+                style={styles.liveValue}
+              />
             </View>
           </View>
         )}
@@ -341,9 +325,6 @@ export function ExtractionResultSheet({
 
 const styles = StyleSheet.create({
   centered: { textAlign: "center" },
-  compactMetric: { alignItems: "center", flex: 1, minWidth: 0 },
-  compactTemperatures: { flexDirection: "row", gap: 8 },
-  compactValue: { fontSize: 14, letterSpacing: -0.2, lineHeight: 16 },
   details: { borderTopWidth: StyleSheet.hairlineWidth, gap: 6, paddingTop: 12 },
   liveDivider: { alignSelf: "stretch", width: StyleSheet.hairlineWidth },
   liveMetric: { alignItems: "center", flex: 1, gap: 2, minWidth: 0 },
@@ -354,7 +335,6 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
   },
   liveValue: { fontSize: 24, letterSpacing: -0.8, lineHeight: 30 },
-  metricGroup: { gap: 6 },
   progressFill: { borderRadius: 2, height: "100%" },
   progressTrack: { borderRadius: 2, height: 4, overflow: "hidden" },
   result: { gap: 14 },

@@ -6,6 +6,7 @@ import {
   StyleSheet,
   type AppStateStatus,
 } from "react-native"
+import { activateKeepAwakeAsync, deactivateKeepAwake } from "expo-keep-awake"
 import { MaterialCommunityIcons } from "@expo/vector-icons"
 import { act, fireEvent, render, waitFor } from "@testing-library/react-native"
 import { SafeAreaInsetsContext } from "react-native-safe-area-context"
@@ -15,6 +16,7 @@ import type { DeviceSession, SessionSnapshot } from "@/services/devices/types"
 import { doseStorageKey } from "@/services/extraction/dose"
 import { exampleExtraction } from "@/services/extraction/exampleExtraction"
 import type { ExtractionSummary } from "@/services/extraction/types"
+import { ACTIVE_WORK_KEEP_AWAKE_TAG } from "@/services/keepAwake"
 import { colors } from "@/theme/colors"
 import { ThemeProvider } from "@/theme/context"
 import { storage } from "@/utils/storage"
@@ -46,6 +48,8 @@ jest.mock("@expo/vector-icons", () => ({
 beforeEach(() => {
   AppState.currentState = "active"
   jest.spyOn(AppState, "addEventListener").mockReturnValue({ remove: jest.fn() })
+  jest.mocked(activateKeepAwakeAsync).mockClear()
+  jest.mocked(deactivateKeepAwake).mockClear()
 })
 
 afterEach(() => {
@@ -2197,7 +2201,7 @@ test("automatic extraction edits its phone-side profile without writing the mach
   await act(async () => {})
   fireEvent.press(view.getByRole("tab", { name: "Automatic extraction" }))
   await view.findByText("Target yield (g)")
-  fireEvent.press(view.getByLabelText("Target temperature: 93°C"))
+  fireEvent.press(view.getByLabelText("Extraction temperature: 93°C"))
   expect(await view.findByText("Automatic extraction settings")).toBeTruthy()
   fireEvent.press(view.getByRole("button", { name: "Save" }))
   await waitFor(() =>
@@ -2314,7 +2318,7 @@ test("a release app without a stored profile shows no dev default settings", asy
   expect(view.getByTestId("automatic-recipe-pressure").props.children).toBe("—")
   expect(view.getByTestId("automatic-recipe-time").props.children).toBe("—")
   expect(view.queryByText("Dev default settings")).toBeNull()
-  fireEvent.press(view.getByLabelText("Target temperature: —"))
+  fireEvent.press(view.getByLabelText("Extraction temperature: —"))
   expect(view.queryByText("Automatic extraction settings")).toBeNull()
 })
 
@@ -2365,6 +2369,128 @@ test("a dev simulation updates the scale reading from the synthetic yield", asyn
   await act(async () => {})
   fireEvent.press(view.getByRole("button", { name: "Back to setup" }))
   expect(view.getByLabelText("Scale: 0.0 g")).toBeTruthy()
+})
+
+test("automatic extraction activates keep awake until complete, fault or clear", async () => {
+  const activate = jest.mocked(activateKeepAwakeAsync)
+  const deactivate = jest.mocked(deactivateKeepAwake)
+  const shot: ExtractionSummary = {
+    ...exampleExtraction().summary,
+    id: "awake-shot",
+    phase: "extracting",
+  }
+  const bridge = nativeSession()
+  const view = show(bridge.session)
+  try {
+    await act(async () => {})
+    expect(activate).not.toHaveBeenCalled()
+    bridge.emit({ automaticExtraction: shot })
+    await act(async () => {})
+    expect(activate).toHaveBeenCalledTimes(1)
+    expect(activate).toHaveBeenLastCalledWith(ACTIVE_WORK_KEEP_AWAKE_TAG)
+    bridge.emit({ automaticExtraction: { ...shot, phase: "completed" } })
+    await act(async () => {})
+    expect(deactivate).toHaveBeenCalledWith(ACTIVE_WORK_KEEP_AWAKE_TAG)
+    activate.mockClear()
+    deactivate.mockClear()
+    bridge.emit({ automaticExtraction: { ...shot, id: "awake-fault", phase: "extracting" } })
+    await act(async () => {})
+    expect(activate).toHaveBeenCalledTimes(1)
+    bridge.emit({ automaticExtraction: { ...shot, id: "awake-fault", phase: "fault" } })
+    await act(async () => {})
+    expect(deactivate).toHaveBeenCalledTimes(1)
+    activate.mockClear()
+    deactivate.mockClear()
+    bridge.emit({ automaticExtraction: { ...shot, id: "awake-clear", phase: "extracting" } })
+    await act(async () => {})
+    expect(activate).toHaveBeenCalledTimes(1)
+    bridge.emit({ automaticExtraction: undefined })
+    await act(async () => {})
+    expect(deactivate).toHaveBeenCalledTimes(1)
+  } finally {
+    view.unmount()
+  }
+})
+
+test("machine work keeps awake through start, run, stop, cancel and preheat restore", async () => {
+  const activate = jest.mocked(activateKeepAwakeAsync)
+  const deactivate = jest.mocked(deactivateKeepAwake)
+  const machine = {
+    id: "machine",
+    name: "Machine",
+    model: "PCM03SMAX" as const,
+    category: "machine" as const,
+    registered: true,
+    state: "ready" as const,
+  }
+  const bridge = nativeSession({ devices: [machine] })
+  const view = show(bridge.session)
+  try {
+    await act(async () => {})
+    expect(activate).not.toHaveBeenCalled()
+    bridge.emit({ devices: [{ ...machine, commandPending: true }] })
+    await act(async () => {})
+    expect(activate).toHaveBeenCalledTimes(1)
+    for (const operation of ["starting", "running", "stopping", "checkDevice"] as const) {
+      bridge.emit({ devices: [{ ...machine, operation }] })
+      await act(async () => {})
+      expect(activate).toHaveBeenCalledTimes(1)
+      expect(deactivate).not.toHaveBeenCalled()
+    }
+    bridge.emit({ devices: [{ ...machine, operation: "idle" }] })
+    await act(async () => {})
+    expect(deactivate).toHaveBeenCalledTimes(1)
+    activate.mockClear()
+    deactivate.mockClear()
+    bridge.emit({ devices: [{ ...machine, preheating: true }] })
+    await act(async () => {})
+    expect(activate).toHaveBeenCalledTimes(1)
+    bridge.emit({ devices: [{ ...machine, operation: "idle", preheating: true }] })
+    await act(async () => {})
+    expect(activate).toHaveBeenCalledTimes(1)
+    bridge.emit({ devices: [{ ...machine, preheating: false }] })
+    await act(async () => {})
+    expect(deactivate).toHaveBeenCalledTimes(1)
+  } finally {
+    view.unmount()
+  }
+})
+
+test("background releases keep awake and foreground restores it while work remains active", async () => {
+  let change: ((state: AppStateStatus) => void) | undefined
+  const events = jest.spyOn(AppState, "addEventListener").mockImplementation((_type, callback) => {
+    change = callback
+    return { remove: jest.fn() }
+  })
+  const activate = jest.mocked(activateKeepAwakeAsync)
+  const deactivate = jest.mocked(deactivateKeepAwake)
+  const machine = {
+    id: "machine",
+    name: "Machine",
+    model: "PCM03SMAX" as const,
+    category: "machine" as const,
+    registered: true,
+    state: "ready" as const,
+    operation: "running" as const,
+  }
+  const bridge = nativeSession({ devices: [machine] })
+  const view = show(bridge.session)
+  try {
+    await act(async () => {})
+    expect(activate).toHaveBeenCalledTimes(1)
+    await act(async () => {
+      change!("background")
+    })
+    expect(deactivate).toHaveBeenCalledWith(ACTIVE_WORK_KEEP_AWAKE_TAG)
+    activate.mockClear()
+    await act(async () => {
+      change!("active")
+    })
+    expect(activate).toHaveBeenCalledTimes(1)
+  } finally {
+    view.unmount()
+    events.mockRestore()
+  }
 })
 
 test("leaving the foreground requests a stop through the session controller", async () => {

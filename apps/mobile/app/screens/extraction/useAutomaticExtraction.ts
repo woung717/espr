@@ -7,6 +7,7 @@ import type { AutomaticExtractionSession, SessionSnapshot } from "@/services/dev
 import { doseRange, doseStorageKey, stepDose } from "@/services/extraction/dose"
 import { extractionTimeline } from "@/services/extraction/extractionTimeline"
 import type { ExtractionProfile, ExtractionRecord } from "@/services/extraction/types"
+import { useAutomaticRequestKeepAwake } from "@/services/keepAwake"
 import { storage } from "@/utils/storage"
 
 import type { AutomaticExtractionSection } from "./AutomaticExtractionSettings"
@@ -16,6 +17,7 @@ import {
   useEnsureAutomaticProfile,
   type RecipeValues,
 } from "./automaticProfile"
+import { extractionResultFlow } from "./chartGeometry"
 
 /** Controller state and derived readiness for one automatic-extraction panel. */
 export function useAutomaticExtraction(
@@ -55,6 +57,7 @@ export function useAutomaticExtraction(
   const [mode, setMode] = useState<"hotExtraction" | "onlyExtraction">("hotExtraction")
   const [error, setError] = useState<string>()
   const [requesting, setRequesting] = useState(false)
+  useAutomaticRequestKeepAwake(requesting)
   const [historyOpen, setHistoryOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [settingsError, setSettingsError] = useState<string>()
@@ -245,9 +248,11 @@ export function useAutomaticExtraction(
       setRequesting(false)
     }
   }
-  const resultFlow = active
-    ? ((scaleReady ? scale?.flowGramsPerSecond : undefined) ?? shot?.controlFlow)
-    : shot?.controlFlow
+  const resultFlow = extractionResultFlow(
+    shot,
+    active,
+    scaleReady ? scale?.flowGramsPerSecond : undefined,
+  )
   return {
     t,
     equipmentT,

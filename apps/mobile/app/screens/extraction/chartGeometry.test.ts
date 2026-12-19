@@ -1,4 +1,14 @@
-import { chartAxes, chartFocusAt, chartSamples, chartTime } from "./chartGeometry"
+import { exampleExtraction } from "@/services/extraction/exampleExtraction"
+
+import {
+  chartAxes,
+  chartFocusAt,
+  chartSamples,
+  chartTime,
+  extractionResultFlow,
+  sampleFlow,
+  summaryFlow,
+} from "./chartGeometry"
 import reference from "../../../test/fixtures/extraction/reference-shot.json"
 
 const samples = reference.samples.map(([elapsedMs, weightGrams, reportedFlow]) => ({
@@ -62,4 +72,26 @@ test("touch inspection reports a missing flow instead of guessing one", () => {
   })!
   expect(focus.weightGrams).toBeCloseTo(3)
   expect(focus.flowGramsPerSecond).toBeNull()
+})
+
+test("canonical flow is preferred and legacy fallback applies only when the field is absent", () => {
+  const legacy = {
+    ...samples[0],
+    elapsedMs: 0,
+    weightGrams: 2,
+    reportedFlow: 8,
+    controlFlow: 4,
+  }
+  expect(sampleFlow(legacy)).toBe(8)
+  expect(sampleFlow({ ...legacy, canonicalFlow: 0.2 })).toBe(0.2)
+  expect(sampleFlow({ ...legacy, canonicalFlow: null })).toBeNull()
+  const legacySummary = { ...exampleExtraction().summary, controlFlow: 4, reportedFlow: null }
+  delete (legacySummary as { canonicalFlow?: number | null }).canonicalFlow
+  expect(summaryFlow(legacySummary)).toBe(4)
+  expect(summaryFlow({ ...legacySummary, canonicalFlow: 1.5 })).toBe(1.5)
+  expect(summaryFlow({ ...legacySummary, canonicalFlow: null })).toBeNull()
+  expect(extractionResultFlow(legacySummary, true, 7)).toBe(7)
+  expect(extractionResultFlow({ ...legacySummary, canonicalFlow: null }, true, 7)).toBeNull()
+  expect(extractionResultFlow({ ...legacySummary, canonicalFlow: 1.5 }, true, 7)).toBe(1.5)
+  expect(extractionResultFlow({ ...legacySummary, canonicalFlow: 1.5 }, false, 7)).toBe(1.5)
 })

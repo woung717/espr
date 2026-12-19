@@ -5,23 +5,26 @@ use espr_extraction_core::{
 use serde_json::Value;
 
 #[test]
-fn preserves_schema_nine_features_and_learning() {
+fn preserves_schema_ten_features_and_learning() {
     // Feature values and the RLS update were independently computed with NumPy for the thirteen
-    // coordinates, intercept-dominant prior and 0.1 observation-noise regularization.
+    // schema-10 coordinates, the replayed schema-10 seed and 0.1 observation-noise regularization.
     let v: Value = serde_json::from_str(include_str!("parity.json")).unwrap();
     let samples: Vec<Sample> = serde_json::from_value(v["samples"].clone()).unwrap();
     let x = math::features(
         &samples,
         12000.0,
         24.0,
-        2.2,
-        Some(2.2),
+        Some(2.0),
         18.0,
         (&v["preinfusion"], &v["context"]),
     );
     assert_eq!(x.len(), v["features"].as_array().unwrap().len());
-    for (actual, expected) in x.iter().zip(v["features"].as_array().unwrap()) {
-        assert!((actual - expected.as_f64().unwrap()).abs() < 1e-10);
+    for (index, (actual, expected)) in x.iter().zip(v["features"].as_array().unwrap()).enumerate() {
+        let expected = expected.as_f64().unwrap();
+        assert!(
+            (actual - expected).abs() < 1e-10,
+            "feature {index}: {actual} != {expected}"
+        );
     }
     let m = Model::default();
     assert!((m.predict(&x) - v["prediction"].as_f64().unwrap()).abs() < 1e-10);

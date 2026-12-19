@@ -103,7 +103,7 @@ export function AutomaticExtractionSettings({
     <View style={settingsStyles.form}>
       <View onLayout={remember("temperature")}>
         <NumberPicker
-          label={equipmentT.temperature}
+          label={t.extractionTemperature}
           value={temperature}
           min={temperatureMin}
           max={temperatureMax}

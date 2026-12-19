@@ -10,6 +10,7 @@ import { Text } from "@/components/Text"
 import { translationsFor } from "@/i18n"
 import { deviceSession } from "@/services/devices/deviceSession"
 import type { DeviceSession, SessionSnapshot } from "@/services/devices/types"
+import { activeWorkKeepAwakeActive, useActiveWorkKeepAwake } from "@/services/keepAwake"
 import { useAppTheme } from "@/theme/context"
 import { storage } from "@/utils/storage"
 
@@ -44,11 +45,13 @@ export function AppShell({ session = deviceSession }: { session?: DeviceSession 
   // BLE notifications can arrive while the app is hidden. Keep the latest snapshot
   // without re-rendering the full tree until the app is active again.
   const appActive = useRef(AppState.currentState === "active")
+  const [foreground, setForeground] = useState(appActive.current)
   const latestState = useRef<SessionSnapshot>(empty)
   const { colors } = theme
   const hasConnectedDevice = state.devices.some(
     (device) => device.registered && device.state === "ready",
   )
+  useActiveWorkKeepAwake(activeWorkKeepAwakeActive(state), foreground)
 
   useEffect(() => {
     if (!session) return
@@ -71,6 +74,7 @@ export function AppShell({ session = deviceSession }: { session?: DeviceSession 
     void session.resume().catch(() => {})
     const appState = AppState.addEventListener("change", (next) => {
       appActive.current = next === "active"
+      setForeground(appActive.current)
       if (next !== "active") void session.suspendAutomaticExtraction().catch(() => {})
       if (next === "active") {
         setState(latestState.current)

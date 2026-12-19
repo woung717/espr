@@ -1,9 +1,29 @@
-import type { ExtractionSample } from "@/services/extraction/types"
+import type { ExtractionSample, ExtractionSummary } from "@/services/extraction/types"
+
+/** Prefer canonical flow for schema-10 records; historical records keep the legacy fallback. */
+export function sampleFlow(sample: ExtractionSample): number | null {
+  return sample.canonicalFlow !== undefined
+    ? sample.canonicalFlow
+    : (sample.reportedFlow ?? sample.controlFlow)
+}
+export function summaryFlow(summary: ExtractionSummary): number | null | undefined {
+  return summary.canonicalFlow !== undefined ? summary.canonicalFlow : summary.controlFlow
+}
+/** Live/result flow source: new records always use canonical flow, old live records keep legacy fallback. */
+export function extractionResultFlow(
+  summary: ExtractionSummary | undefined,
+  active: boolean,
+  scaleFlow?: number | null,
+): number | null | undefined {
+  if (!summary) return undefined
+  if (active && summary.canonicalFlow === undefined) return scaleFlow ?? summary.controlFlow
+  return summaryFlow(summary)
+}
 
 /** Blackmirror reserves a fifth interval above its four numbered weight/speed ticks. */
 export function chartAxes(samples: ExtractionSample[]) {
   const weight = Math.max(0, ...samples.map((s) => s.weightGrams))
-  const flow = Math.max(0, ...samples.map((s) => s.reportedFlow ?? s.controlFlow ?? 0))
+  const flow = Math.max(0, ...samples.map((s) => sampleFlow(s) ?? 0))
   const weightBase = Math.max(20, Math.ceil(weight / 0.85 / 20) * 20)
   const flowBase = Math.max(8, Math.ceil(flow / 0.85 / 4) * 4)
   return {
@@ -55,9 +75,8 @@ export function chartFocusAt(
   const after = samples[Math.min(samples.length - 1, index)]
   const span = after.elapsedMs - before.elapsedMs
   const fraction = span > 0 ? Math.max(0, Math.min(1, (elapsedMs - before.elapsedMs) / span)) : 0
-  const flow = (point: ExtractionSample) => point.reportedFlow ?? point.controlFlow
-  const beforeFlow = flow(before)
-  const afterFlow = flow(after)
+  const beforeFlow = sampleFlow(before)
+  const afterFlow = sampleFlow(after)
   return {
     elapsedMs,
     weightGrams: before.weightGrams + fraction * (after.weightGrams - before.weightGrams),
@@ -76,7 +95,7 @@ export function chartSamples(samples: ExtractionSample[], limit = 600): Extracti
     let low = i,
       high = i
     for (let j = i; j < Math.min(i + step, samples.length); j++) {
-      const flow = (n: number) => samples[n].reportedFlow ?? samples[n].controlFlow ?? 0
+      const flow = (n: number) => sampleFlow(samples[n]) ?? 0
       if (flow(j) < flow(low)) low = j
       if (flow(j) > flow(high)) high = j
     }

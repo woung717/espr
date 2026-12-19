@@ -1,5 +1,5 @@
 import { Alert } from "react-native"
-import { act, fireEvent, render, waitFor } from "@testing-library/react-native"
+import { act, fireEvent, render, waitFor, within } from "@testing-library/react-native"
 import { SafeAreaInsetsContext } from "react-native-safe-area-context"
 
 import { exampleExtraction } from "@/services/extraction/exampleExtraction"
@@ -63,6 +63,22 @@ test("imported Blackmirror history preserves the curve and displays unknown sett
   expect(record.samples).toHaveLength(353)
   expect(record.samples.at(-1)).toMatchObject({ elapsedMs: 35300, weightGrams: 50.4 })
   expect(record.summary.stopConfirmed).toBe(false)
+})
+test("record detail shows the extraction temperature without a measured temperature field", async () => {
+  const { view, record } = setup()
+  fireEvent.press(
+    await view.findByRole("button", {
+      name: `${new Date(record.summary.startedAt).toLocaleString()} · 36.0 g`,
+    }),
+  )
+  await view.findByLabelText("Final yield 36.0 g")
+  const temperaturePressure = view.getByTestId("history-temperature-pressure")
+  expect(within(temperaturePressure).getByLabelText("Extraction temperature 93 °C")).toBeTruthy()
+  expect(within(temperaturePressure).getByLabelText("Pressure setting 7")).toBeTruthy()
+  const extractionMode = view.getByTestId("history-extraction-mode")
+  expect(within(extractionMode).getByLabelText("Extraction mode Brew")).toBeTruthy()
+  expect(within(extractionMode).queryByLabelText(/Extraction temperature/)).toBeNull()
+  expect(view.queryByLabelText(/Measured temperature/)).toBeNull()
 })
 test("history rebuilds models and reports the number of training records", async () => {
   const { view, session } = setup()

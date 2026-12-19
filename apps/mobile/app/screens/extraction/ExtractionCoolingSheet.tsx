@@ -55,7 +55,7 @@ export function ExtractionCoolingSheet({
           </View>
           <View style={[styles.divider, { backgroundColor: colors.border }]} />
           <View style={styles.metric}>
-            <Text text={t.targetTemperature} size="xxs" style={{ color: colors.textDim }} />
+            <Text text={t.extractionTemperature} size="xxs" style={{ color: colors.textDim }} />
             <Text
               testID="automatic-cooling-target-temperature"
               text={targetTemperatureText}

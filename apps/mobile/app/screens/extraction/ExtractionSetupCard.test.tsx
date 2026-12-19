@@ -66,7 +66,7 @@ describe("ExtractionSetupCard", () => {
   test("selecting a recipe metric opens the matching settings section", () => {
     const onSelectSection = jest.fn()
     const view = show({ onSelectSection })
-    fireEvent.press(view.getByLabelText("Target temperature: 93 °C"))
+    fireEvent.press(view.getByLabelText("Extraction temperature: 93 °C"))
     expect(onSelectSection).toHaveBeenLastCalledWith("temperature")
     fireEvent.press(view.getByLabelText("Pressure: 8"))
     expect(onSelectSection).toHaveBeenLastCalledWith("pressure")

@@ -24,8 +24,9 @@ test("the cooling sheet shows the wait and both temperatures", () => {
   const view = show()
   expect(view.getByText("Extraction progress")).toBeTruthy()
   expect(view.getByTestId("automatic-cooling")).toHaveTextContent(
-    "Waiting for the machine to cool to the target temperature…",
+    "Waiting for the machine to cool to the extraction temperature…",
   )
+  expect(view.getByText("Extraction temperature")).toBeTruthy()
   expect(view.getByTestId("automatic-cooling-temperature")).toHaveTextContent("96°C")
   expect(view.getByTestId("automatic-cooling-target-temperature")).toHaveTextContent("93°C")
 })

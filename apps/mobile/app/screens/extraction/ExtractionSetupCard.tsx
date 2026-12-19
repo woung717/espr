@@ -140,7 +140,7 @@ export function ExtractionSetupCard({
         <View style={[styles.settingsCard, { backgroundColor: colors.surfaceMuted }]}>
           <View style={styles.settingsMetrics}>
             {settingMetric(
-              t.targetTemperature,
+              t.extractionTemperature,
               recipeTemperatureText,
               "automatic-recipe-temperature",
               "temperature",

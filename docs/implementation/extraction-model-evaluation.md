@@ -1,3 +1,5 @@
+> Historical evaluation: schema 10 replaces the flow input definitions with one canonical flow and re-seeds/resets models as described in [ADR 0005](../adr/0005-unified-weight-conditioning-and-canonical-flow.md).
+
 # Extraction model evaluation plan
 
 Status: schema 9 was applied on 2026-11-18 after re-validating the six release records. It keeps the

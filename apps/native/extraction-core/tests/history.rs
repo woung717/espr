@@ -251,7 +251,7 @@ fn new_verified_shot_updates_rebuilt_catalog_once() {
 }
 
 #[test]
-fn legacy_history_replays_with_schema_eight_features_and_old_catalogs_reset() {
+fn legacy_history_replays_canonical_flow_and_old_catalogs_reset() {
     let store = Store::new();
     let mut record = shot("legacy", "pair", "2026-01-01", 17.0);
     let current_x: Vec<f64> =
@@ -270,12 +270,17 @@ fn legacy_history_replays_with_schema_eight_features_and_old_catalogs_reset() {
     });
     record["summary"]["model"] = legacy_model.clone();
     record["summary"]["stopFeatures"] = json!(old_x);
+    record["summary"]["extractionStartedAtMs"] = json!(10000);
     record["summary"]["stopElapsedMs"] = json!(20000);
     record["trainedModel"] = legacy_model.clone();
     record["samples"] = json!([
+        {"elapsedMs":17000,"weightGrams":16.0,"reportedFlow":3.0,"controlFlow":4.0,"predictedFinalGrams":null},
+        {"elapsedMs":17500,"weightGrams":16.2,"reportedFlow":3.0,"controlFlow":4.0,"predictedFinalGrams":null},
+        {"elapsedMs":18000,"weightGrams":16.4,"reportedFlow":3.0,"controlFlow":4.0,"predictedFinalGrams":null},
+        {"elapsedMs":18500,"weightGrams":16.6,"reportedFlow":3.0,"controlFlow":4.0,"predictedFinalGrams":null},
         {"elapsedMs":19000,"weightGrams":16.8,"reportedFlow":3.0,"controlFlow":4.0,"predictedFinalGrams":null},
-        {"elapsedMs":19500,"weightGrams":16.9,"reportedFlow":3.0,"controlFlow":4.0,"predictedFinalGrams":null},
-        {"elapsedMs":19900,"weightGrams":17.0,"reportedFlow":3.0,"controlFlow":4.0,"predictedFinalGrams":null}
+        {"elapsedMs":19500,"weightGrams":17.0,"reportedFlow":3.0,"controlFlow":4.0,"predictedFinalGrams":null},
+        {"elapsedMs":19900,"weightGrams":17.2,"reportedFlow":3.0,"controlFlow":4.0,"predictedFinalGrams":null}
     ]);
     store.write("legacy.json", &record);
     let original = fs::read(store.0.join("legacy.json")).unwrap();
@@ -290,16 +295,16 @@ fn legacy_history_replays_with_schema_eight_features_and_old_catalogs_reset() {
     .unwrap();
     assert_eq!(store.model("pair"), json!(Model::default()));
 
-    // Retraining replays the old record on the new coordinates and uses reported flow, not the
-    // old control-flow coordinate.
+    // Retraining replays the old record on the schema-10 coordinates with canonical flow, not
+    // the old reported/control-flow coordinates.
     assert_eq!(
         store.request("historyRetrain", json!({"records":[]}))["trainedShots"],
         1
     );
     let mut expected_x = current_x;
-    expected_x[1] = 3.0 / 3.0;
+    expected_x[1] = 0.4 / 3.0;
     let expected = Model::default().learn(&expected_x, 3.0);
-    assert_eq!(store.model("pair"), json!(expected));
+    assert_model_close(store.model("pair"), &expected);
     assert_eq!(fs::read(store.0.join("legacy.json")).unwrap(), original);
 }
 #[test]

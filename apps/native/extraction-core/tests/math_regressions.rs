@@ -6,13 +6,14 @@ fn sample(t: f64, w: f64, q: f64) -> Sample {
         weight_grams: w,
         control_flow: Some(q),
         reported_flow: Some(q),
+        canonical_flow: Some(q),
         predicted_final_grams: None,
         latency: Value::Null,
         machine_context: Value::Null,
     }
 }
 fn features(samples: &[Sample], t: f64, w: f64, q: f64, dose: f64) -> Vec<f64> {
-    math::features(samples, t, w, q, Some(q), dose, (&Value::Null, &json!({})))
+    math::features(samples, t, w, Some(q), dose, (&Value::Null, &json!({})))
 }
 #[test]
 fn sustained_outflow_rejects_single_drop_gaps_and_weight_decreases() {
@@ -75,7 +76,6 @@ fn dose_preinfusion_temperature_and_pressure_are_distinct_features() {
         &[],
         10000.0,
         20.0,
-        2.0,
         Some(2.0),
         18.0,
         (
@@ -91,7 +91,7 @@ fn dose_preinfusion_temperature_and_pressure_are_distinct_features() {
     );
 }
 #[test]
-fn restored_control_flow_trend_changes_with_history() {
+fn restored_canonical_flow_trend_changes_with_history() {
     let trace = |flows: &[f64]| -> Vec<Sample> {
         flows
             .iter()
@@ -113,13 +113,13 @@ fn restored_control_flow_trend_changes_with_history() {
     assert_ne!(a, b);
 }
 #[test]
-fn control_flow_trend_uses_a_sample_at_least_one_second_old() {
+fn canonical_flow_trend_uses_a_sample_at_least_one_second_old() {
     let samples = vec![
         sample(0.0, 0.0, 2.0),
         sample(1000.0, 2.0, 2.0),
         sample(2000.0, 4.0, 4.0),
     ];
-    assert!((math::control_flow_trend(&samples, 3000.0, 6.0).unwrap() - 2.0).abs() < 1e-12);
+    assert!((math::canonical_flow_trend(&samples, 3000.0, 6.0).unwrap() - 2.0).abs() < 1e-12);
 }
 
 #[test]

@@ -65,10 +65,10 @@ Sustained outflow requires three increases of at least 0.05 g, at least 0.3 g ne
 reset the detector. Outflow during pre-infusion is outflow; it does not imply a pump stage. Ambiguous
 first-drop delay and total shot time are excluded from the predictor.
 
-The schema-9 model has thirteen features, bounded to ±3 after normalization:
+The schema-10 model has thirteen features, bounded to ±3 after normalization:
 
-- Intercept; one-second mean scale-reported flow; mean flow since sustained outflow; outflow
-  duration; current yield.
+- Intercept; one-second mean canonical flow; mean flow since sustained outflow; outflow
+  duration; current conditioned yield.
 - Dose. Dose defaults to 18 g or the previous input; target defaults to twice the dose and remains
   editable. Bean/grind labels are not required: observed trajectories represent their effects
   without claiming that all hydraulic differences are identifiable.
@@ -76,34 +76,37 @@ The schema-9 model has thirteen features, bounded to ±3 after normalization:
   zero; the enabled flag is not a separate coordinate because zero time already encodes disabled.
 - Target temperature and pressure setting code. Pressure is a protocol setting code, not measured
   pressure in bar. Missing context maps to zero.
-- Control-flow trend over at least one second, control-flow/mean ratio, and measured temperature.
-  The trend and ratio restore the interpretable trajectory terms from schema 7; measured temperature
-  restores the physical brew-temperature input.
+- Canonical-flow trend over at least one second, canonical-flow/mean ratio, and measured
+  temperature.
 - Temperature age, RTT, scale interval/jitter, receive age, availability flags and flow variation
   remain in the records and diagnostic snapshots but are not model inputs.
 
-Recent flow is the mean of scale-reported flow over the one second before the decision. If the
-scale reports flow too sparsely, the controller falls back to the existing weighted regression over
-accepted weight samples. The summary keeps `controlFlow`, `reportedFlowMean` and `decisionFlow` so
-the fallback and input choice can be audited after a shot. Prediction is
+All scales share one canonical flow definition: the positive change of conditioned weight over one
+second, `max(0, Wq(t) - Wq(t-1s)) / 1s`, on an integer 0.1 g/s grid. Conditioned weights use the
+measured idle classifier and bounded adaptive conditioner described in
+[extraction flow conditioning](extraction-flow-conditioning.md); raw weights and raw reported flow
+remain in raw samples/packets, while `reportedFlow`, `controlFlow`, `reportedFlowMean` and legacy
+decision fields stay available for diagnostics and old-history display fallback. Prediction is
 `referenceWeight + clamp(coefficients · features, 0, 15 g)`.
-The default initial model is seeded with the exact schema-9 coefficients, 13×13 covariance, and
-`learnedShots=33` from the release app's active learned catalog. Fresh installs, missing model keys,
-and malformed or incompatible stored models start from this seeded model instead of the former
-hand-built 10.3 g intercept prior; compatible stored catalogs remain authoritative. ndarray performs
-the 13×13 regularized RLS update with observation-noise regularization 0.1, forgetting factor 0.99
-and innovation bounded to ±8 g. Starting coefficients/covariance stay frozen for a shot; learning
-changes the next shot only.
 
-Schema-6 and schema-7 records replay by projecting their frozen features onto the thirteen schema-9
-coordinates; recent flow is recomputed from accepted samples at the decision. Schema-8 records
-recover control-flow trend, control-flow/mean ratio and measured temperature from their samples and
-decision context. Stored schema-6/7/8 models reset to the seeded schema-9 initial model instead of
-reinterpreting old coefficients on a different feature set. Original records remain unchanged.
-Unknown or malformed schemas also reset to the initial model. See
-[ADR 0003](../adr/0003-restore-trajectory-schema-nine.md) and
-[ADR 0004](../adr/0004-seed-initial-model-from-release-catalog.md).
-The deferred plan for broader model comparison is in
+The default initial schema-10 model is seeded from the neutral prior by replaying 33 eligible
+archived DOT shots under the new canonical-flow features and 3-second zero-flow labels. Existing
+records with less than 3 seconds of terminal zero-flow data were extended by simulating the
+observed late-tail drip distribution (provenance hashes and simulation details are recorded in
+`math.rs`, [ADR 0006](../adr/0006-three-second-settling-and-extended-seed.md), and the conditioning
+design). Fresh installs, missing model keys, and malformed or
+incompatible schema-6..9 stored models reset to this seed; compatible schema-10 catalogs remain
+authoritative. ndarray performs the 13×13 regularized RLS update with observation-noise
+regularization 0.1, forgetting factor 0.99 and innovation bounded to ±8 g. Starting
+coefficients/covariance stay frozen for a shot; learning changes the next shot only.
+
+Schema-6..9 records replay by projecting their frozen non-flow coordinates onto the thirteen
+schema-10 coordinates and reconstructing canonical-flow features from stored accepted weight
+samples at the decision time; stored labels and original record files are not rewritten. Stored
+older models reset to the seeded schema-10 model instead of reinterpreting old coefficients on a
+different feature set. Unknown or malformed schemas also reset. See
+[ADR 0005](../adr/0005-unified-weight-conditioning-and-canonical-flow.md) and
+[extraction flow conditioning](extraction-flow-conditioning.md). Earlier model comparisons are in
 [extraction-model-evaluation.md](extraction-model-evaluation.md).
 
 The predictor estimates all weight from the decision reference to the final stable yield. A separate
@@ -129,12 +132,13 @@ RTT stays unavailable, and tare is confirmed by GATT write completion plus a fre
 `0x54` (`T`).
 
 The Rust control owner also decodes the scale notification streams directly for automatic
-extraction. BOOKOO accepts 20-byte `0x03 0x0B` XOR-checked measurement frames, normalizes the
-documented grams payload, and keeps reported flow g/s for the predictor; malformed frames are
-ignored and stale streams still trigger the existing 1.5 s stop. Felicita accepts 18-byte
-`0x01 0x02` frames with the same gram/ounce decoding, sign rules, and battery-independent sample
-path as the TypeScript driver, with no reported flow (the regression control flow is used). Felicita
-Arc, Parallel, and Incline share this path; the registered model remains the user-selected profile.
+extraction. BOOKOO accepts 20-byte `0x03 0x0B` XOR-checked measurement frames and normalizes the
+documented hundredths-of-a-gram payload; device-reported flow remains diagnostic only. Felicita
+accepts 18-byte `0x01 0x02` frames with the same gram/ounce decoding, sign rules, and
+battery-independent sample path as the TypeScript driver, with no device-reported flow. Both use
+the same idle classifier, bounded weight conditioner and canonical flow as DOT; malformed frames
+are ignored and stale streams still trigger the existing 1.5 s stop. Felicita Arc, Parallel, and
+Incline share this path; the registered model remains the user-selected profile.
 
 The service binds real connected identities/models/firmware, not caller-supplied model labels,
 and accepts all app scale families: Black Mirror, BOOKOO Themis Ultra/Mini, and Felicita
@@ -143,11 +147,18 @@ receive its protocol receipt (or transport completion for OLD_DOUBLE, BOOKOO and
 fresh, finite, non-overloaded weight within ±0.2 g before
 machine start. Only reports received after completion of the current tare command are accepted.
 An out-of-range/invalid weight or five seconds without a fresh weight requests another tare,
-without a zero-confirmation error. Tare is limited to the initial request plus three retries (four
-transmissions total); exceeding that limit faults with `tareFailed` instead of retrying until the
-overall shot limit. Retries reset the receipt/measurement state, preserve RTT
-results and retain at least 100 ms command spacing. Queued/in-flight retries cannot be bypassed
-by cached zero reports or duplicated by additional weight reports. Manual cancellation,
+without a zero-confirmation error. A fresh idle weight that reaches 1 g in magnitude or changes by
+1 g from the previous idle sample before machine Start retries tare without a separate error,
+sharing the bounded three-retry limit; if it persists after those retries, or Start was already
+transmitted, the shot faults with the dedicated `initializationFailed` reason and does not send a
+machine Start command still in preparation. Pre-tare frames still in flight after transport
+completion use the same retry path, and an in-flight pre-start query remains owned until it
+finishes before the retried tare is sent without enqueueing Start. Tare is limited to the initial
+request plus three retries (four transmissions total); exceeding that limit faults with
+`tareFailed` instead of retrying until the overall shot limit. Retries reset the
+receipt/measurement state, preserve RTT results and retain at least 100 ms command spacing.
+Queued/in-flight retries cannot be bypassed by cached zero reports or duplicated by additional
+weight reports. Manual cancellation,
 disconnect and the existing overall time limit still apply. Tare command rejection, write failure
 or missing protocol receipt remain command failures, distinct from zero verification retries.
 
@@ -160,7 +171,7 @@ screen captures the machine's current temperature, unit and work parameters as t
 and stores it; starting extraction repeats that capture only as a fallback. Later starts reuse
 the stored profile even if the machine's current settings changed in the meantime. The setup
 screen separates the read-only machine-temperature and scale-weight card from the automatic
-extraction settings. The settings list shows target temperature, pressure, extraction time,
+extraction settings. The settings list shows extraction temperature, pressure, extraction time,
 pre-infusion time and wait time; tapping any value opens a draft editor laid out like the
 machine extraction settings and scrolled to that value's control. Saving the draft stores the
 profile only in the phone-side last-known display cache. The editor never writes work
@@ -174,9 +185,11 @@ backup with the same idle/command readiness rules and three-attempt bound used b
 nearly full-screen sheet opens when the shot starts and holds the whole extraction view:
 phase, elapsed time, current yield, target yield, flow, target progress, the details, the
 brewing curve and, on failure, the save action. Until extraction starts, the top metric row
-shows the latest sampled machine temperature and the configured target temperature instead
-of the zero yield/time/flow readings. Once extraction starts, yield/time/flow replace that
-row and the same temperature pair remains visible above it at a smaller size. The sheet
+shows the latest sampled machine temperature and the configured extraction temperature instead
+of the zero yield/time/flow readings. Once extraction starts, yield/flow/time replace that
+row and the live machine temperature received during extraction joins the same metric row
+at the same text size. The completed/fault result does not show the recorded measured
+temperature and instead shows the configured extraction temperature in that row. The sheet
 cannot be dismissed while the shot is running; the stop action is the only way out. When the
 shot completes the same sheet switches to the result and stays until Back to setup is pressed. The setup settings, dose and
 target steppers, mode choice and start control stay disabled while a shot is active. The menu
@@ -214,10 +227,10 @@ learning. Post-stop observation is bounded to two minutes after the stop.
 
 A target or manual stop whose machine state is not confirmed within eight seconds is recorded as
 `completed` with `reason=stopUnconfirmed`, not as a fault. The eight-second latch is final: a later
-state report is kept for diagnostics but cannot re-confirm the shot. The record continues until the
-scale shows exactly zero reported flow and weight stable within 0.05 g for 2.5 seconds, then stores
-`finalGrams` at that point. Legacy scales without reported flow use stable measured weight as the
-fallback; missing measurements never count as zero. `stopWeightGrams` and `stopElapsedMs` still
+state report is kept for diagnostics but cannot re-confirm the shot. The record continues until
+the canonical flow is exactly zero and conditioned weight is stable within 0.05 g for 3 seconds,
+then stores `finalGrams` at that point. Missing samples or missing canonical flow never count as
+zero and do not advance settling. `stopWeightGrams`, `stopCanonicalFlow` and `stopElapsedMs` still
 describe the stop decision. Non-target stop reasons keep their own fault reasons rather than
 becoming `stopUnconfirmed`.
 
@@ -296,7 +309,7 @@ Before dispatching that combined command, the session applies the recipe and rea
 machine status. If the measured temperature is above the recipe target, it polls status every
 500 ms and waits until the reading is at or below the target (bounded to ten minutes), then
 starts the heated shot. Brew-only mode skips this wait. The start action stays busy and a
-non-dismissible cooling sheet shows the current and target temperatures while waiting.
+non-dismissible cooling sheet shows the current and extraction temperatures while waiting.
 Background entry, a changed link, a machine
 operation or the time bound aborts the start and restores the temporary settings. This prevents
 residual heat, for example after preheat, from making the machine begin extraction immediately.
@@ -380,8 +393,8 @@ local, has no automatic eviction, and is removed with app data. Legacy MMKV hist
 3. The native host keeps live curves, raw packets/timestamps, features and events in memory,
    then atomically saves only qualifying completed records. UI history merges retained native files
    and legacy MMKV by shot ID; the synthetic example is never persisted or trained.
-4. After verified stop and 2.5 seconds of zero reported flow with stable weight, eligible target-driven
-   shots perform one RLS update. The label is final stable yield minus decision-time yield. Manual,
+4. After verified stop and 3 seconds of exact zero canonical flow with stable conditioned weight,
+   eligible target-driven shots perform one RLS update. The label is final stable yield minus decision-time yield. Manual,
    faulted, interrupted or example shots do not train by default. A saved failure can be explicitly
    included in later rebuilding as described below. Other eligibility bounds remain documented above.
 5. `summary.model` records the model that made this shot's predictions; the same atomic JSON record's
@@ -560,13 +573,18 @@ manual failure persistence/rebuild exclusion, and cover the heated two-second bo
 cancellation during that delay.
 
 
-## 2.5-second settling update (2026-11-16)
+## 3-second settling update (2026-12-19)
 
-The stable-zero-flow completion window is 2500 ms. Completion still requires an
-accepted measurement at or beyond the threshold; missing measurements never
-advance settling. Nonzero reported flow or a weight change of at least 0.05 g
-resets the window. A boundary regression verifies that 2400 ms remains settling
-and 2500 ms completes with the current final weight and target error.
+The stable-zero-flow completion window is 3000 ms, updated from the previous 2500 ms window after
+shots could still be finalized while intermittent drips continued. Completion requires an accepted
+measurement at or beyond the threshold; missing measurements never advance settling. Nonzero
+canonical flow or a weight change of at least 0.05 g resets the window. A boundary regression
+verifies that 2900 ms remains settling and 3000 ms completes with the current final weight and
+target error. Existing target records ended at the old 2.5-second window; records with less than
+3 seconds of terminal zero-flow data were extended for seed retraining using the observed
+late-tail drip distribution, as recorded in
+[ADR 0006](../adr/0006-three-second-settling-and-extended-seed.md). Live records written after
+this change carry the `zeroFlowHeld3000ms` event.
 
 ## Per-record retraining preference (2026-11-16, updated 2026-11-17)
 

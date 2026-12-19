@@ -114,7 +114,7 @@ export function createSyntheticExtraction(input: SyntheticExtractionInput): Extr
       ? storedStopMs
       : flowEndMs
   // Keep a short drip tail after the stop; discard any long settled plateau.
-  const windowEndMs = Math.min(activeEndMs, stopMs + 2500)
+  const windowEndMs = Math.min(activeEndMs, stopMs + 3000)
   const windowEndIndex = activeSamples.findIndex((sample) => sample.elapsedMs >= windowEndMs)
   const windowSamples =
     windowEndIndex > 0 ? activeSamples.slice(0, windowEndIndex + 1) : activeSamples
@@ -203,6 +203,7 @@ export function createSyntheticExtraction(input: SyntheticExtractionInput): Extr
       weightGrams,
       reportedFlow: flow,
       controlFlow: flow,
+      canonicalFlow: flow,
       predictedFinalGrams: clamp(weightGrams + flow * 1.6, 0, target * 1.3),
       machineContext: input.machineContext,
     }
@@ -228,11 +229,14 @@ export function createSyntheticExtraction(input: SyntheticExtractionInput): Extr
     finalGrams: final,
     errorGrams: final - target,
     controlFlow: 0,
+    canonicalFlow: 0,
+    canonicalFlowMean: 0,
     predictedFinalGrams: final,
     stopConfirmed: true,
     stopElapsedMs: stop.elapsedMs,
     stopWeightGrams: stop.weightGrams,
     stopFlow: Math.max(0.3, stop.reportedFlow ?? 0),
+    stopCanonicalFlow: stop.canonicalFlow ?? 0,
     flowStartedAtMs: 0,
     machineContext: input.machineContext,
     preinfusion: input.preinfusion,
